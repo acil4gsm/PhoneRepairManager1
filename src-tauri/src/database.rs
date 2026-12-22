@@ -24,9 +24,7 @@ impl DatabaseState {
     /// Initializes SQLCipher and runs the currently bundled migrations.
     ///
     /// Existing databases without a stored key are rejected by the key manager.
-    pub async fn initialize(
-        database_path: &Path,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
+    pub async fn initialize(database_path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         // Retrieve or securely provision the database encryption key.
         let encryption_key = load_or_create_database_key(database_path)?;
 
