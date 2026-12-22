@@ -49,15 +49,25 @@ impl DatabaseLifecycle {
 
     /// Wait until normal work is permitted, then register one active operation.
     pub fn acquire_operation(&self) -> Result<OperationPermit, LifecycleError> {
-        let mut state = self.inner.state.lock().map_err(|_| LifecycleError::Poisoned)?;
+        let mut state = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| LifecycleError::Poisoned)?;
         while (state.maintenance_active || state.maintenance_waiters > 0) && !state.closing {
-            state = self.inner.changed.wait(state).map_err(|_| LifecycleError::Poisoned)?;
+            state = self
+                .inner
+                .changed
+                .wait(state)
+                .map_err(|_| LifecycleError::Poisoned)?;
         }
         if state.closing {
             return Err(LifecycleError::Closing);
         }
         state.active_operations += 1;
-        Ok(OperationPermit { inner: Arc::clone(&self.inner) })
+        Ok(OperationPermit {
+            inner: Arc::clone(&self.inner),
+        })
     }
 
     /// Block new operations and wait for existing operations to drain.
@@ -88,7 +98,9 @@ impl DatabaseLifecycle {
             return Err(LifecycleError::Closing);
         }
         state.maintenance_active = true;
-        Ok(MaintenancePermit { inner: Arc::clone(&self.inner) })
+        Ok(MaintenancePermit {
+            inner: Arc::clone(&self.inner),
+        })
     }
 
     /// Permanently reject new work and wait until all permits have been released.
@@ -171,8 +183,14 @@ mod tests {
         drop(operation);
         rx.recv_timeout(Duration::from_secs(2)).unwrap();
         worker.join().unwrap();
-        assert_eq!(gate.acquire_operation().err(), Some(LifecycleError::Closing));
-        assert_eq!(gate.acquire_maintenance().err(), Some(LifecycleError::Closing));
+        assert_eq!(
+            gate.acquire_operation().err(),
+            Some(LifecycleError::Closing)
+        );
+        assert_eq!(
+            gate.acquire_maintenance().err(),
+            Some(LifecycleError::Closing)
+        );
     }
 
     #[test]
@@ -202,7 +220,10 @@ mod tests {
             if waiter_count == 1 {
                 break;
             }
-            assert!(std::time::Instant::now() < deadline, "maintenance waiter did not register");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "maintenance waiter did not register"
+            );
             thread::yield_now();
         }
 
@@ -252,7 +273,11 @@ mod tests {
             operation_tx.send(()).unwrap();
             drop(permit);
         });
-        assert!(operation_rx.recv_timeout(Duration::from_millis(40)).is_err());
+        assert!(
+            operation_rx
+                .recv_timeout(Duration::from_millis(40))
+                .is_err()
+        );
 
         release_tx.send(()).unwrap();
         worker.join().unwrap();
