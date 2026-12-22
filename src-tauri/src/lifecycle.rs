@@ -72,6 +72,8 @@ impl DatabaseLifecycle {
 
     /// Block new operations and wait for existing operations to drain.
     /// The returned permit keeps normal operations blocked until it is dropped.
+    // Reserved for the backup/restore maintenance service, not yet wired to commands.
+    #[allow(dead_code)]
     pub fn acquire_maintenance(&self) -> Result<MaintenancePermit, LifecycleError> {
         let mut state = self
             .inner
@@ -141,6 +143,8 @@ impl Drop for OperationPermit {
     }
 }
 
+// Reserved alongside `acquire_maintenance` until backup/restore is integrated.
+#[allow(dead_code)]
 pub struct MaintenancePermit {
     inner: Arc<Inner>,
 }
