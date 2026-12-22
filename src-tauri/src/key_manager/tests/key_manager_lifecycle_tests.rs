@@ -25,7 +25,7 @@ fn encrypted_database_key_lifecycle_is_safe() {
             .filename(&database_path)
             .create_if_missing(true)
             .foreign_keys(true)
-            .with_sqlcipher_key(&*first_key);
+            .with_sqlcipher_key(&first_key);
 
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
@@ -73,7 +73,7 @@ fn encrypted_database_key_lifecycle_is_safe() {
         let options = SqliteConnectOptions::new()
             .filename(&database_path)
             .create_if_missing(false)
-            .with_sqlcipher_key(&*restored_key);
+            .with_sqlcipher_key(&restored_key);
 
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
