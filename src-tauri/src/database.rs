@@ -33,7 +33,7 @@ impl DatabaseState {
             .filename(database_path)
             .create_if_missing(true)
             .foreign_keys(true)
-            .with_sqlcipher_key(&*encryption_key);
+            .with_sqlcipher_key(&encryption_key);
 
         // Establish an encrypted database connection.
         let pool = SqlitePoolOptions::new()
