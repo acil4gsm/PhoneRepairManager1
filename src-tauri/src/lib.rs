@@ -21,8 +21,9 @@ pub fn run() {
             let database_path = app_data_dir.join("phone_repair_manager.db");
 
             // Initialize the encrypted database.
-            let database =
-                tauri::async_runtime::block_on(database::DatabaseState::initialize(&database_path))?;
+            let database = tauri::async_runtime::block_on(database::DatabaseState::initialize(
+                &database_path,
+            ))?;
 
             // Expose only the guarded database state, never the raw pool.
             app.manage(database);
