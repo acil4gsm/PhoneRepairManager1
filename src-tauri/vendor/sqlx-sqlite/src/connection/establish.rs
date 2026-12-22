@@ -2,9 +2,9 @@ use crate::connection::handle::ConnectionHandle;
 use crate::connection::LogSettings;
 use crate::connection::{ConnectionState, Statements};
 use crate::error::Error;
-use crate::SqliteConnectOptions;
 #[cfg(feature = "sqlcipher")]
 use crate::options::SqlCipherKey;
+use crate::SqliteConnectOptions;
 
 #[cfg(feature = "sqlcipher")]
 use libsqlite3_sys::sqlite3_key_v2;
@@ -12,8 +12,6 @@ use libsqlite3_sys::sqlite3_key_v2;
 #[cfg(feature = "sqlcipher")]
 use std::sync::Arc;
 
-#[cfg(feature = "sqlcipher")]
-use zeroize::Zeroizing;
 use libsqlite3_sys::{
     sqlite3_busy_timeout, SQLITE_OPEN_CREATE, SQLITE_OPEN_FULLMUTEX, SQLITE_OPEN_MEMORY,
     SQLITE_OPEN_NOMUTEX, SQLITE_OPEN_PRIVATECACHE, SQLITE_OPEN_READONLY, SQLITE_OPEN_READWRITE,
@@ -25,6 +23,8 @@ use std::ffi::CString;
 use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
+#[cfg(feature = "sqlcipher")]
+use zeroize::Zeroizing;
 
 #[cfg(feature = "load-extension")]
 use sqlx_core::IndexMap;
@@ -215,10 +215,7 @@ impl EstablishParams {
     }
 
     #[cfg(feature = "sqlcipher")]
-    fn apply_sqlcipher_key(
-        &self,
-        handle: &mut ConnectionHandle,
-    ) -> Result<(), Error> {
+    fn apply_sqlcipher_key(&self, handle: &mut ConnectionHandle) -> Result<(), Error> {
         let Some(key) = &self.sqlcipher_key else {
             return Ok(());
         };
@@ -237,8 +234,8 @@ impl EstablishParams {
 
         raw_key[66] = b'\'';
 
-        let key_length = i32::try_from(raw_key.len())
-            .expect("SQLCipher key representation length must fit i32");
+        let key_length =
+            i32::try_from(raw_key.len()).expect("SQLCipher key representation length must fit i32");
 
         handle.call_with_result(|db| unsafe {
             sqlite3_key_v2(
