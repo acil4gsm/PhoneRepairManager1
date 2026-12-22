@@ -63,9 +63,12 @@ impl DatabaseState {
     /// Stop accepting database work, wait for guarded work to finish, then close
     /// the SQLx pool. Call from the Tauri `RunEvent::Exit` callback.
     pub fn shutdown(&self) -> Result<(), LifecycleError> {
-        self.lifecycle.begin_close()?;
+        // Attempt pool closure even if lifecycle coordination is poisoned.
+        // SQLx close also prevents new pool acquisitions and drains checked-out
+        // connections before returning.
+        let lifecycle_result = self.lifecycle.begin_close();
         tauri::async_runtime::block_on(self.pool.close());
-        Ok(())
+        lifecycle_result
     }
 }
 
