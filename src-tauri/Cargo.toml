@@ -1,0 +1,35 @@
+[package]
+name = "app"
+version = "0.1.0"
+description = "A Tauri App"
+authors = ["you"]
+license = ""
+repository = ""
+edition = "2024"
+rust-version = "1.94"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+name = "app_lib"
+crate-type = ["staticlib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+
+[dependencies]
+serde_json = "1.0"
+getrandom = { version = "=0.4.4", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false }
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
+serde = { version = "1.0", features = ["derive"] }
+log = "0.4"
+keyring = { version = "=4.2.0", default-features = false, features = ["v1"] }
+tauri = { version = "2.13.1", features = [] }
+tauri-plugin-log = "2"
+sqlx = { version = "0.9", default-features = false, features = ["macros", "migrate", "runtime-tokio", "sqlite"] }
+sqlx-sqlite = { path = "vendor/sqlx-sqlite", features = ["sqlcipher"] }
+libsqlite3-sys = { version = "=0.40.0", default-features = false, features = ["bundled-sqlcipher-vendored-openssl"] }
+
+[patch.crates-io]
+sqlx-sqlite = { path = "vendor/sqlx-sqlite" }

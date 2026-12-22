@@ -1,0 +1,77 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Security-sensitive files
+.security-backups/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Local databases and database backups
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Temporary and manual backups
+*.bak
+*.backup
+*~
+
+# Generated build artifacts
+/target/
+/dist/
+/node_modules/
+/src-tauri/target/
+/src-tauri/gen/schemas/
+
+# Unusual empty files found during project inspection
+/src-tauri/[{]
+/src-tauri/BoxFuture
+
+# Local runtime data, release outputs, and generated evidence
+*.partial
+*.prmbak
+*.pdb
+*.exe
+*.msi
+*.dmg
+*.AppImage
+*.deb
+*.rpm
+*.tar.gz
+coverage/
+playwright-report/
+test-results/
+ReleaseWorkspace/
+ReleaseTools/Runtime/

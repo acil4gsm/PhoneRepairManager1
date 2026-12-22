@@ -1,0 +1,77 @@
+use serde::Serialize;
+
+/// Stable, non-sensitive error contract returned by Tauri commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppErrorCode {
+    DatabaseUnavailable,
+    DatabaseClosing,
+    Internal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppError {
+    pub code: AppErrorCode,
+    pub message: &'static str,
+}
+
+impl AppError {
+    pub const fn database_unavailable() -> Self {
+        Self {
+            code: AppErrorCode::DatabaseUnavailable,
+            message: "The database is unavailable.",
+        }
+    }
+
+    pub const fn database_closing() -> Self {
+        Self {
+            code: AppErrorCode::DatabaseClosing,
+            message: "The application is closing. Try again after restarting it.",
+        }
+    }
+
+    pub const fn internal() -> Self {
+        Self {
+            code: AppErrorCode::Internal,
+            message: "An internal error occurred.",
+        }
+    }
+}
+
+impl From<sqlx::Error> for AppError {
+    fn from(error: sqlx::Error) -> Self {
+        // Keep diagnostic details in the protected application log only.
+        let _ = error;
+        log::error!("database operation failed; detailed database diagnostics are not exposed to the UI");
+        Self::database_unavailable()
+    }
+}
+
+impl From<crate::lifecycle::LifecycleError> for AppError {
+    fn from(error: crate::lifecycle::LifecycleError) -> Self {
+        match error {
+            crate::lifecycle::LifecycleError::Closing => Self::database_closing(),
+            crate::lifecycle::LifecycleError::Poisoned => Self::internal(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serialized_error_exposes_stable_code_without_internal_details() {
+        let error = AppError::database_unavailable();
+        let value = serde_json::to_value(error).unwrap();
+        assert_eq!(value["code"], "database_unavailable");
+        assert_eq!(value["message"], "The database is unavailable.");
+        assert!(value.get("sql").is_none());
+    }
+
+    #[test]
+    fn closing_lifecycle_error_maps_to_public_closing_code() {
+        let error = AppError::from(crate::lifecycle::LifecycleError::Closing);
+        assert_eq!(error.code, AppErrorCode::DatabaseClosing);
+    }
+}

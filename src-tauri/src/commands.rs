@@ -1,0 +1,47 @@
+use serde::Serialize;
+use sqlx::Row;
+use tauri::State;
+
+use crate::{app_error::AppError, database::DatabaseState};
+
+/// Read-only diagnostic response. It deliberately exposes no filesystem paths,
+/// encryption material, SQL text, or database contents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DatabaseHealth {
+    pub status: &'static str,
+    pub schema_version: i64,
+}
+
+#[tauri::command]
+pub async fn get_database_health(
+    database: State<'_, DatabaseState>,
+) -> Result<DatabaseHealth, AppError> {
+    // The operation guard remains alive across the complete awaited query.
+    let operation = database.acquire_operation()?;
+    let row = sqlx::query("SELECT schema_version FROM app_info WHERE id = 1")
+        .fetch_one(operation.pool())
+        .await?;
+
+    Ok(DatabaseHealth {
+        status: "ok",
+        schema_version: row.try_get("schema_version")?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn health_response_contains_only_safe_diagnostic_fields() {
+        let health = DatabaseHealth {
+            status: "ok",
+            schema_version: 1,
+        };
+        let value = serde_json::to_value(health).unwrap();
+        assert_eq!(value["status"], "ok");
+        assert_eq!(value["schema_version"], 1);
+        assert!(value.get("database_path").is_none());
+        assert!(value.get("encryption_key").is_none());
+    }
+}

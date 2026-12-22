@@ -1,0 +1,126 @@
+import { lazy, Suspense } from 'react'
+import { Wrench } from 'lucide-react'
+
+import type { PageId } from '../config/navigation'
+import { getPageTitleTranslationKey } from '../config/pageMetadata'
+import type { BusinessCalendarSettings } from '../config/calendar'
+import type { Language, TranslationKey } from '../i18n'
+import type {
+  ThemeConfig,
+  ThemeColors,
+  ThemeName,
+  Mode,
+} from '../config/theme'
+
+const Dashboard = lazy(() => import('../../features/dashboard/Dashboard'))
+const Settings = lazy(() => import('../../features/settings/Settings'))
+
+interface PageRendererProps {
+  activePage: PageId
+  search: string
+  themeName: ThemeName
+  mode: Mode
+  theme: ThemeConfig
+  dark: boolean
+  colors: ThemeColors
+  onNavigate: (page: PageId) => void
+  onThemeChange: (value: ThemeName) => void
+  onModeChange: (value: Mode) => void
+  language: Language
+  onLanguageChange: (value: Language) => void
+  calendarSettings: BusinessCalendarSettings
+  t: (key: TranslationKey) => string
+}
+
+export default function PageRenderer({
+  activePage,
+  search,
+  themeName,
+  mode,
+  theme,
+  dark,
+  colors,
+  onNavigate,
+  onThemeChange,
+  onModeChange,
+  language,
+  onLanguageChange,
+  calendarSettings,
+  t,
+}: PageRendererProps) {
+  return (
+    <Suspense
+      fallback={
+        <section
+          role="status"
+          aria-live="polite"
+          className="flex min-h-[400px] items-center justify-center rounded-2xl border"
+          style={{
+            background: colors.surface,
+            borderColor: colors.border,
+            color: colors.muted,
+          }}
+        >
+          {t('common.loading')}
+        </section>
+      }
+    >
+      {activePage === 'Dashboard' ? (
+        <Dashboard
+          theme={theme}
+          colors={colors}
+          dark={dark}
+          search={search}
+          language={language}
+          calendarSettings={calendarSettings}
+          t={t}
+          onNavigate={onNavigate}
+        />
+      ) : activePage === 'Settings' ? (
+        <Settings
+          themeName={themeName}
+          mode={mode}
+          dark={dark}
+          colors={colors}
+          onThemeChange={onThemeChange}
+          onModeChange={onModeChange}
+          language={language}
+          onLanguageChange={onLanguageChange}
+          t={t}
+        />
+      ) : (
+        <section
+          className="flex min-h-[400px] flex-col items-center justify-center rounded-2xl border border-dashed p-8 text-center"
+          style={{
+            background: colors.surface,
+            borderColor: colors.border,
+          }}
+        >
+          <div
+            className="mb-4 rounded-2xl p-4"
+            style={{ background: theme.soft, color: theme.primary }}
+          >
+            <Wrench size={30} />
+          </div>
+
+          <h3 className="text-xl font-bold">{t(getPageTitleTranslationKey(activePage))}</h3>
+
+          <p
+            className="mt-2 max-w-md text-sm"
+            style={{ color: colors.muted }}
+          >
+            {t('page.futureDescription')}
+          </p>
+
+          <button
+            onClick={() => onNavigate('Dashboard')}
+            className="mt-5 rounded-xl px-4 py-2.5 text-sm font-semibold text-white"
+            style={{ background: theme.primary }}
+          >
+            {t('common.backToDashboard')}
+          </button>
+        </section>
+      )}
+    </Suspense>
+  )
+}

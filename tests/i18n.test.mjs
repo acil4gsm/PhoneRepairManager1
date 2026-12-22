@@ -1,0 +1,49 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import {
+  formatCurrency,
+  formatDate,
+  translate,
+  supportedLanguages,
+} from '../src/app/i18n/index.ts'
+
+test('currency formatting uses the configured DZD label for each language', () => {
+  assert.equal(formatCurrency(1250, 'ar'), '1.250 د.ج')
+  assert.equal(formatCurrency(1250, 'en'), '1,250 DA')
+  assert.equal(formatCurrency(1250, 'fr'), '1 250 DA')
+})
+
+test('currency formatting supports decimals and zero without losing precision', () => {
+  assert.equal(formatCurrency(1250.5, 'en'), '1,250.5 DA')
+  assert.equal(formatCurrency(0, 'ar'), '0 د.ج')
+  assert.equal(formatCurrency(1250.567, 'fr'), '1 250,57 DA')
+})
+
+test('currency formatting rejects non-finite amounts', () => {
+  for (const amount of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.throws(() => formatCurrency(amount, 'en'), RangeError)
+  }
+})
+
+test('all supported languages expose the application name translation', () => {
+  for (const language of supportedLanguages) {
+    assert.equal(typeof translate(language, 'app.name'), 'string')
+    assert.ok(translate(language, 'app.name').trim().length > 0)
+  }
+})
+
+test('date formatting uses the locale configured for each language', () => {
+  const date = new Date(2026, 11, 22, 12)
+
+  for (const language of supportedLanguages) {
+    const formatted = formatDate(date, language, {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      timeZone: 'UTC',
+    })
+    assert.equal(typeof formatted, 'string')
+    assert.ok(formatted.length > 0)
+  }
+})
