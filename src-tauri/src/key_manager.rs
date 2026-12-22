@@ -116,7 +116,6 @@ fn lock_file_path(database_path: &Path) -> Result<PathBuf, KeyManagerError> {
 ///
 /// The lock file must not be deleted while application instances
 /// may be running.
-
 fn acquire_key_lock(database_path: &Path) -> Result<File, KeyManagerError> {
     let path = lock_file_path(database_path)?;
 
