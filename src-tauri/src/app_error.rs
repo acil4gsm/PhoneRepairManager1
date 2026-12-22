@@ -42,7 +42,9 @@ impl From<sqlx::Error> for AppError {
     fn from(error: sqlx::Error) -> Self {
         // Keep diagnostic details in the protected application log only.
         let _ = error;
-        log::error!("database operation failed; detailed database diagnostics are not exposed to the UI");
+        log::error!(
+            "database operation failed; detailed database diagnostics are not exposed to the UI"
+        );
         Self::database_unavailable()
     }
 }
