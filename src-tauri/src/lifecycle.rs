@@ -73,7 +73,11 @@ impl DatabaseLifecycle {
     /// Block new operations and wait for existing operations to drain.
     /// The returned permit keeps normal operations blocked until it is dropped.
     pub fn acquire_maintenance(&self) -> Result<MaintenancePermit, LifecycleError> {
-        let mut state = self.inner.state.lock().map_err(|_| LifecycleError::Poisoned)?;
+        let mut state = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| LifecycleError::Poisoned)?;
         if state.closing {
             return Err(LifecycleError::Closing);
         }
@@ -106,11 +110,19 @@ impl DatabaseLifecycle {
     /// Permanently reject new work and wait until all permits have been released.
     /// Call this before closing the SQLx pool during application shutdown.
     pub fn begin_close(&self) -> Result<(), LifecycleError> {
-        let mut state = self.inner.state.lock().map_err(|_| LifecycleError::Poisoned)?;
+        let mut state = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| LifecycleError::Poisoned)?;
         state.closing = true;
         self.inner.changed.notify_all();
         while state.maintenance_active || state.active_operations != 0 {
-            state = self.inner.changed.wait(state).map_err(|_| LifecycleError::Poisoned)?;
+            state = self
+                .inner
+                .changed
+                .wait(state)
+                .map_err(|_| LifecycleError::Poisoned)?;
         }
         Ok(())
     }
