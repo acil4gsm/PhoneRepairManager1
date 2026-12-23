@@ -1,8 +1,8 @@
 # Phone Repair Manager
 
-A desktop application foundation for phone-repair shops, combining repair-workflow management, inventory, sales/POS, customer records, and reporting in a multilingual interface.
+A Windows desktop application in active development for small and medium phone-repair shops.
 
-> **Development status:** this repository is an early implementation baseline, not a V1.0 release. The current application shell includes the dashboard/settings UI, Arabic/English/French localization, calendar utilities, SQLCipher-backed SQLite initialization, OS credential-store key handling, and a read-only database-health command. Most business screens are still placeholders. Do not use this build as a production shop-management system.
+> **Development status:** this is an MVP implementation branch, not a production release. The backend foundations now include encrypted SQLite storage, authentication/session handling, role and permission schema, audit records, core customer/device/repair/inventory tables, and manual backup/restore staging. The shop-facing CRUD screens and end-to-end workflows are still incomplete. Do not use this build with real shop operations or customer data.
 
 ## Product direction
 
@@ -14,7 +14,7 @@ The V1.0 product is intended to support:
 - Algerian dinar display (`د.ج` in Arabic and `DA` in English/French).
 - Phone/tablet repair workflows, inventory, purchasing, sales/POS, invoices/receipts, customers, reporting, QR/barcode workflows, employee accounts, roles, and audit history.
 
-These are product targets; they should not be interpreted as already implemented features.
+These are V1.0 product targets; they should not be interpreted as already implemented features.
 
 ## Current implementation snapshot
 
@@ -22,12 +22,13 @@ These are product targets; they should not be interpreted as already implemented
 - Tauri 2 desktop application shell.
 - Rust/SQLx SQLite integration using a vendored SQLCipher-enabled `sqlx-sqlite` crate.
 - Database encryption key provisioning through the operating-system credential store.
-- A process-local database lifecycle gate and orderly-exit pool shutdown path.
-- One bundled initial migration, which currently creates only the `app_info` schema-version record.
-- One read-only Tauri command for database health diagnostics.
-- Dashboard and Settings are implemented; the other navigation destinations remain placeholders.
-
-Authentication/RBAC, operational business tables, complete CRUD workflows, LAN services, backup/restore, and production release packaging remain to be implemented and validated.
+- Process coordination and orderly database-pool shutdown.
+- Three additive SQL migrations: application metadata; authentication, roles, permissions, sessions, login attempts and append-only audit events; and core customer, device, repair-order and inventory records.
+- Rust-side first-run Super Admin bootstrap, Argon2id sign-in, session validation/logout, and permission checks.
+- Initial customer/device/repair/inventory data model and isolated migration tests.
+- Manual encrypted backup creation, archive validation, staged restore, and startup recovery foundations.
+- One-time automatic-backup recovery-code setup and protected derived-key storage groundwork. Automatic archive generation, scheduling, retention, external-destination fallback, and catch-up processing are not yet complete.
+- Dashboard and Settings screens; the full shop-facing CRUD screens and end-to-end business workflows remain in progress.
 
 ## Requirements and support targets
 
@@ -37,7 +38,7 @@ Authentication/RBAC, operational business tables, complete CRUD workflows, LAN s
 - Node.js/npm for the frontend toolchain.
 - Rust/Cargo, Visual Studio C++ Build Tools, Windows SDK, and WebView2 prerequisites for Windows development and packaging.
 
-Security controls such as Windows Defender and Smart App Control must not be disabled as an installation requirement.
+Windows Defender, Smart App Control, and other platform security controls must not be disabled as an installation requirement.
 
 ## Development
 
@@ -53,38 +54,47 @@ Run the frontend development server:
 npm run dev
 ```
 
-Run the dependency-free Node test suite:
+Run the unit tests:
 
 ```bash
 npm test
 ```
 
-Run frontend production checks after dependencies are installed:
+Run frontend checks:
 
 ```bash
 npm run lint
 npm run build
 ```
 
-Run Rust tests from the Tauri project directory on the supported Windows development environment:
+Run Rust checks:
 
 ```powershell
-cd src-tauri
-cargo test
+cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
+cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
-Use the Tauri CLI/build workflow for the Windows NSIS installer. A successful frontend test run alone does not establish desktop release readiness.
+The GitHub Actions workflows use GitHub-hosted standard runners for frontend checks, Rust tests, and Windows x64 compilation. A successful CI compile is not a substitute for testing the installer and application on supported Windows 10 and Windows 11 systems.
 
 ## Security and data boundaries
 
 - Real user databases, database backups, credential-store contents, encryption keys, signing keys, installers, and build outputs must never be committed.
-- SQL schema changes and migrations require a separately reviewed and approved migration/recovery plan. Do not add or run migrations against user data as an incidental part of unrelated work.
+- Migration tests must use disposable databases. Never run development migrations against a user's real database during implementation or CI.
 - Keep database files local to the host machine in LAN mode; clients must use the application service boundary.
 - Never weaken platform security settings to work around build or installation issues.
+- No production credentials, signing keys, recovery codes, or customer data belong in source control or CI logs.
 
-## Verification status of this snapshot
+## Work remaining before V1.0
 
-The current source snapshot's Node test suite was previously reported as 20 passed, 0 failed. That historical result is not a verification of the current branch. Rust compilation/tests, frontend production build, ESLint, native Windows packaging, and GUI/WebView visual checks must be run and recorded for the exact commit being evaluated.
+- Complete customer, device, repair, inventory, purchasing, sales/POS, payments, cash, invoice/receipt, and reporting workflows.
+- Complete automated backup creation, schedule, retention, fallback, and recovery testing.
+- Complete LAN host/client networking and security.
+- Complete licensing, installer/release hardening, code signing, updates, documentation, and supported-OS acceptance testing.
+
+## Verification
+
+CI results apply only to the exact commit and workflow run shown in GitHub Actions. Historical results must not be treated as evidence for the current branch. The MVP acceptance gates and evidence requirements are tracked in `MVP-IMPLEMENTATION.md`.
 
 ## License
 
