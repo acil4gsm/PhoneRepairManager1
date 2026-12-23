@@ -16,6 +16,7 @@ interface BackupReport {
   integrity_verified: boolean
   foreign_keys_verified: boolean
   recovery_key_cached?: boolean
+  automatic?: boolean
 }
 
 interface RestoreStagingReport {
@@ -140,6 +141,31 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
         recoveryPassword: password,
       })
       setReport(result)
+      setPassword('')
+      setConfirmation('')
+    } catch {
+      setError(t('settings.backup.operationFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function runAutomaticBackup() {
+    setError(null)
+    setReport(null)
+    setValidated(false)
+    if (!token || !allowed || !isTauri()) return
+    if (!path.trim() || !path.toLowerCase().endsWith('.prmbak')) {
+      setError(t('settings.backup.pathHint'))
+      return
+    }
+    setBusy(true)
+    try {
+      const result = await invoke<BackupReport>('create_automatic_backup', {
+        token,
+        destinationPath: path.trim(),
+      })
+      setReport({ ...result, automatic: true })
       setPassword('')
       setConfirmation('')
     } catch {
@@ -291,6 +317,13 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
           className="rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" style={{ background: colors.text }}>
           {busy ? t('common.loading') : t('settings.backup.create')}
         </button>
+        {automaticSetup?.configured && (
+          <button type="button" onClick={() => void runAutomaticBackup()} disabled={busy || !allowed}
+            className="rounded-xl border px-4 py-2 text-sm font-semibold disabled:opacity-50"
+            style={{ borderColor: colors.border, color: colors.text }}>
+            {busy ? t('common.loading') : t('settings.backup.createAutomaticNow')}
+          </button>
+        )}
         <button type="button" onClick={() => void validateBackup()} disabled={busy || !allowed}
           className="rounded-xl border px-4 py-2 text-sm font-semibold disabled:opacity-50"
           style={{ borderColor: colors.border, color: colors.text }}>
@@ -311,7 +344,7 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
           <p className="mt-2 flex items-center gap-2 text-xs"><ShieldCheck size={14} />{t('settings.backup.integrityVerified')}</p>
           <p className="mt-1 text-xs">{t('settings.backup.schemaVersion')}: {report.schema_version}</p>
           <p className="mt-1 text-xs">{t('settings.backup.encryptedSize')}: {Math.ceil(report.encrypted_bytes / 1024)} KB</p>
-          {!validated && <p className="mt-1 text-xs">{t(report.recovery_key_cached ? 'settings.backup.recoveryKeyCached' : 'settings.backup.recoveryKeyNotCached')}</p>}
+          {!validated && !report.automatic && <p className="mt-1 text-xs">{t(report.recovery_key_cached ? 'settings.backup.recoveryKeyCached' : 'settings.backup.recoveryKeyNotCached')}</p>}
         </div>
       )}
     </section>
