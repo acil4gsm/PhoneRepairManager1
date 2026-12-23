@@ -88,7 +88,7 @@ const fr: Record<keyof typeof en, string> = {
   'settings.backup.permissionRequired': 'Votre compte ne dispose pas de l’autorisation de gérer les sauvegardes.',
   'settings.backup.integrityVerified': 'Les contrôles d’intégrité et de clés étrangères ont réussi.',
   'settings.backup.schemaVersion': 'Version du schéma',
-  'settings.backup.encryptedSize': 'Taille de la base chiffrée'
+  'settings.backup.encryptedSize': 'Taille de la base chiffrée',
 
 
   'about.versionLabel': 'Version',
