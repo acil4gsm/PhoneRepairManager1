@@ -57,17 +57,14 @@ function App() {
     t,
   } = useAppController()
 
-  const [startupStatus, setStartupStatus] = useState<StartupViewState>('checking')
+  const [startupStatus, setStartupStatus] = useState<StartupViewState>(() =>
+    isTauri() ? 'checking' : 'ready',
+  )
 
   useEffect(() => {
     let active = true
 
-    if (!isTauri()) {
-      setStartupStatus('ready')
-      return () => {
-        active = false
-      }
-    }
+    if (!isTauri()) return
 
     void invoke<StartupStatus>('get_startup_status')
       .then(status => {
