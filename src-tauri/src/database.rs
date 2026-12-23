@@ -142,6 +142,7 @@ mod tests {
 
         DatabaseState {
             pool,
+            database_path: std::path::PathBuf::new(),
             lifecycle: DatabaseLifecycle::new(),
         }
     }
