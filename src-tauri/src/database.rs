@@ -4,7 +4,7 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
 };
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::{
     app_error::AppError,
@@ -20,6 +20,7 @@ use crate::{
 /// until their database work has completed. The raw pool is intentionally private.
 pub struct DatabaseState {
     pool: SqlitePool,
+    database_path: PathBuf,
     lifecycle: DatabaseLifecycle,
     // Keep OS-level exclusive ownership until the pool has shut down and this state drops.
     #[cfg(not(test))]
@@ -55,10 +56,15 @@ impl DatabaseState {
 
         Ok(Self {
             pool,
+            database_path: database_path.to_path_buf(),
             lifecycle: DatabaseLifecycle::new(),
             #[cfg(not(test))]
             _process_lock,
         })
+    }
+
+    pub(crate) fn database_path(&self) -> &Path {
+        &self.database_path
     }
 
     /// Acquires one checked-out connection while holding a lifecycle permit.
