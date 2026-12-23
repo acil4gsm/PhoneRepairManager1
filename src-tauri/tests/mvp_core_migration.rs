@@ -7,6 +7,7 @@ where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
     tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
         .build()
         .expect("test runtime should initialize")
         .block_on(future);
