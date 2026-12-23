@@ -1,4 +1,4 @@
-use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
+use sqlx::{migrate::Migrator, sqlite::{SqliteConnectOptions, SqlitePoolOptions}};
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -13,11 +13,15 @@ where
 }
 
 async fn migrated_memory_pool() -> sqlx::SqlitePool {
+    let options = SqliteConnectOptions::new()
+        .filename(":memory:")
+        .create_if_missing(true)
+        .foreign_keys(true);
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
-        .connect("sqlite::memory:")
+        .connect_with(options)
         .await
-        .expect("in-memory SQLite pool should initialize");
+        .expect("in-memory SQLite pool should initialize with foreign keys enabled");
 
     MIGRATOR
         .run(&pool)
