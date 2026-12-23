@@ -79,6 +79,11 @@ impl DatabaseLifecycle {
         Ok(MaintenancePermit { _guard: guard })
     }
 
+    /// Returns whether shutdown has started.
+    pub(crate) fn is_closing(&self) -> bool {
+        self.inner.closing.load(Ordering::Acquire)
+    }
+
     /// Permanently reject new work and asynchronously wait for all active
     /// operations and maintenance to release their guards.
     pub async fn begin_close(&self) {
