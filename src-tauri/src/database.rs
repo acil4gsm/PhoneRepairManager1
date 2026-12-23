@@ -1,5 +1,6 @@
 use sqlx::{
-    SqlitePool,
+    SqliteConnection, SqlitePool,
+    pool::PoolConnection,
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
 };
 
@@ -7,6 +8,7 @@ use std::path::Path;
 
 use crate::{
     key_manager::load_or_create_database_key,
+    app_error::AppError,
     lifecycle::{DatabaseLifecycle, LifecycleError, OperationPermit},
 };
 
@@ -50,12 +52,15 @@ impl DatabaseState {
         })
     }
 
-    /// Returns a pool clone together with a permit that must outlive all work
-    /// performed through that clone. Closing the application rejects new permits.
-    pub(crate) fn acquire_operation(&self) -> Result<DatabaseOperation, LifecycleError> {
+    /// Acquires one connection while holding a lifecycle permit.
+    ///
+    /// The raw pool is never exposed to callers, so an operation cannot clone
+    /// the pool and accidentally outlive its lifecycle permit.
+    pub(crate) async fn acquire_operation(&self) -> Result<DatabaseOperation, AppError> {
         let permit = self.lifecycle.acquire_operation()?;
+        let connection = self.pool.acquire().await?;
         Ok(DatabaseOperation {
-            pool: self.pool.clone(),
+            connection,
             _permit: permit,
         })
     }
@@ -72,15 +77,15 @@ impl DatabaseState {
     }
 }
 
-/// A pool handle whose lifetime is coupled to a lifecycle permit.
+/// A single checked-out connection whose lifetime is coupled to a lifecycle permit.
 /// Keep this value alive for the entire database operation, including awaits.
 pub(crate) struct DatabaseOperation {
-    pool: SqlitePool,
+    connection: PoolConnection<sqlx::Sqlite>,
     _permit: OperationPermit,
 }
 
 impl DatabaseOperation {
-    pub(crate) fn pool(&self) -> &SqlitePool {
-        &self.pool
+    pub(crate) fn connection(&mut self) -> &mut SqliteConnection {
+        &mut self.connection
     }
 }
