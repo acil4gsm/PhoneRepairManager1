@@ -111,6 +111,21 @@ fn super_admin_cannot_be_deleted_or_demoted_and_last_active_one_cannot_be_disabl
         .await
         .unwrap();
 
+        let second_super_admin = sqlx::query(
+            "INSERT INTO users (id, username, username_normalized, display_name, password_hash, is_super_admin) VALUES (?, ?, ?, ?, ?, 1)",
+        )
+        .bind("00000000-0000-4000-8000-000000000202")
+        .bind("root.backup")
+        .bind("root.backup")
+        .bind("Second Root")
+        .bind("$argon2id$test-phc-placeholder")
+        .execute(&pool)
+        .await;
+        assert!(
+            second_super_admin.is_err(),
+            "V1.0 must have only one Super Admin identity"
+        );
+
         let demotion = sqlx::query(
             "UPDATE users SET is_super_admin = 0 WHERE id = '00000000-0000-4000-8000-000000000201'",
         )
