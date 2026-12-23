@@ -1,5 +1,8 @@
 use serde::Serialize;
-use std::{io, path::{Path, PathBuf}};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use crate::database::DatabaseState;
 
@@ -58,10 +61,7 @@ impl AppStartupState {
         self.database.as_ref()
     }
 
-    pub fn failed_with_database_path(
-        error_code: StartupErrorCode,
-        database_path: PathBuf,
-    ) -> Self {
+    pub fn failed_with_database_path(error_code: StartupErrorCode, database_path: PathBuf) -> Self {
         Self {
             database: None,
             database_path: Some(database_path),

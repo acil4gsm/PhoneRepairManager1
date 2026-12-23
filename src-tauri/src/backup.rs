@@ -8,9 +8,9 @@ use std::{
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use getrandom::fill;
+use keyring::Entry;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use keyring::Entry;
 use sqlx::{
     Row, SqliteConnection,
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
@@ -58,7 +58,9 @@ impl std::fmt::Display for BackupError {
             Self::KdfFailure => write!(f, "Backup key derivation failed"),
             Self::RecoveryCacheUnavailable => write!(f, "Backup recovery key cache is unavailable"),
             Self::PendingRestoreExists => write!(f, "A database restore is already pending"),
-            Self::PendingRestoreInvalid => write!(f, "The pending database restore could not be completed"),
+            Self::PendingRestoreInvalid => {
+                write!(f, "The pending database restore could not be completed")
+            }
         }
     }
 }
@@ -100,7 +102,6 @@ pub(crate) struct BackupValidationReport {
     pub integrity_verified: bool,
     pub foreign_keys_verified: bool,
 }
-
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct RestoreStagingReport {
@@ -185,7 +186,9 @@ pub(crate) async fn stage_restore(
 
         // Persist the key before publishing the marker. A marker is the commit record.
         let entry = pending_restore_entry()?;
-        entry.set_secret(&key[..]).map_err(|_| BackupError::RecoveryCacheUnavailable)?;
+        entry
+            .set_secret(&key[..])
+            .map_err(|_| BackupError::RecoveryCacheUnavailable)?;
         let mut marker = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -227,7 +230,9 @@ pub(crate) async fn apply_pending_restore(database_path: &Path) -> Result<(), Ba
 
     let entry = pending_restore_entry()?;
     let pending_secret = Zeroizing::new(
-        entry.get_secret().map_err(|_| BackupError::PendingRestoreInvalid)?,
+        entry
+            .get_secret()
+            .map_err(|_| BackupError::PendingRestoreInvalid)?,
     );
     if pending_secret.len() != KEY_LENGTH {
         return Err(BackupError::PendingRestoreInvalid);
@@ -242,7 +247,10 @@ pub(crate) async fn apply_pending_restore(database_path: &Path) -> Result<(), Ba
         } else if database_path.exists() {
             // A prior attempt may already have installed the new DB. Never overwrite
             // an unexplained live file while a rollback file also exists.
-            if verify_encrypted_database(database_path, &key).await.is_err() {
+            if verify_encrypted_database(database_path, &key)
+                .await
+                .is_err()
+            {
                 return Err(BackupError::PendingRestoreInvalid);
             }
         }
@@ -294,7 +302,10 @@ fn derive_key(
 fn recovery_cache_entry(archive_path: &Path) -> Result<Entry, BackupError> {
     let identity = archive_path.to_string_lossy();
     let digest = Sha256::digest(identity.as_bytes());
-    let username = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let username = digest
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
     Entry::new("com.phonerepairmanager.desktop.backup-recovery", &username)
         .map_err(|_| BackupError::RecoveryCacheUnavailable)
 }
@@ -311,7 +322,9 @@ pub(crate) fn cache_recovery_key(
     let mut payload = Zeroizing::new(Vec::with_capacity(SALT_LENGTH + KEY_LENGTH));
     payload.extend_from_slice(&salt);
     payload.extend_from_slice(&key[..]);
-    entry.set_secret(&payload).map_err(|_| BackupError::RecoveryCacheUnavailable)
+    entry
+        .set_secret(&payload)
+        .map_err(|_| BackupError::RecoveryCacheUnavailable)
 }
 
 fn load_cached_recovery_key(
@@ -320,7 +333,9 @@ fn load_cached_recovery_key(
 ) -> Result<Zeroizing<[u8; KEY_LENGTH]>, BackupError> {
     let entry = recovery_cache_entry(archive_path)?;
     let secret = Zeroizing::new(
-        entry.get_secret().map_err(|_| BackupError::RecoveryCacheUnavailable)?,
+        entry
+            .get_secret()
+            .map_err(|_| BackupError::RecoveryCacheUnavailable)?,
     );
     if secret.len() != SALT_LENGTH + KEY_LENGTH || &secret[..SALT_LENGTH] != expected_salt {
         return Err(BackupError::RecoveryCacheUnavailable);
@@ -738,5 +753,4 @@ mod tests {
                 let _ = fs::remove_dir_all(directory);
             });
     }
-
 }

@@ -251,9 +251,9 @@ pub async fn stage_backup_restore(
         let token = Zeroizing::new(token.ok_or_else(AppError::invalid_session)?);
         let mut operation = database.acquire_maintenance_operation().await?;
         let session = auth_service::validate_session(operation.connection(), &token)
-            .await.map_err(AppError::from_auth)?;
-        if !session.user.is_super_admin
-            && !session.permissions.iter().any(|p| p == "backup.manage")
+            .await
+            .map_err(AppError::from_auth)?;
+        if !session.user.is_super_admin && !session.permissions.iter().any(|p| p == "backup.manage")
         {
             return Err(AppError::permission_denied());
         }
@@ -265,7 +265,8 @@ pub async fn stage_backup_restore(
                     &session.user.id,
                     "backup.restore.stage",
                     "success",
-                ).await?;
+                )
+                .await?;
                 Ok(report)
             }
             Err(error) => {
@@ -275,7 +276,8 @@ pub async fn stage_backup_restore(
                     &session.user.id,
                     "backup.restore.stage",
                     "failure",
-                ).await;
+                )
+                .await;
                 Err(AppError::backup_failed())
             }
         }
