@@ -23,6 +23,13 @@ const en = {
   'common.backToDashboard': 'Back to Dashboard',
   'common.noResults': 'No matching results found.',
   'common.demoData': 'Demo data',
+  'startup.title': "Phone Repair Manager could not start",
+  'startup.description': "The application could not initialize safely. Review the message below before trying again.",
+  'startup.anotherInstanceRunning': "Another instance of Phone Repair Manager is already using this shop database. Close the other instance before starting the application here.",
+  'startup.appDataUnavailable': "The application cannot access its data folder. Check the current Windows or Linux user permissions, then restart the application.",
+  'startup.databaseUnavailable': "The encrypted database could not be opened. Do not delete or rename the database, key, or backup files. Check the application logs or contact support.",
+  'startup.internal': "A required application component could not be initialized. Restart the application and contact support if the problem continues.",
+  'startup.footer': "The application has been placed in a safe, read-only startup-failure state. No database changes were made by this screen.",
 
   'settings.language': 'Application language',
   'settings.languageDescription': 'Choose the language used throughout the application.',
