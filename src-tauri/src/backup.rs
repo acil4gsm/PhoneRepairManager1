@@ -35,61 +35,6 @@ pub(crate) enum BackupError {
     ForeignKeyFailure,
     DestinationExists,
     KdfFailure,
-    #[test]
-    fn encrypted_backup_round_trip_and_wrong_password_rejection() {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-            let directory = std::env::temp_dir().join(format!("prm-backup-roundtrip-{}", std::process::id()));
-            fs::create_dir_all(&directory).unwrap();
-            let database_path = directory.join("source.db");
-            let archive_path = directory.join("shop.prmbak");
-            let database_key = [0x5a; KEY_LENGTH];
-            let options = SqliteConnectOptions::new()
-                .filename(&database_path)
-                .create_if_missing(true)
-                .foreign_keys(true)
-                .with_sqlcipher_key(&database_key);
-            let pool = SqlitePoolOptions::new().max_connections(1).connect_with(options).await.unwrap();
-            sqlx::query("CREATE TABLE app_info (id INTEGER PRIMARY KEY, schema_version INTEGER NOT NULL)")
-                .execute(&pool).await.unwrap();
-            sqlx::query("INSERT INTO app_info (id, schema_version) VALUES (1, 3)")
-                .execute(&pool).await.unwrap();
-            sqlx::query("CREATE TABLE backup_probe (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
-                .execute(&pool).await.unwrap();
-            sqlx::query("INSERT INTO backup_probe (value) VALUES ('preserved row')")
-                .execute(&pool).await.unwrap();
-
-            let mut connection = pool.acquire().await.unwrap();
-            let report = create_backup(
-                &mut connection,
-                &archive_path,
-                "backup recovery password for tests",
-            ).await.unwrap();
-            assert!(report.integrity_verified);
-            assert!(report.foreign_keys_verified);
-            assert_eq!(report.schema_version, 3);
-            drop(connection);
-            pool.close().await;
-
-            let validation = validate_backup(
-                &archive_path,
-                "backup recovery password for tests",
-            ).await.unwrap();
-            assert!(validation.integrity_verified);
-            assert_eq!(validation.schema_version, 3);
-
-            assert!(validate_backup(&archive_path, "incorrect recovery password").await.is_err());
-            assert!(matches!(
-                create_backup(
-                    &mut SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap().acquire().await.unwrap(),
-                    &archive_path,
-                    "another backup recovery password",
-                ).await,
-                Err(BackupError::DestinationExists)
-            ));
-            let _ = fs::remove_dir_all(directory);
-        });
-    }
-
 }
 impl std::fmt::Display for BackupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
