@@ -1,6 +1,7 @@
 mod app_error;
 pub mod auth;
 mod auth_service;
+mod backup;
 mod commands;
 mod database;
 mod key_manager;
@@ -30,7 +31,9 @@ pub fn run() {
             commands::bootstrap_super_admin,
             commands::login,
             commands::logout,
-            commands::get_current_session
+            commands::get_current_session,
+            commands::create_backup,
+            commands::validate_backup
         ])
         .setup(|app| {
             // Always register a startup state so initialization failures can be
