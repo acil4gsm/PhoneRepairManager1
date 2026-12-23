@@ -9,7 +9,7 @@ use std::path::Path;
 use crate::{
     app_error::AppError,
     key_manager::load_or_create_database_key,
-    lifecycle::{DatabaseLifecycle, OperationPermit},
+    lifecycle::{DatabaseLifecycle, MaintenancePermit, OperationPermit},
     process_lock::DatabaseProcessLock,
 };
 
@@ -71,6 +71,18 @@ impl DatabaseState {
         })
     }
 
+    /// Acquires exclusive database maintenance access (backup/restore).
+    pub(crate) async fn acquire_maintenance_operation(
+        &self,
+    ) -> Result<MaintenanceDatabaseOperation, AppError> {
+        let permit = self.lifecycle.acquire_maintenance().await?;
+        let connection = self.pool.acquire().await?;
+        Ok(MaintenanceDatabaseOperation {
+            connection,
+            _permit: permit,
+        })
+    }
+
     /// Stop accepting database work, wait for guarded work to finish, then close
     /// the SQLx pool. The process lock remains held until DatabaseState is dropped.
     pub async fn shutdown(&self) {
@@ -87,6 +99,18 @@ pub(crate) struct DatabaseOperation {
 }
 
 impl DatabaseOperation {
+    pub(crate) fn connection(&mut self) -> &mut SqliteConnection {
+        &mut self.connection
+    }
+}
+
+/// A checked-out connection held under the exclusive database maintenance gate.
+pub(crate) struct MaintenanceDatabaseOperation {
+    connection: PoolConnection<sqlx::Sqlite>,
+    _permit: MaintenancePermit,
+}
+
+impl MaintenanceDatabaseOperation {
     pub(crate) fn connection(&mut self) -> &mut SqliteConnection {
         &mut self.connection
     }
