@@ -80,6 +80,7 @@ impl DatabaseLifecycle {
     }
 
     /// Returns whether shutdown has started.
+    #[cfg(test)]
     pub(crate) fn is_closing(&self) -> bool {
         self.inner.closing.load(Ordering::Acquire)
     }
