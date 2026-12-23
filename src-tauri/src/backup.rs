@@ -656,6 +656,150 @@ pub(crate) async fn create_backup(
     }
 }
 
+
+/// Create a V2 archive using the configured automatic-recovery master key.
+/// Every archive receives an independent random salt and derived SQLCipher key.
+pub(crate) async fn create_automatic_backup(
+    connection: &mut SqliteConnection,
+    database_path: &Path,
+    destination: &Path,
+) -> Result<BackupReport, BackupError> {
+    if destination.extension().and_then(|s| s.to_str()) != Some("prmbak") {
+        return Err(BackupError::InvalidFormat);
+    }
+    let parent = destination.parent().ok_or(BackupError::InvalidFormat)?;
+    if !parent.is_dir() {
+        return Err(BackupError::InvalidFormat);
+    }
+    if destination.exists() {
+        return Err(BackupError::DestinationExists);
+    }
+
+    let (master_salt, master_key) = crate::key_manager::load_automatic_backup_master(database_path)
+        .map_err(|_| BackupError::RecoveryCacheUnavailable)?
+        .ok_or(BackupError::RecoveryCacheUnavailable)?;
+    let mut archive_salt = [0u8; SALT_LENGTH];
+    fill(&mut archive_salt).map_err(|_| BackupError::KdfFailure)?;
+    let key = crate::backup_recovery::derive_archive_key(&master_key, &archive_salt)
+        .map_err(|_| BackupError::KdfFailure)?;
+    let key_expr = key_expression(&key);
+    let snapshot = temp_path(parent, "snapshot");
+    let partial = temp_path(parent, "archive");
+
+    let mut attached = false;
+    let result = async {
+        // The raw-key expression is generated exclusively from our 32-byte key
+        // and contains only hexadecimal characters. Bind the file path separately.
+        let attach_sql = format!("ATTACH DATABASE ? AS prm_backup KEY \"{key_expr}\"");
+        sqlx::query(sqlx::AssertSqlSafe(attach_sql))
+            .bind(snapshot.to_string_lossy().as_ref())
+            .execute(&mut *connection)
+            .await?;
+        attached = true;
+        let _: i64 = sqlx::query_scalar("SELECT sqlcipher_export('prm_backup')")
+            .fetch_one(&mut *connection)
+            .await?;
+
+        let row = sqlx::query("SELECT schema_version FROM prm_backup.app_info WHERE id = 1")
+            .fetch_one(&mut *connection)
+            .await?;
+        let schema_version: i64 = row.try_get("schema_version")?;
+        let created_at_utc: String =
+            sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')")
+                .fetch_one(&mut *connection)
+                .await?;
+        sqlx::query(
+            "CREATE TABLE prm_backup.prm_backup_metadata (
+                id INTEGER PRIMARY KEY CHECK(id = 1),
+                format_version INTEGER NOT NULL,
+                created_at_utc TEXT NOT NULL,
+                schema_version INTEGER NOT NULL
+            )",
+        )
+        .execute(&mut *connection)
+        .await?;
+        sqlx::query("INSERT INTO prm_backup.prm_backup_metadata VALUES (1, ?, ?, ?)")
+            .bind(2i64)
+            .bind(&created_at_utc)
+            .bind(schema_version)
+            .execute(&mut *connection)
+            .await?;
+
+        let integrity: String = sqlx::query_scalar("PRAGMA prm_backup.integrity_check")
+            .fetch_one(&mut *connection)
+            .await?;
+        if integrity != "ok" {
+            return Err(BackupError::IntegrityFailure);
+        }
+        let fk = sqlx::query("PRAGMA prm_backup.foreign_key_check")
+            .fetch_all(&mut *connection)
+            .await?;
+        if !fk.is_empty() {
+            return Err(BackupError::ForeignKeyFailure);
+        }
+        sqlx::query("DETACH DATABASE prm_backup")
+            .execute(&mut *connection)
+            .await?;
+        attached = false;
+
+        if verify_encrypted_database(&snapshot, &key).await? != schema_version {
+            return Err(BackupError::IntegrityFailure);
+        }
+        let encrypted_bytes = fs::metadata(&snapshot)?.len();
+        if encrypted_bytes == 0 || encrypted_bytes > MAX_BACKUP_BYTES {
+            return Err(BackupError::InvalidLength);
+        }
+
+        let mut input = File::open(&snapshot)?;
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&partial)?;
+        output.write_all(MAGIC_V2)?;
+        output.write_all(&2u32.to_le_bytes())?;
+        output.write_all(&[1, 1, 0, 0])?;
+        output.write_all(&master_salt)?;
+        output.write_all(&archive_salt)?;
+        output.write_all(&encrypted_bytes.to_le_bytes())?;
+        io::copy(&mut input, &mut output)?;
+        output.sync_all()?;
+        drop(output);
+
+        fs::hard_link(&partial, destination).map_err(|e| {
+            if e.kind() == io::ErrorKind::AlreadyExists {
+                BackupError::DestinationExists
+            } else {
+                BackupError::Io(e)
+            }
+        })?;
+        fs::remove_file(&partial)?;
+        Ok(BackupReport {
+            format_version: 2,
+            created_at_utc,
+            schema_version,
+            encrypted_bytes,
+            integrity_verified: true,
+            foreign_keys_verified: true,
+            recovery_key_cached: false,
+        })
+    }
+    .await;
+
+    if attached {
+        let _ = sqlx::query("DETACH DATABASE prm_backup")
+            .execute(&mut *connection)
+            .await;
+    }
+    let _ = fs::remove_file(&snapshot);
+    let _ = fs::remove_file(&partial);
+    match result {
+        Ok(mut report) => {
+            Ok(report)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Validate password, archive framing, SQLCipher authentication, integrity and FK constraints.
 pub(crate) async fn validate_backup(
     archive_path: &Path,
