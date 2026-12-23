@@ -43,6 +43,7 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
   const [validated, setValidated] = useState(false)
   const [restoreStaged, setRestoreStaged] = useState(false)
   const [automaticSetup, setAutomaticSetup] = useState<AutomaticBackupSetupStatus | null>(null)
+  const [automaticSetupLoadFailed, setAutomaticSetupLoadFailed] = useState(false)
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null)
   const [recoveryCodeAcknowledged, setRecoveryCodeAcknowledged] = useState(false)
   const [setupBusy, setSetupBusy] = useState(false)
@@ -51,10 +52,34 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
     let active = true
     if (!token || !allowed || !isTauri()) return
     void invoke<AutomaticBackupSetupStatus>('get_automatic_backup_setup_status', { token })
-      .then(result => { if (active) setAutomaticSetup(result) })
-      .catch(() => { if (active) setAutomaticSetup(null) })
+      .then(result => {
+        if (active) {
+          setAutomaticSetup(result)
+          setAutomaticSetupLoadFailed(false)
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setAutomaticSetup(null)
+          setAutomaticSetupLoadFailed(true)
+        }
+      })
     return () => { active = false }
   }, [token, allowed])
+
+  async function retryAutomaticSetupStatus() {
+    if (!token || !allowed || !isTauri() || setupBusy) return
+    setSetupBusy(true)
+    try {
+      const result = await invoke<AutomaticBackupSetupStatus>('get_automatic_backup_setup_status', { token })
+      setAutomaticSetup(result)
+      setAutomaticSetupLoadFailed(false)
+    } catch {
+      setAutomaticSetupLoadFailed(true)
+    } finally {
+      setSetupBusy(false)
+    }
+  }
 
   async function beginAutomaticSetup() {
     if (!token || !allowed || !isTauri() || setupBusy) return
@@ -206,6 +231,16 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
       <div className="mt-4 rounded-xl border p-4" style={{ borderColor: colors.border, background: colors.surfaceAlt }}>
         <h4 className="text-sm font-semibold">{t('settings.backup.automaticTitle')}</h4>
         <p className="mt-1 text-xs" style={{ color: colors.muted }}>{t('settings.backup.automaticDescription')}</p>
+        {automaticSetupLoadFailed && !recoveryCode && (
+          <div role="alert" className="mt-3 grid gap-2 text-sm">
+            <p>{t('settings.backup.automaticSetupStatusUnavailable')}</p>
+            <button type="button" onClick={() => void retryAutomaticSetupStatus()} disabled={setupBusy}
+              className="w-fit rounded-xl border px-4 py-2 text-sm font-semibold disabled:opacity-50"
+              style={{ borderColor: colors.border, color: colors.text }}>
+              {setupBusy ? t('common.loading') : t('settings.backup.retryAutomaticSetupStatus')}
+            </button>
+          </div>
+        )}
         {automaticSetup?.configured ? (
           <p role="status" className="mt-3 text-sm font-semibold">{t('settings.backup.automaticConfigured')}</p>
         ) : recoveryCode ? (
@@ -223,7 +258,7 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
             </button>
           </div>
         ) : (
-          <button type="button" onClick={() => void beginAutomaticSetup()} disabled={busy || setupBusy || !allowed || automaticSetup === null}
+          <button type="button" onClick={() => void beginAutomaticSetup()} disabled={busy || setupBusy || !allowed || automaticSetup === null || automaticSetupLoadFailed}
             className="mt-3 rounded-xl border px-4 py-2 text-sm font-semibold disabled:opacity-50" style={{ borderColor: colors.border, color: colors.text }}>
             {setupBusy ? t('common.loading') : t('settings.backup.beginAutomaticSetup')}
           </button>
