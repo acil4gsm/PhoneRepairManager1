@@ -289,6 +289,58 @@ pub async fn create_backup(
     }
 }
 
+
+/// Creates a V2 automatic backup using the OS-protected derived master key.
+#[tauri::command]
+pub async fn create_automatic_backup(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    destination_path: String,
+) -> Result<BackupReport, AppError> {
+    let token = Zeroizing::new(token);
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_maintenance_operation().await?;
+    let session = auth_service::validate_session(operation.connection(), &token)
+        .await
+        .map_err(AppError::from_auth)?;
+    if !session.user.is_super_admin && !session.permissions.iter().any(|p| p == "backup.manage") {
+        return Err(AppError::permission_denied());
+    }
+
+    let destination = PathBuf::from(destination_path);
+    match backup::create_automatic_backup(
+        operation.connection(),
+        database.database_path(),
+        &destination,
+    )
+    .await
+    {
+        Ok(report) => {
+            record_backup_audit(
+                operation.connection(),
+                &session.user.id,
+                "backup.create.automatic",
+                "success",
+            )
+            .await?;
+            Ok(report)
+        }
+        Err(error) => {
+            log::error!("automatic backup creation failed: {error}");
+            let _ = record_backup_audit(
+                operation.connection(),
+                &session.user.id,
+                "backup.create.automatic",
+                "failure",
+            )
+            .await;
+            Err(AppError::backup_failed())
+        }
+    }
+}
+
 /// Verifies a backup before it is offered for recovery. It does not alter the live database.
 #[tauri::command]
 pub async fn validate_backup(
