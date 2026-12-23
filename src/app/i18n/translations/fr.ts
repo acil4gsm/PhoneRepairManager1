@@ -89,6 +89,8 @@ const fr: Record<keyof typeof en, string> = {
   'settings.backup.integrityVerified': 'Les contrôles d’intégrité et de clés étrangères ont réussi.',
   'settings.backup.schemaVersion': 'Version du schéma',
   'settings.backup.encryptedSize': 'Taille de la base chiffrée',
+  'settings.backup.recoveryKeyCached': 'Une copie de la clé de récupération est enregistrée dans ce compte Windows. Conservez le mot de récupération pour un autre ordinateur.',
+  'settings.backup.recoveryKeyNotCached': 'Le cache Windows de la clé de récupération est indisponible. Conservez le mot de récupération pour vérifier cette sauvegarde.',
 
 
   'about.versionLabel': 'Version',
