@@ -76,6 +76,7 @@ const en = {
   'settings.backup.automaticTitle': 'Automatic backup recovery',
   'settings.backup.automaticDescription': 'Set up a one-time recovery code before enabling scheduled encrypted backups. The code is shown once; save it outside this computer.',
   'settings.backup.automaticConfigured': 'Automatic backup recovery is configured securely on this Windows account.',
+  'settings.backup.createAutomaticNow': 'Create automatic backup now',
   'settings.backup.beginAutomaticSetup': 'Generate one-time recovery code',
   'settings.backup.recoveryCode': 'One-time automatic backup recovery code',
   'settings.backup.recoveryCodeWarning': 'This code will not be shown again. Store it offline in a safe place before confirming. Anyone with this code and a copy of your backup can recover your shop data.',
