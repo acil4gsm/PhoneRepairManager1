@@ -450,7 +450,7 @@ pub(crate) async fn create_backup(
         // The raw-key expression is generated exclusively from our 32-byte key
         // and contains only hexadecimal characters. Bind the file path separately.
         let attach_sql = format!("ATTACH DATABASE ? AS prm_backup KEY \"{key_expr}\"");
-        sqlx::query(&attach_sql)
+        sqlx::query(sqlx::AssertSqlSafe(attach_sql))
             .bind(snapshot.to_string_lossy().as_ref())
             .execute(&mut *connection)
             .await?;
