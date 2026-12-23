@@ -142,7 +142,9 @@ fn load_cached_recovery_key(
     expected_salt: &[u8; SALT_LENGTH],
 ) -> Result<Zeroizing<[u8; KEY_LENGTH]>, BackupError> {
     let entry = recovery_cache_entry(archive_path)?;
-    let secret = entry.get_secret().map_err(|_| BackupError::RecoveryCacheUnavailable)?;
+    let secret = Zeroizing::new(
+        entry.get_secret().map_err(|_| BackupError::RecoveryCacheUnavailable)?,
+    );
     if secret.len() != SALT_LENGTH + KEY_LENGTH || &secret[..SALT_LENGTH] != expected_salt {
         return Err(BackupError::RecoveryCacheUnavailable);
     }
