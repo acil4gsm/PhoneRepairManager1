@@ -54,7 +54,7 @@ const fr: Record<keyof typeof en, string> = {
   'startup.footer': "L’application est placée dans un état de démarrage sécurisé en échec. Cet écran n’a apporté aucune modification à la base de données.",
   'startup.recoveryTitle': 'Récupérer depuis une sauvegarde chiffrée',
   'startup.recoveryDescription': 'La base de données locale n’a pas pu être ouverte. Sélectionnez une sauvegarde .prmbak vérifiée et saisissez son mot de récupération. Si la clé est déjà enregistrée dans ce compte Windows, vous pouvez laisser le mot de passe vide. La base actuelle est conservée pour permettre un retour arrière jusqu’à l’ouverture réussie de la base restaurée.',
-  'startup.prepareRecovery': 'Vérifier et préparer la récupération'
+  'startup.prepareRecovery': 'Vérifier et préparer la récupération',
 
   'settings.language': 'Langue de l’application',
   'settings.languageDescription': 'Choisissez la langue utilisée dans toute l’application.',
@@ -96,7 +96,7 @@ const fr: Record<keyof typeof en, string> = {
   'settings.backup.recoveryKeyNotCached': 'Le cache Windows de la clé de récupération est indisponible. Conservez le mot de récupération pour vérifier cette sauvegarde.',
   'settings.backup.prepareRestore': 'Préparer la restauration au prochain démarrage',
   'settings.backup.restoreConfirm': 'La sauvegarde vérifiée remplacera la base de données actuelle du magasin au prochain démarrage. La base actuelle sera conservée temporairement pour permettre un retour arrière. Continuer ?',
-  'settings.backup.restoreStaged': 'La restauration est préparée en toute sécurité. Fermez et redémarrez l’application pour l’appliquer. N’interrompez pas le premier démarrage après le redémarrage.'
+  'settings.backup.restoreStaged': 'La restauration est préparée en toute sécurité. Fermez et redémarrez l’application pour l’appliquer. N’interrompez pas le premier démarrage après le redémarrage.',
 
 
   'about.versionLabel': 'Version',
