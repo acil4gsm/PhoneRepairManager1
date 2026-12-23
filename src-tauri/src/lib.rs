@@ -1,3 +1,4 @@
+pub mod auth;
 mod app_error;
 mod commands;
 mod database;
