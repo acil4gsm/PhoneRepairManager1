@@ -9,6 +9,8 @@ use std::{
 use argon2::{Algorithm, Argon2, Params, Version};
 use getrandom::fill;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
+use keyring::Entry;
 use sqlx::{
     Row, SqliteConnection,
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
@@ -35,6 +37,7 @@ pub(crate) enum BackupError {
     ForeignKeyFailure,
     DestinationExists,
     KdfFailure,
+    RecoveryCacheUnavailable,
 }
 impl std::fmt::Display for BackupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -51,6 +54,7 @@ impl std::fmt::Display for BackupError {
             Self::ForeignKeyFailure => write!(f, "Backup contains invalid relational references"),
             Self::DestinationExists => write!(f, "Backup destination already exists"),
             Self::KdfFailure => write!(f, "Backup key derivation failed"),
+            Self::RecoveryCacheUnavailable => write!(f, "Backup recovery key cache is unavailable"),
         }
     }
 }
@@ -82,6 +86,7 @@ pub(crate) struct BackupReport {
     pub encrypted_bytes: u64,
     pub integrity_verified: bool,
     pub foreign_keys_verified: bool,
+    pub recovery_key_cached: bool,
 }
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct BackupValidationReport {
@@ -108,6 +113,44 @@ fn derive_key(
         .map_err(|_| BackupError::KdfFailure)?;
     Ok(key)
 }
+
+fn recovery_cache_entry(archive_path: &Path) -> Result<Entry, BackupError> {
+    let identity = archive_path.to_string_lossy();
+    let digest = Sha256::digest(identity.as_bytes());
+    let username = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    Entry::new("com.phonerepairmanager.desktop.backup-recovery", &username)
+        .map_err(|_| BackupError::RecoveryCacheUnavailable)
+}
+
+/// Store only the derived encryption key in the OS credential store, never the password.
+pub(crate) fn cache_recovery_key(
+    archive_path: &Path,
+    recovery_password: &str,
+) -> Result<(), BackupError> {
+    let mut archive = File::open(archive_path)?;
+    let (salt, _) = read_header(&mut archive)?;
+    let key = derive_key(recovery_password, &salt)?;
+    let entry = recovery_cache_entry(archive_path)?;
+    let mut payload = Zeroizing::new(Vec::with_capacity(SALT_LENGTH + KEY_LENGTH));
+    payload.extend_from_slice(&salt);
+    payload.extend_from_slice(&key[..]);
+    entry.set_secret(&payload).map_err(|_| BackupError::RecoveryCacheUnavailable)
+}
+
+fn load_cached_recovery_key(
+    archive_path: &Path,
+    expected_salt: &[u8; SALT_LENGTH],
+) -> Result<Zeroizing<[u8; KEY_LENGTH]>, BackupError> {
+    let entry = recovery_cache_entry(archive_path)?;
+    let secret = entry.get_secret().map_err(|_| BackupError::RecoveryCacheUnavailable)?;
+    if secret.len() != SALT_LENGTH + KEY_LENGTH || &secret[..SALT_LENGTH] != expected_salt {
+        return Err(BackupError::RecoveryCacheUnavailable);
+    }
+    let mut key = Zeroizing::new([0u8; KEY_LENGTH]);
+    key.copy_from_slice(&secret[SALT_LENGTH..]);
+    Ok(key)
+}
+
 fn key_expression(key: &[u8; KEY_LENGTH]) -> String {
     let mut result = String::with_capacity(2 + KEY_LENGTH * 2 + 1);
     result.push_str("x'");
@@ -300,6 +343,7 @@ pub(crate) async fn create_backup(
             encrypted_bytes,
             integrity_verified: true,
             foreign_keys_verified: true,
+            recovery_key_cached: false,
         })
     }
     .await;
@@ -322,7 +366,11 @@ pub(crate) async fn validate_backup(
     let parent = archive_path.parent().ok_or(BackupError::InvalidFormat)?;
     let mut archive = File::open(archive_path)?;
     let (salt, encrypted_bytes) = read_header(&mut archive)?;
-    let key = derive_key(recovery_password, &salt)?;
+    let key = if recovery_password.is_empty() {
+        load_cached_recovery_key(archive_path, &salt)?
+    } else {
+        derive_key(recovery_password, &salt)?
+    };
     let snapshot = temp_path(parent, "verify");
 
     let result = async {
