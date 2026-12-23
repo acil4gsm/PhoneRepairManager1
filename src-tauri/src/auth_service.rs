@@ -416,7 +416,7 @@ pub(crate) async fn validate_session(
     let username: String = row.try_get("username")?;
     let display_name: String = row.try_get("display_name")?;
     let is_super_admin: i64 = row.try_get("is_super_admin")?;
-    let permissions = fetch_permissions(&mut transaction, &user_id).await?;
+    let permissions = fetch_permissions(&mut *transaction, &user_id).await?;
     let expires_at_utc: String =
         sqlx::query_scalar("SELECT expires_at_utc FROM sessions WHERE id = ?")
             .bind(&session_id)
@@ -449,6 +449,7 @@ async fn fetch_permissions(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn insert_audit(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     actor_user_id: Option<&str>,
