@@ -80,9 +80,13 @@ impl AppError {
         match error {
             AuthServiceError::InvalidCredentials => Self::authentication_failed(),
             AuthServiceError::SetupAlreadyCompleted => Self::setup_already_completed(),
-            AuthServiceError::InvalidInput | AuthServiceError::PasswordPolicy => Self::invalid_input(),
+            AuthServiceError::InvalidInput | AuthServiceError::PasswordPolicy => {
+                Self::invalid_input()
+            }
             AuthServiceError::InvalidSession => Self::invalid_session(),
-            AuthServiceError::RandomSourceUnavailable | AuthServiceError::PasswordHashFailure => Self::internal(),
+            AuthServiceError::RandomSourceUnavailable | AuthServiceError::PasswordHashFailure => {
+                Self::internal()
+            }
             AuthServiceError::Database(error) => Self::from(error),
         }
     }
