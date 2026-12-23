@@ -38,6 +38,11 @@ CREATE INDEX IF NOT EXISTS ix_users_active_display_name
     ON users(is_active, display_name COLLATE NOCASE)
     WHERE archived_at_utc IS NULL;
 
+-- V1.0 has exactly one protected Super Admin identity.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_users_single_super_admin
+    ON users(is_super_admin)
+    WHERE is_super_admin = 1;
+
 CREATE TABLE IF NOT EXISTS roles (
     id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
     code TEXT NOT NULL UNIQUE COLLATE BINARY
