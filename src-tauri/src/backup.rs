@@ -20,7 +20,6 @@ use zeroize::Zeroizing;
 const MAGIC: &[u8; 8] = b"PRMBAK01";
 const MAGIC_V2: &[u8; 8] = b"PRMBAK02";
 const FORMAT_VERSION: u32 = 1;
-const AUTOMATIC_FORMAT_VERSION: u32 = 2;
 const SALT_LENGTH: usize = 16;
 const KEY_LENGTH: usize = 32;
 const HEADER_LENGTH: u64 = 36;
@@ -764,6 +763,66 @@ mod tests {
     }
 
     #[test]
+    fn automatic_v2_header_parses_only_the_supported_key_mode_and_kdf() {
+        let directory = std::env::temp_dir().join(format!(
+            "prm-backup-v2-header-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("automatic.prmbak");
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(MAGIC_V2);
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.extend_from_slice(&[1, 1, 0, 0]);
+        bytes.extend_from_slice(&[0x31; SALT_LENGTH]);
+        bytes.extend_from_slice(&[0x42; SALT_LENGTH]);
+        bytes.extend_from_slice(&1u64.to_le_bytes());
+        bytes.push(0xAA);
+        fs::write(&path, &bytes).unwrap();
+
+        let header = read_header(&mut File::open(&path).unwrap()).unwrap();
+        assert_eq!(header.format_version, 2);
+        assert_eq!(header.key_mode, ArchiveKeyMode::AutomaticRecovery);
+        assert_eq!(header.master_salt, Some([0x31; SALT_LENGTH]));
+        assert_eq!(header.archive_salt, [0x42; SALT_LENGTH]);
+        assert_eq!(header.encrypted_bytes, 1);
+
+        bytes[13] = 2;
+        fs::write(&path, &bytes).unwrap();
+        assert!(matches!(
+            read_header(&mut File::open(&path).unwrap()),
+            Err(BackupError::UnsupportedVersion)
+        ));
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn automatic_v2_archive_key_uses_the_recovery_code_and_both_salts() {
+        let recovery_code = crate::backup_recovery::generate_recovery_code().unwrap();
+        let master_salt = [0x31; SALT_LENGTH];
+        let archive_salt = [0x42; SALT_LENGTH];
+        let header = ArchiveHeader {
+            format_version: 2,
+            key_mode: ArchiveKeyMode::AutomaticRecovery,
+            master_salt: Some(master_salt),
+            archive_salt,
+            encrypted_bytes: 1,
+        };
+        let master =
+            crate::backup_recovery::derive_master_key(&recovery_code, &master_salt).unwrap();
+        let expected =
+            crate::backup_recovery::derive_archive_key(&master, &archive_salt).unwrap();
+        let actual = derive_archive_encryption_key(
+            &header,
+            Path::new("not-used-for-recovery-code.prmbak"),
+            Path::new("not-used-database.db"),
+            &recovery_code,
+        )
+        .unwrap();
+        assert_eq!(&actual[..], &expected[..]);
+    }
+    #[test]
     fn sqlcipher_key_expression_uses_raw_key_syntax() {
         let key = [0xab; KEY_LENGTH];
         assert_eq!(
@@ -822,11 +881,16 @@ mod tests {
 
                 let validation = validate_backup(
                     &archive_path,
+                    &source_path,
                     "backup recovery password for tests",
                 ).await.unwrap();
                 assert!(validation.integrity_verified);
                 assert_eq!(validation.schema_version, 3);
-                assert!(validate_backup(&archive_path, "incorrect recovery password").await.is_err());
+                assert!(validate_backup(
+                    &archive_path,
+                    &source_path,
+                    "incorrect recovery password",
+                ).await.is_err());
 
                 // Extract the verified SQLCipher payload and prove its rows survive export.
                 let mut archive = File::open(&archive_path).unwrap();
