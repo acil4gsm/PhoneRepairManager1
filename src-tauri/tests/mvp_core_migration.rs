@@ -18,7 +18,10 @@ async fn migrated_pool() -> sqlx::SqlitePool {
         .connect("sqlite::memory:")
         .await
         .expect("isolated in-memory SQLite pool should open");
-    MIGRATOR.run(&pool).await.expect("all migrations should apply");
+    MIGRATOR
+        .run(&pool)
+        .await
+        .expect("all migrations should apply");
     pool
 }
 
@@ -76,7 +79,10 @@ fn repair_records_require_existing_customer_and_device() {
         .bind("00000000-0000-4000-8000-000000000499")
         .execute(&pool)
         .await;
-        assert!(invalid.is_err(), "device must reference an existing customer");
+        assert!(
+            invalid.is_err(),
+            "device must reference an existing customer"
+        );
 
         sqlx::query(
             "INSERT INTO devices (id, customer_id, device_type, brand, model) VALUES (?, ?, 'phone', 'Test', 'Model')",
@@ -97,7 +103,10 @@ fn repair_records_require_existing_customer_and_device() {
         .bind("Screen damaged")
         .execute(&pool)
         .await;
-        assert!(mismatched_repair.is_err(), "repair customer must own its selected device");
+        assert!(
+            mismatched_repair.is_err(),
+            "repair customer must own its selected device"
+        );
 
         sqlx::query(
             "INSERT INTO repair_orders (id, job_number, customer_id, device_id, problem_description) VALUES (?, ?, ?, ?, ?)",
@@ -116,7 +125,10 @@ fn repair_records_require_existing_customer_and_device() {
         )
         .execute(&pool)
         .await;
-        assert!(reassignment.is_err(), "device ownership cannot change after repair history exists");
+        assert!(
+            reassignment.is_err(),
+            "device ownership cannot change after repair history exists"
+        );
 
         sqlx::query(
             "INSERT INTO repair_order_status_history (id, repair_order_id, new_status) VALUES (?, ?, 'received')",
@@ -132,14 +144,20 @@ fn repair_records_require_existing_customer_and_device() {
         )
         .execute(&pool)
         .await;
-        assert!(history_update.is_err(), "repair status history must not be editable");
+        assert!(
+            history_update.is_err(),
+            "repair status history must not be editable"
+        );
 
         let history_delete = sqlx::query(
             "DELETE FROM repair_order_status_history WHERE id = '00000000-0000-4000-8000-000000000414'",
         )
         .execute(&pool)
         .await;
-        assert!(history_delete.is_err(), "repair status history must not be deletable");
+        assert!(
+            history_delete.is_err(),
+            "repair status history must not be deletable"
+        );
         pool.close().await;
     });
 }
@@ -203,14 +221,20 @@ fn inventory_movements_are_append_only_and_money_uses_integer_minor_units() {
         )
         .execute(&pool)
         .await;
-        assert!(update.is_err(), "stock movement history must not be mutable");
+        assert!(
+            update.is_err(),
+            "stock movement history must not be mutable"
+        );
 
         let delete = sqlx::query(
             "DELETE FROM inventory_movements WHERE id = '00000000-0000-4000-8000-000000000502'",
         )
         .execute(&pool)
         .await;
-        assert!(delete.is_err(), "stock movement history must not be deletable");
+        assert!(
+            delete.is_err(),
+            "stock movement history must not be deletable"
+        );
 
         pool.close().await;
     });
