@@ -11,6 +11,9 @@ const KEY_LENGTH: usize = 32;
 
 const KEYRING_SERVICE: &str = "com.phonerepairmanager.desktop";
 const KEYRING_USERNAME: &str = "database-encryption-key-v1";
+const AUTO_BACKUP_SERVICE: &str = "com.phonerepairmanager.desktop.auto-backup";
+const AUTO_BACKUP_USERNAME: &str = "derived-master-key-v1";
+const AUTO_BACKUP_PAYLOAD_LENGTH: usize = 4 + 16 + KEY_LENGTH;
 
 const LOCK_FILE_NAME: &str = ".phone-repair-manager-key.lock";
 
@@ -191,6 +194,58 @@ pub(crate) fn store_database_key(
     let _lock = acquire_key_lock(database_path)?;
     let store = KeyringStore::new()?;
     store.set_secret(key)
+}
+
+/// Persist only non-secret KDF metadata and the derived automatic-backup master key.
+/// The plaintext recovery code is never accepted by this storage boundary.
+pub(crate) fn store_automatic_backup_master(
+    database_path: &Path,
+    salt: &[u8; 16],
+    master_key: &[u8; KEY_LENGTH],
+) -> Result<(), KeyManagerError> {
+    let _lock = acquire_key_lock(database_path)?;
+    let entry = Entry::new(AUTO_BACKUP_SERVICE, AUTO_BACKUP_USERNAME)
+        .map_err(|_| KeyManagerError::KeyringUnavailable)?;
+    let mut payload = Zeroizing::new(Vec::with_capacity(AUTO_BACKUP_PAYLOAD_LENGTH));
+    payload.extend_from_slice(b"PRM1");
+    payload.extend_from_slice(salt);
+    payload.extend_from_slice(master_key);
+    entry.set_secret(&payload).map_err(|_| KeyManagerError::KeyringUnavailable)
+}
+
+/// Load and validate the cached derived master key and its public KDF salt.
+pub(crate) fn load_automatic_backup_master(
+    database_path: &Path,
+) -> Result<Option<([u8; 16], Zeroizing<[u8; KEY_LENGTH]>)>, KeyManagerError> {
+    let _lock = acquire_key_lock(database_path)?;
+    let entry = Entry::new(AUTO_BACKUP_SERVICE, AUTO_BACKUP_USERNAME)
+        .map_err(|_| KeyManagerError::KeyringUnavailable)?;
+    let secret = match entry.get_secret() {
+        Ok(secret) => Zeroizing::new(secret),
+        Err(keyring::Error::NoEntry) => return Ok(None),
+        Err(_) => return Err(KeyManagerError::KeyringUnavailable),
+    };
+    if secret.len() != AUTO_BACKUP_PAYLOAD_LENGTH || &secret[..4] != b"PRM1" {
+        return Err(KeyManagerError::InvalidKeyLength(secret.len()));
+    }
+    let mut salt = [0u8; 16];
+    salt.copy_from_slice(&secret[4..20]);
+    let mut key = Zeroizing::new([0u8; KEY_LENGTH]);
+    key.copy_from_slice(&secret[20..]);
+    Ok(Some((salt, key)))
+}
+
+/// Remove the cached derived master key when automatic backups are disabled.
+pub(crate) fn delete_automatic_backup_master(
+    database_path: &Path,
+) -> Result<(), KeyManagerError> {
+    let _lock = acquire_key_lock(database_path)?;
+    let entry = Entry::new(AUTO_BACKUP_SERVICE, AUTO_BACKUP_USERNAME)
+        .map_err(|_| KeyManagerError::KeyringUnavailable)?;
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(_) => Err(KeyManagerError::KeyringUnavailable),
+    }
 }
 
 /// Production entry point for database key retrieval/provisioning.
