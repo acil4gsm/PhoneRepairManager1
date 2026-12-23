@@ -107,11 +107,14 @@ mod tests {
         let operation = gate.acquire_operation().await.unwrap();
         let maintenance_gate = gate.clone();
 
-        let mut maintenance = tokio::spawn(async move {
-            maintenance_gate.acquire_maintenance().await.unwrap()
-        });
+        let mut maintenance =
+            tokio::spawn(async move { maintenance_gate.acquire_maintenance().await.unwrap() });
 
-        assert!(timeout(Duration::from_millis(40), &mut maintenance).await.is_err());
+        assert!(
+            timeout(Duration::from_millis(40), &mut maintenance)
+                .await
+                .is_err()
+        );
         drop(operation);
 
         let permit = timeout(Duration::from_secs(2), maintenance)
@@ -122,9 +125,11 @@ mod tests {
         let mut next_operation =
             tokio::spawn(async move { operation_gate.acquire_operation().await });
 
-        assert!(timeout(Duration::from_millis(40), &mut next_operation)
-            .await
-            .is_err());
+        assert!(
+            timeout(Duration::from_millis(40), &mut next_operation)
+                .await
+                .is_err()
+        );
         drop(permit);
 
         let next_permit = timeout(Duration::from_secs(2), next_operation)
@@ -143,7 +148,11 @@ mod tests {
 
         let mut closing = tokio::spawn(async move { closing_gate.begin_close().await });
 
-        assert!(timeout(Duration::from_millis(40), &mut closing).await.is_err());
+        assert!(
+            timeout(Duration::from_millis(40), &mut closing)
+                .await
+                .is_err()
+        );
         assert_eq!(
             gate.acquire_operation().await.err(),
             Some(LifecycleError::Closing)
@@ -166,11 +175,12 @@ mod tests {
         let maintenance = gate.acquire_maintenance().await.unwrap();
         let operation_gate = gate.clone();
 
-        let mut operation =
-            tokio::spawn(async move { operation_gate.acquire_operation().await });
-        assert!(timeout(Duration::from_millis(40), &mut operation)
-            .await
-            .is_err());
+        let mut operation = tokio::spawn(async move { operation_gate.acquire_operation().await });
+        assert!(
+            timeout(Duration::from_millis(40), &mut operation)
+                .await
+                .is_err()
+        );
 
         drop(maintenance);
         let permit = timeout(Duration::from_secs(2), operation)
@@ -189,9 +199,11 @@ mod tests {
 
         let mut second =
             tokio::spawn(async move { second_gate.acquire_maintenance().await.unwrap() });
-        assert!(timeout(Duration::from_millis(40), &mut second)
-            .await
-            .is_err());
+        assert!(
+            timeout(Duration::from_millis(40), &mut second)
+                .await
+                .is_err()
+        );
 
         drop(first);
         let second_permit = timeout(Duration::from_secs(2), second)
@@ -200,11 +212,12 @@ mod tests {
             .unwrap();
 
         let operation_gate = gate.clone();
-        let mut operation =
-            tokio::spawn(async move { operation_gate.acquire_operation().await });
-        assert!(timeout(Duration::from_millis(40), &mut operation)
-            .await
-            .is_err());
+        let mut operation = tokio::spawn(async move { operation_gate.acquire_operation().await });
+        assert!(
+            timeout(Duration::from_millis(40), &mut operation)
+                .await
+                .is_err()
+        );
 
         drop(second_permit);
         let operation_permit = timeout(Duration::from_secs(2), operation)
