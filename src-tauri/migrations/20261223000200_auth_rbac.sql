@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS users (
     updated_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     archived_at_utc TEXT,
     version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
-    CHECK (archived_at_utc IS NULL OR is_active = 0)
+    CHECK (archived_at_utc IS NULL OR is_active = 0),
+    CHECK (is_super_admin = 0 OR (is_active = 1 AND archived_at_utc IS NULL))
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS ux_users_username_normalized
@@ -150,7 +151,7 @@ CREATE TABLE IF NOT EXISTS audit_events (
     correlation_id TEXT,
     details_json TEXT NOT NULL DEFAULT '{}'
         CHECK (json_valid(details_json) AND json_type(details_json) = 'object'),
-    FOREIGN KEY (actor_user_id) REFERENCES users(id) ON UPDATE RESTRICT ON DELETE SET NULL
+    FOREIGN KEY (actor_user_id) REFERENCES users(id) ON UPDATE RESTRICT ON DELETE RESTRICT
 );
 
 CREATE INDEX IF NOT EXISTS ix_audit_events_time
