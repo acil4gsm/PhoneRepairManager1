@@ -3,6 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { AlertTriangle } from 'lucide-react'
 import AboutDialog from './app/components/AboutDialog'
 import AuthGate, { type AuthenticatedSession } from './app/components/AuthGate'
+import StartupRecoveryPanel from './features/settings/StartupRecoveryPanel'
 
 import { languageMetadata, type TranslationKey } from './app/i18n'
 import { useAppController } from './app/hooks/useAppController'
@@ -221,6 +222,9 @@ function App() {
           <p className="mt-5 text-xs leading-6" style={{ color: colors.muted }}>
             {t('startup.footer')}
           </p>
+          {startupStatus.errorCode === 'database_unavailable' && (
+            <StartupRecoveryPanel colors={colors} t={t} />
+          )}
         </section>
       </main>
     )
