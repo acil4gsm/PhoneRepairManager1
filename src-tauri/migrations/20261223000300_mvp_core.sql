@@ -164,3 +164,25 @@ BEGIN
            version = version + 1
      WHERE id = NEW.inventory_item_id;
 END;
+
+-- Preserve device/customer ownership once a repair record references the device.
+CREATE TRIGGER IF NOT EXISTS trg_device_prevent_customer_reassignment_with_repairs
+BEFORE UPDATE OF customer_id ON devices
+WHEN OLD.customer_id <> NEW.customer_id
+ AND EXISTS (SELECT 1 FROM repair_orders WHERE device_id = OLD.id)
+BEGIN
+    SELECT RAISE(ABORT, 'device ownership is fixed after repair history exists');
+END;
+
+-- Repair status history is an append-only operational record.
+CREATE TRIGGER IF NOT EXISTS trg_repair_status_history_no_update
+BEFORE UPDATE ON repair_order_status_history
+BEGIN
+    SELECT RAISE(ABORT, 'repair status history is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_repair_status_history_no_delete
+BEFORE DELETE ON repair_order_status_history
+BEGIN
+    SELECT RAISE(ABORT, 'repair status history is append-only');
+END;
