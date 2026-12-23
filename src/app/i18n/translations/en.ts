@@ -87,6 +87,8 @@ const en = {
   'settings.backup.integrityVerified': 'Database integrity and foreign-key checks passed.',
   'settings.backup.schemaVersion': 'Schema version',
   'settings.backup.encryptedSize': 'Encrypted database size',
+  'settings.backup.recoveryKeyCached': 'A recovery-key copy is saved in this Windows account. Keep the recovery password for use on another computer.',
+  'settings.backup.recoveryKeyNotCached': 'The Windows recovery-key cache was unavailable. Keep the recovery password; it is required to verify this backup.',
 
 
   'about.versionLabel': 'Version',
