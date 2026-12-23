@@ -28,7 +28,7 @@ async fn migrated_memory_pool() -> sqlx::SqlitePool {
 }
 
 #[test]
-fn migration_applies_and_seeds_default_roles_and_permissions() {
+fn migrations_apply_and_seed_roles_permissions_and_mvp_schema() {
     run(async {
         let pool = migrated_memory_pool().await;
 
@@ -52,10 +52,29 @@ fn migration_applies_and_seeds_default_roles_and_permissions() {
         .await
         .unwrap();
 
-        assert_eq!(schema_version, 2);
+        assert_eq!(schema_version, 3);
         assert_eq!(role_count, 7);
         assert_eq!(permission_count, 25);
         assert_eq!(administrator_permission_count, permission_count);
+
+        for table in [
+            "customers",
+            "devices",
+            "repair_jobs",
+            "repair_job_events",
+            "inventory_categories",
+            "inventory_items",
+            "stock_movements",
+        ] {
+            let exists: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
+            )
+            .bind(table)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(exists, 1, "MVP table {table} must exist");
+        }
 
         pool.close().await;
     });
@@ -198,6 +217,140 @@ fn audit_events_are_append_only() {
         .execute(&pool)
         .await;
         assert!(delete.is_err(), "audit events must not be deletable");
+
+        pool.close().await;
+    });
+}
+
+#[test]
+fn repair_jobs_require_a_device_owned_by_the_selected_customer() {
+    run(async {
+        let pool = migrated_memory_pool().await;
+        let customer_id = "00000000-0000-4000-8000-000000000401";
+        let other_customer_id = "00000000-0000-4000-8000-000000000402";
+        let device_id = "00000000-0000-4000-8000-000000000403";
+
+        for (id, name) in [(customer_id, "Customer One"), (other_customer_id, "Customer Two")] {
+            sqlx::query("INSERT INTO customers (id, full_name) VALUES (?, ?)")
+                .bind(id)
+                .bind(name)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+
+        sqlx::query(
+            "INSERT INTO devices (id, customer_id, device_type, brand, model, imei) VALUES (?, ?, 'phone', 'TestBrand', 'Model A', ?)",
+        )
+        .bind(device_id)
+        .bind(customer_id)
+        .bind("123456789012345")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO repair_jobs (id, job_number, customer_id, device_id, title, problem_description) VALUES (?, 1, ?, ?, ?, ?)",
+        )
+        .bind("00000000-0000-4000-8000-000000000404")
+        .bind(customer_id)
+        .bind(device_id)
+        .bind("Screen replacement")
+        .bind("The display is cracked")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let mismatched_job = sqlx::query(
+            "INSERT INTO repair_jobs (id, job_number, customer_id, device_id, title, problem_description) VALUES (?, 2, ?, ?, ?, ?)",
+        )
+        .bind("00000000-0000-4000-8000-000000000405")
+        .bind(other_customer_id)
+        .bind(device_id)
+        .bind("Invalid association")
+        .bind("This device belongs to another customer")
+        .execute(&pool)
+        .await;
+        assert!(mismatched_job.is_err(), "repair job must match the device owner");
+
+        let invalid_imei = sqlx::query(
+            "INSERT INTO devices (id, customer_id, device_type, brand, model, imei) VALUES (?, ?, 'phone', 'TestBrand', 'Model B', 'not-an-imei')",
+        )
+        .bind("00000000-0000-4000-8000-000000000406")
+        .bind(customer_id)
+        .execute(&pool)
+        .await;
+        assert!(invalid_imei.is_err(), "IMEI must contain exactly 15 digits");
+
+        pool.close().await;
+    });
+}
+
+#[test]
+fn stock_movement_ledger_updates_balance_and_rejects_negative_stock() {
+    run(async {
+        let pool = migrated_memory_pool().await;
+        let item_id = "00000000-0000-4000-8000-000000000501";
+
+        sqlx::query("INSERT INTO inventory_items (id, sku, name) VALUES (?, ?, ?)")
+            .bind(item_id)
+            .bind("CASE-001")
+            .bind("Protective case")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        sqlx::query(
+            "INSERT INTO stock_movements (id, inventory_item_id, movement_type, quantity_delta, balance_after) VALUES (?, ?, 'opening_balance', 10, 10)",
+        )
+        .bind("00000000-0000-4000-8000-000000000502")
+        .bind(item_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO stock_movements (id, inventory_item_id, movement_type, quantity_delta, balance_after) VALUES (?, ?, 'adjustment_out', -3, 7)",
+        )
+        .bind("00000000-0000-4000-8000-000000000503")
+        .bind(item_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let balance: i64 = sqlx::query_scalar(
+            "SELECT quantity_on_hand FROM inventory_items WHERE id = ?",
+        )
+        .bind(item_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(balance, 7);
+
+        let oversell = sqlx::query(
+            "INSERT INTO stock_movements (id, inventory_item_id, movement_type, quantity_delta, balance_after) VALUES (?, ?, 'sale', -8, 2)",
+        )
+        .bind("00000000-0000-4000-8000-000000000504")
+        .bind(item_id)
+        .execute(&pool)
+        .await;
+        assert!(oversell.is_err(), "stock ledger must reject negative on-hand quantity");
+
+        let balance_after_rejection: i64 = sqlx::query_scalar(
+            "SELECT quantity_on_hand FROM inventory_items WHERE id = ?",
+        )
+        .bind(item_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(balance_after_rejection, 7);
+
+        let ledger_update = sqlx::query(
+            "UPDATE stock_movements SET quantity_delta = 1 WHERE id = '00000000-0000-4000-8000-000000000502'",
+        )
+        .execute(&pool)
+        .await;
+        assert!(ledger_update.is_err(), "stock movement history must be immutable");
 
         pool.close().await;
     });
