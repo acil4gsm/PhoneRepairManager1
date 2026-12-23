@@ -69,11 +69,17 @@ impl AppError {
     }
 
     pub const fn permission_denied() -> Self {
-        Self { code: AppErrorCode::PermissionDenied, message: "You do not have permission to perform this operation." }
+        Self {
+            code: AppErrorCode::PermissionDenied,
+            message: "You do not have permission to perform this operation.",
+        }
     }
 
     pub const fn backup_failed() -> Self {
-        Self { code: AppErrorCode::BackupFailed, message: "The backup operation failed. Check the selected file and recovery password." }
+        Self {
+            code: AppErrorCode::BackupFailed,
+            message: "The backup operation failed. Check the selected file and recovery password.",
+        }
     }
 
     pub const fn internal() -> Self {
