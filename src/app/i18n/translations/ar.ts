@@ -72,6 +72,23 @@ const ar: Record<keyof typeof en, string> = {
   'settings.lightModeDescription': 'مظهر مشرق وواضح',
   'settings.darkModeDescription': 'مريح للاستخدام في الإضاءة المنخفضة',
   'settings.appearanceSaved': 'يتم حفظ تفضيلات المظهر على هذا الجهاز.',
+  'settings.backup.title': 'النسخ الاحتياطي المشفّر والاستعادة',
+  'settings.backup.description': 'أنشئ نسخة احتياطية مشفّرة بكلمة استرداد مستقلة، وتحقق منها قبل الاستعادة. احتفظ بكلمة الاسترداد في مكان آمن؛ لا يمكن استرجاعها إذا فقدتها.',
+  'settings.backup.filePath': 'مسار ملف النسخة الاحتياطية',
+  'settings.backup.pathHint': 'أدخل مسار Windows كاملاً وينتهي بالامتداد .prmbak',
+  'settings.backup.recoveryPassword': 'كلمة استرداد النسخة (12 محرفاً على الأقل)',
+  'settings.backup.confirmPassword': 'تأكيد كلمة الاسترداد',
+  'settings.backup.passwordMinimum': 'استخدم كلمة استرداد بين 12 و1024 محرفاً.',
+  'settings.backup.passwordMismatch': 'كلمتا الاسترداد غير متطابقتين.',
+  'settings.backup.create': 'إنشاء نسخة احتياطية مشفّرة',
+  'settings.backup.verify': 'التحقق من نسخة موجودة',
+  'settings.backup.createSuccess': 'تم إنشاء النسخة المشفّرة والتحقق منها.',
+  'settings.backup.validationSuccess': 'اجتازت النسخة التحقق. لم تتغير قاعدة البيانات الحالية.',
+  'settings.backup.operationFailed': 'فشلت عملية النسخ الاحتياطي. تحقق من المسار والصلاحيات وكلمة الاسترداد.',
+  'settings.backup.permissionRequired': 'حسابك لا يملك صلاحية إدارة النسخ الاحتياطية.',
+  'settings.backup.integrityVerified': 'نجح فحص سلامة قاعدة البيانات والعلاقات المرجعية.',
+  'settings.backup.schemaVersion': 'إصدار المخطط',
+  'settings.backup.encryptedSize': 'حجم قاعدة البيانات المشفّرة'
 
 
   'about.versionLabel': 'الإصدار',
