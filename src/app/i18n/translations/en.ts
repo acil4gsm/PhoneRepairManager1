@@ -52,7 +52,7 @@ const en = {
   'startup.footer': "The application has been placed in a safe, read-only startup-failure state. No database changes were made by this screen.",
   'startup.recoveryTitle': 'Recover from an encrypted backup',
   'startup.recoveryDescription': 'The local database could not be opened. Select a verified .prmbak backup and enter its recovery password. If this Windows account has the recovery key cached, you may leave the password blank. The existing database is kept for rollback until the restored database opens successfully.',
-  'startup.prepareRecovery': 'Verify and prepare recovery'
+  'startup.prepareRecovery': 'Verify and prepare recovery',
 
   'settings.language': 'Application language',
   'settings.languageDescription': 'Choose the language used throughout the application.',
@@ -94,7 +94,7 @@ const en = {
   'settings.backup.recoveryKeyNotCached': 'The Windows recovery-key cache was unavailable. Keep the recovery password; it is required to verify this backup.',
   'settings.backup.prepareRestore': 'Prepare restore on next launch',
   'settings.backup.restoreConfirm': 'The verified backup will replace the current shop database the next time the application starts. The current database will be kept temporarily for rollback. Continue?',
-  'settings.backup.restoreStaged': 'Restore is safely staged. Close and restart the application to apply it. Do not interrupt the first launch after restart.'
+  'settings.backup.restoreStaged': 'Restore is safely staged. Close and restart the application to apply it. Do not interrupt the first launch after restart.',
 
 
   'about.versionLabel': 'Version',
