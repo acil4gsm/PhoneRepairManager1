@@ -108,41 +108,41 @@ mod tests {
             .build()
             .unwrap()
             .block_on(async {
-        let gate = DatabaseLifecycle::new();
-        let operation = gate.acquire_operation().await.unwrap();
-        let maintenance_gate = gate.clone();
+            let gate = DatabaseLifecycle::new();
+            let operation = gate.acquire_operation().await.unwrap();
+            let maintenance_gate = gate.clone();
 
-        let mut maintenance =
-            tokio::spawn(async move { maintenance_gate.acquire_maintenance().await.unwrap() });
+            let mut maintenance =
+                tokio::spawn(async move { maintenance_gate.acquire_maintenance().await.unwrap() });
 
-        assert!(
-            timeout(Duration::from_millis(40), &mut maintenance)
+            assert!(
+                timeout(Duration::from_millis(40), &mut maintenance)
+                    .await
+                    .is_err()
+            );
+            drop(operation);
+
+            let permit = timeout(Duration::from_secs(2), maintenance)
                 .await
-                .is_err()
-        );
-        drop(operation);
+                .unwrap()
+                .unwrap();
+            let operation_gate = gate.clone();
+            let mut next_operation =
+                tokio::spawn(async move { operation_gate.acquire_operation().await });
 
-        let permit = timeout(Duration::from_secs(2), maintenance)
-            .await
-            .unwrap()
-            .unwrap();
-        let operation_gate = gate.clone();
-        let mut next_operation =
-            tokio::spawn(async move { operation_gate.acquire_operation().await });
+            assert!(
+                timeout(Duration::from_millis(40), &mut next_operation)
+                    .await
+                    .is_err()
+            );
+            drop(permit);
 
-        assert!(
-            timeout(Duration::from_millis(40), &mut next_operation)
+            let next_permit = timeout(Duration::from_secs(2), next_operation)
                 .await
-                .is_err()
-        );
-        drop(permit);
-
-        let next_permit = timeout(Duration::from_secs(2), next_operation)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        drop(next_permit);
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            drop(next_permit);
                 });
     }
 
@@ -153,31 +153,31 @@ mod tests {
             .build()
             .unwrap()
             .block_on(async {
-        let gate = DatabaseLifecycle::new();
-        let operation = gate.acquire_operation().await.unwrap();
-        let closing_gate = gate.clone();
+            let gate = DatabaseLifecycle::new();
+            let operation = gate.acquire_operation().await.unwrap();
+            let closing_gate = gate.clone();
 
-        let mut closing = tokio::spawn(async move { closing_gate.begin_close().await });
+            let mut closing = tokio::spawn(async move { closing_gate.begin_close().await });
 
-        assert!(
-            timeout(Duration::from_millis(40), &mut closing)
+            assert!(
+                timeout(Duration::from_millis(40), &mut closing)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(
+                gate.acquire_operation().await.err(),
+                Some(LifecycleError::Closing)
+            );
+            assert_eq!(
+                gate.acquire_maintenance().await.err(),
+                Some(LifecycleError::Closing)
+            );
+
+            drop(operation);
+            timeout(Duration::from_secs(2), closing)
                 .await
-                .is_err()
-        );
-        assert_eq!(
-            gate.acquire_operation().await.err(),
-            Some(LifecycleError::Closing)
-        );
-        assert_eq!(
-            gate.acquire_maintenance().await.err(),
-            Some(LifecycleError::Closing)
-        );
-
-        drop(operation);
-        timeout(Duration::from_secs(2), closing)
-            .await
-            .unwrap()
-            .unwrap();
+                .unwrap()
+                .unwrap();
                 });
     }
 
@@ -188,24 +188,24 @@ mod tests {
             .build()
             .unwrap()
             .block_on(async {
-        let gate = DatabaseLifecycle::new();
-        let maintenance = gate.acquire_maintenance().await.unwrap();
-        let operation_gate = gate.clone();
+            let gate = DatabaseLifecycle::new();
+            let maintenance = gate.acquire_maintenance().await.unwrap();
+            let operation_gate = gate.clone();
 
-        let mut operation = tokio::spawn(async move { operation_gate.acquire_operation().await });
-        assert!(
-            timeout(Duration::from_millis(40), &mut operation)
+            let mut operation = tokio::spawn(async move { operation_gate.acquire_operation().await });
+            assert!(
+                timeout(Duration::from_millis(40), &mut operation)
+                    .await
+                    .is_err()
+            );
+
+            drop(maintenance);
+            let permit = timeout(Duration::from_secs(2), operation)
                 .await
-                .is_err()
-        );
-
-        drop(maintenance);
-        let permit = timeout(Duration::from_secs(2), operation)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        drop(permit);
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            drop(permit);
                 });
     }
 
@@ -216,39 +216,39 @@ mod tests {
             .build()
             .unwrap()
             .block_on(async {
-        let gate = DatabaseLifecycle::new();
-        let first = gate.acquire_maintenance().await.unwrap();
-        let second_gate = gate.clone();
+            let gate = DatabaseLifecycle::new();
+            let first = gate.acquire_maintenance().await.unwrap();
+            let second_gate = gate.clone();
 
-        let mut second =
-            tokio::spawn(async move { second_gate.acquire_maintenance().await.unwrap() });
-        assert!(
-            timeout(Duration::from_millis(40), &mut second)
+            let mut second =
+                tokio::spawn(async move { second_gate.acquire_maintenance().await.unwrap() });
+            assert!(
+                timeout(Duration::from_millis(40), &mut second)
+                    .await
+                    .is_err()
+            );
+
+            drop(first);
+            let second_permit = timeout(Duration::from_secs(2), second)
                 .await
-                .is_err()
-        );
+                .unwrap()
+                .unwrap();
 
-        drop(first);
-        let second_permit = timeout(Duration::from_secs(2), second)
-            .await
-            .unwrap()
-            .unwrap();
+            let operation_gate = gate.clone();
+            let mut operation = tokio::spawn(async move { operation_gate.acquire_operation().await });
+            assert!(
+                timeout(Duration::from_millis(40), &mut operation)
+                    .await
+                    .is_err()
+            );
 
-        let operation_gate = gate.clone();
-        let mut operation = tokio::spawn(async move { operation_gate.acquire_operation().await });
-        assert!(
-            timeout(Duration::from_millis(40), &mut operation)
+            drop(second_permit);
+            let operation_permit = timeout(Duration::from_secs(2), operation)
                 .await
-                .is_err()
-        );
-
-        drop(second_permit);
-        let operation_permit = timeout(Duration::from_secs(2), operation)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        drop(operation_permit);
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            drop(operation_permit);
                 });
     }
 }
