@@ -89,6 +89,9 @@ const en = {
   'settings.backup.encryptedSize': 'Encrypted database size',
   'settings.backup.recoveryKeyCached': 'A recovery-key copy is saved in this Windows account. Keep the recovery password for use on another computer.',
   'settings.backup.recoveryKeyNotCached': 'The Windows recovery-key cache was unavailable. Keep the recovery password; it is required to verify this backup.',
+  'settings.backup.prepareRestore': 'Prepare restore on next launch',
+  'settings.backup.restoreConfirm': 'The verified backup will replace the current shop database the next time the application starts. The current database will be kept temporarily for rollback. Continue?',
+  'settings.backup.restoreStaged': 'Restore is safely staged. Close and restart the application to apply it. Do not interrupt the first launch after restart.'
 
 
   'about.versionLabel': 'Version',
