@@ -1,4 +1,4 @@
-name: Generate Cargo lockfile artifact
+name: Generate Cargo lockfile artifact # temporary lockfile refresh
 
 on:
   push:
