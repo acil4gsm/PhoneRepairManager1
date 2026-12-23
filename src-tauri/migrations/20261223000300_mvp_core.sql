@@ -129,3 +129,26 @@ BEGIN
 END;
 
 UPDATE app_info SET schema_version = 3 WHERE id = 1;
+
+-- A repair order's selected device must belong to the same customer.
+CREATE TRIGGER IF NOT EXISTS trg_repair_order_customer_device_match_insert
+BEFORE INSERT ON repair_orders
+WHEN NOT EXISTS (
+    SELECT 1 FROM devices
+    WHERE devices.id = NEW.device_id
+      AND devices.customer_id = NEW.customer_id
+)
+BEGIN
+    SELECT RAISE(ABORT, 'repair order customer must own the selected device');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_repair_order_customer_device_match_update
+BEFORE UPDATE OF customer_id, device_id ON repair_orders
+WHEN NOT EXISTS (
+    SELECT 1 FROM devices
+    WHERE devices.id = NEW.device_id
+      AND devices.customer_id = NEW.customer_id
+)
+BEGIN
+    SELECT RAISE(ABORT, 'repair order customer must own the selected device');
+END;
