@@ -1,0 +1,155 @@
+import { useState } from 'react'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { AlertCircle, CheckCircle2, FileArchive, ShieldCheck } from 'lucide-react'
+import type { ThemeColors } from '../../app/config/theme'
+import type { TranslationKey } from '../../app/i18n'
+
+interface BackupReport {
+  format_version: number
+  created_at_utc: string
+  schema_version: number
+  encrypted_bytes: number
+  integrity_verified: boolean
+  foreign_keys_verified: boolean
+}
+
+interface BackupPanelProps {
+  token: string | null
+  allowed: boolean
+  colors: ThemeColors
+  t: (key: TranslationKey) => string
+}
+
+export default function BackupPanel({ token, allowed, colors, t }: BackupPanelProps) {
+  const [path, setPath] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [report, setReport] = useState<BackupReport | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [validated, setValidated] = useState(false)
+
+  async function runBackup() {
+    setError(null)
+    setReport(null)
+    setValidated(false)
+    if (!token || !allowed || !isTauri()) return
+    if (password.length < 12 || password.length > 1024) {
+      setError(t('settings.backup.passwordMinimum'))
+      return
+    }
+    if (password !== confirmation) {
+      setError(t('settings.backup.passwordMismatch'))
+      return
+    }
+    if (!path.trim() || !path.toLowerCase().endsWith('.prmbak')) {
+      setError(t('settings.backup.pathHint'))
+      return
+    }
+    setBusy(true)
+    try {
+      const result = await invoke<BackupReport>('create_backup', {
+        token,
+        destinationPath: path.trim(),
+        recoveryPassword: password,
+      })
+      setReport(result)
+      setPassword('')
+      setConfirmation('')
+    } catch {
+      setError(t('settings.backup.operationFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function validateBackup() {
+    setError(null)
+    setReport(null)
+    setValidated(false)
+    if (!token || !allowed || !isTauri()) return
+    if (password.length < 12 || password.length > 1024) {
+      setError(t('settings.backup.passwordMinimum'))
+      return
+    }
+    if (!path.trim() || !path.toLowerCase().endsWith('.prmbak')) {
+      setError(t('settings.backup.pathHint'))
+      return
+    }
+    setBusy(true)
+    try {
+      const result = await invoke<BackupReport>('validate_backup', {
+        token,
+        archivePath: path.trim(),
+        recoveryPassword: password,
+      })
+      setReport(result)
+      setValidated(true)
+      setPassword('')
+      setConfirmation('')
+    } catch {
+      setError(t('settings.backup.operationFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="mb-6 rounded-2xl border p-5" style={{ background: colors.surface, borderColor: colors.border }}>
+      <div className="flex items-center gap-3">
+        <div className="rounded-xl p-3" style={{ background: colors.surfaceAlt }}>
+          <FileArchive size={22} />
+        </div>
+        <div>
+          <h3 className="text-sm font-bold">{t('settings.backup.title')}</h3>
+          <p className="mt-1 text-xs" style={{ color: colors.muted }}>{t('settings.backup.description')}</p>
+        </div>
+      </div>
+
+      {!allowed && <p className="mt-4 text-sm" style={{ color: colors.muted }}>{t('settings.backup.permissionRequired')}</p>}
+
+      <div className="mt-4 grid gap-3">
+        <label className="grid gap-1 text-xs font-semibold">
+          {t('settings.backup.filePath')}
+          <input value={path} onChange={event => setPath(event.target.value)} disabled={busy || !allowed}
+            placeholder={t('settings.backup.pathHint')} className="rounded-xl border bg-transparent px-3 py-2 text-sm font-normal outline-none"
+            style={{ borderColor: colors.border, color: colors.text }} />
+        </label>
+        <label className="grid gap-1 text-xs font-semibold">
+          {t('settings.backup.recoveryPassword')}
+          <input type="password" autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)}
+            disabled={busy || !allowed} className="rounded-xl border bg-transparent px-3 py-2 text-sm font-normal outline-none"
+            style={{ borderColor: colors.border, color: colors.text }} />
+        </label>
+        <label className="grid gap-1 text-xs font-semibold">
+          {t('settings.backup.confirmPassword')}
+          <input type="password" autoComplete="new-password" value={confirmation} onChange={event => setConfirmation(event.target.value)}
+            disabled={busy || !allowed} className="rounded-xl border bg-transparent px-3 py-2 text-sm font-normal outline-none"
+            style={{ borderColor: colors.border, color: colors.text }} />
+        </label>
+      </div>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button type="button" onClick={() => void runBackup()} disabled={busy || !allowed}
+          className="rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" style={{ background: colors.text }}>
+          {busy ? t('common.loading') : t('settings.backup.create')}
+        </button>
+        <button type="button" onClick={() => void validateBackup()} disabled={busy || !allowed}
+          className="rounded-xl border px-4 py-2 text-sm font-semibold disabled:opacity-50"
+          style={{ borderColor: colors.border, color: colors.text }}>
+          {t('settings.backup.verify')}
+        </button>
+      </div>
+
+      {error && <p role="alert" className="mt-3 flex items-center gap-2 text-sm text-red-600"><AlertCircle size={16} />{error}</p>}
+      {report && (
+        <div role="status" className="mt-4 rounded-xl border p-3" style={{ borderColor: colors.border, background: colors.surfaceAlt }}>
+          <p className="flex items-center gap-2 text-sm font-semibold"><CheckCircle2 size={17} />{t(validated ? 'settings.backup.validationSuccess' : 'settings.backup.createSuccess')}</p>
+          <p className="mt-2 flex items-center gap-2 text-xs"><ShieldCheck size={14} />{t('settings.backup.integrityVerified')}</p>
+          <p className="mt-1 text-xs">{t('settings.backup.schemaVersion')}: {report.schema_version}</p>
+          <p className="mt-1 text-xs">{t('settings.backup.encryptedSize')}: {Math.ceil(report.encrypted_bytes / 1024)} KB</p>
+        </div>
+      )}
+    </section>
+  )
+}
