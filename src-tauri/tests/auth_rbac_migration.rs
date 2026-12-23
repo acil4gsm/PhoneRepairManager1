@@ -202,3 +202,81 @@ fn audit_events_are_append_only() {
         pool.close().await;
     });
 }
+
+
+#[test]
+fn login_attempts_are_append_only_and_session_revocation_is_terminal() {
+    run(async {
+        let pool = migrated_memory_pool().await;
+
+        sqlx::query(
+            "INSERT INTO users (id, username, username_normalized, display_name, password_hash) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind("00000000-0000-4000-8000-000000000601")
+        .bind("shop.user")
+        .bind("shop.user")
+        .bind("Shop User")
+        .bind("$argon2id$test-phc-placeholder")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO login_attempts (id, username_normalized, succeeded, failure_code) VALUES (?, ?, 0, ?)",
+        )
+        .bind("00000000-0000-4000-8000-000000000602")
+        .bind("shop.user")
+        .bind("invalid_credentials")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let attempt_update = sqlx::query(
+            "UPDATE login_attempts SET succeeded = 1, failure_code = NULL WHERE id = '00000000-0000-4000-8000-000000000602'",
+        )
+        .execute(&pool)
+        .await;
+        assert!(attempt_update.is_err(), "login evidence must not be mutable");
+
+        let attempt_delete = sqlx::query(
+            "DELETE FROM login_attempts WHERE id = '00000000-0000-4000-8000-000000000602'",
+        )
+        .execute(&pool)
+        .await;
+        assert!(attempt_delete.is_err(), "login evidence must not be deletable");
+
+        sqlx::query(
+            "INSERT INTO sessions (id, user_id, token_hash, expires_at_utc) VALUES (?, ?, ?, '2099-01-01T00:00:00.000Z')",
+        )
+        .bind("00000000-0000-4000-8000-000000000603")
+        .bind("00000000-0000-4000-8000-000000000601")
+        .bind("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let token_change = sqlx::query(
+            "UPDATE sessions SET token_hash = ? WHERE id = '00000000-0000-4000-8000-000000000603'",
+        )
+        .bind("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        .execute(&pool)
+        .await;
+        assert!(token_change.is_err(), "session token digest must be immutable");
+
+        sqlx::query(
+            "UPDATE sessions SET revoked_at_utc = '2026-12-23T00:00:00.000Z', revocation_reason = 'user_logout' WHERE id = '00000000-0000-4000-8000-000000000603'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let un_revoke = sqlx::query(
+            "UPDATE sessions SET revoked_at_utc = NULL, revocation_reason = NULL WHERE id = '00000000-0000-4000-8000-000000000603'",
+        )
+        .execute(&pool)
+        .await;
+        assert!(un_revoke.is_err(), "a revoked session must never become active again");
+
+        pool.close().await;
+    });
+}
