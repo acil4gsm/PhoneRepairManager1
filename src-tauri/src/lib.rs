@@ -4,48 +4,81 @@ mod database;
 mod key_manager;
 mod lifecycle;
 mod process_lock;
+mod startup;
 
+use startup::{AppStartupState, StartupErrorCode};
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![commands::get_database_health])
+    let builder = tauri::Builder::default()
+        .plugin(
+            tauri_plugin_log::Builder::default()
+                .level(if cfg!(debug_assertions) {
+                    log::LevelFilter::Info
+                } else {
+                    log::LevelFilter::Error
+                })
+                .build(),
+        )
+        .invoke_handler(tauri::generate_handler![
+            commands::get_database_health,
+            commands::get_startup_status
+        ])
         .setup(|app| {
-            // Get the application data directory.
-            let app_data_dir = app.path().app_data_dir()?;
+            // Always register a startup state so initialization failures can be
+            // rendered by the frontend instead of aborting Tauri setup.
+            let startup_state = match app.path().app_data_dir() {
+                Ok(app_data_dir) => match std::fs::create_dir_all(&app_data_dir) {
+                    Ok(()) => {
+                        let database_path =
+                            app_data_dir.join("phone_repair_manager.db");
 
-            // Create the directory if it does not exist.
-            std::fs::create_dir_all(&app_data_dir)?;
+                        match tauri::async_runtime::block_on(
+                            database::DatabaseState::initialize(&database_path),
+                        ) {
+                            Ok(database) => AppStartupState::ready(database),
+                            Err(error) => {
+                                let error_code =
+                                    startup::classify_database_error(error.as_ref());
+                                log::error!(
+                                    "database initialization failed ({error_code:?}): {error}"
+                                );
+                                AppStartupState::failed(error_code)
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        log::error!("application data directory could not be created: {error}");
+                        AppStartupState::failed(StartupErrorCode::AppDataUnavailable)
+                    }
+                },
+                Err(error) => {
+                    log::error!("application data directory could not be resolved: {error}");
+                    AppStartupState::failed(StartupErrorCode::AppDataUnavailable)
+                }
+            };
 
-            // Define the database file path.
-            let database_path = app_data_dir.join("phone_repair_manager.db");
-
-            // Initialize the encrypted database.
-            let database = tauri::async_runtime::block_on(database::DatabaseState::initialize(
-                &database_path,
-            ))?;
-
-            // Expose only the guarded database state, never the raw pool.
-            app.manage(database);
-
-            // Enable application logging in debug builds.
-            if cfg!(debug_assertions) {
-                app.handle().plugin(
-                    tauri_plugin_log::Builder::default()
-                        .level(log::LevelFilter::Info)
-                        .build(),
-                )?;
-            }
-
+            app.manage(startup_state);
             Ok(())
-        })
-        .build(tauri::generate_context!())
-        .expect("error while building tauri application")
-        .run(|app_handle, event| {
-            if let tauri::RunEvent::Exit = event {
-                let database = app_handle.state::<database::DatabaseState>();
+        });
+
+    // A runtime/plugin construction failure can occur before a frontend window
+    // exists. Log it and exit cleanly rather than panicking with expect().
+    let app = match builder.build(tauri::generate_context!()) {
+        Ok(app) => app,
+        Err(error) => {
+            log::error!("Tauri application construction failed: {error}");
+            return;
+        }
+    };
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            let startup_state = app_handle.state::<AppStartupState>();
+            if let Some(database) = startup_state.database() {
                 tauri::async_runtime::block_on(database.shutdown());
             }
-        });
+        }
+    });
 }
