@@ -75,7 +75,7 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
-The GitHub Actions workflows use GitHub-hosted standard runners for frontend checks, Rust tests, and Windows x64 compilation. A successful CI compile is not a substitute for testing the installer and application on supported Windows 10 and Windows 11 systems.
+Normal build/test workflows use GitHub-hosted standard runners for frontend checks, Rust tests, and Windows x64 compilation. A manual, one-off pre-publication Git-history secret audit uses the repository-scoped self-hosted Windows runner. A successful CI compile is not a substitute for testing the installer and application on supported Windows 10 and Windows 11 systems.
 
 ## Security and data boundaries
 
