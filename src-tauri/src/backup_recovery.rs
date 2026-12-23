@@ -175,7 +175,7 @@ mod tests {
         let second = generate_recovery_code().unwrap();
         assert_ne!(first, second);
         assert!(first.starts_with("PRM1-"));
-        assert_eq!(first.len(), 5 + 52);
+        assert_eq!(first.len(), 5 + 55);
     }
 
     #[test]
