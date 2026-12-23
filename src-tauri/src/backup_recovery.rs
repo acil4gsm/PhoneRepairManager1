@@ -166,7 +166,7 @@ mod tests {
         let index = damaged.len() - 2;
         damaged[index] = if damaged[index] == b'0' { b'1' } else { b'0' };
         let damaged = String::from_utf8(damaged).unwrap();
-        assert_eq!(decode_recovery_code(&damaged), Err(RecoveryCodeError::InvalidCode));
+        assert!(matches!(decode_recovery_code(&damaged), Err(RecoveryCodeError::InvalidCode)));
     }
 
     #[test]
@@ -196,9 +196,9 @@ mod tests {
 
     #[test]
     fn recovery_code_checksum_is_not_a_substitute_for_randomness_or_password_validation() {
-        assert_eq!(
+        assert!(matches!(
             derive_master_key("PRM1-INVALID", &[0u8; SALT_BYTES]),
             Err(RecoveryCodeError::InvalidCode)
-        );
+        ));
     }
 }
