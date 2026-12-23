@@ -35,6 +35,9 @@ impl DatabaseState {
         // Acquire exclusive process ownership before key access, DB open, or migration.
         let _process_lock = DatabaseProcessLock::acquire(database_path)?;
 
+        // Complete any password-verified restore before reading the database key.
+        crate::backup::apply_pending_restore(database_path).await?;
+
         // Retrieve or securely provision the database encryption key.
         let encryption_key = load_or_create_database_key(database_path)?;
 
