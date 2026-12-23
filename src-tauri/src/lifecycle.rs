@@ -101,8 +101,13 @@ mod tests {
     use super::*;
     use tokio::time::{Duration, timeout};
 
-    #[tokio::test]
-    async fn maintenance_waits_for_active_operations_and_blocks_new_ones() {
+    #[test]
+    fn maintenance_waits_for_active_operations_and_blocks_new_ones() {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
         let gate = DatabaseLifecycle::new();
         let operation = gate.acquire_operation().await.unwrap();
         let maintenance_gate = gate.clone();
@@ -138,10 +143,16 @@ mod tests {
             .unwrap()
             .unwrap();
         drop(next_permit);
+                });
     }
 
-    #[tokio::test]
-    async fn close_rejects_new_operations_and_waits_for_existing_permits() {
+    #[test]
+    fn close_rejects_new_operations_and_waits_for_existing_permits() {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
         let gate = DatabaseLifecycle::new();
         let operation = gate.acquire_operation().await.unwrap();
         let closing_gate = gate.clone();
@@ -167,10 +178,16 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+                });
     }
 
-    #[tokio::test]
-    async fn maintenance_guard_releases_exclusive_access_on_drop() {
+    #[test]
+    fn maintenance_guard_releases_exclusive_access_on_drop() {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
         let gate = DatabaseLifecycle::new();
         let maintenance = gate.acquire_maintenance().await.unwrap();
         let operation_gate = gate.clone();
@@ -189,10 +206,16 @@ mod tests {
             .unwrap()
             .unwrap();
         drop(permit);
+                });
     }
 
-    #[tokio::test]
-    async fn concurrent_maintenance_requests_are_serialized() {
+    #[test]
+    fn concurrent_maintenance_requests_are_serialized() {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
         let gate = DatabaseLifecycle::new();
         let first = gate.acquire_maintenance().await.unwrap();
         let second_gate = gate.clone();
@@ -226,5 +249,6 @@ mod tests {
             .unwrap()
             .unwrap();
         drop(operation_permit);
+                });
     }
 }
