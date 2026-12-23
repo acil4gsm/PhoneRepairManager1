@@ -72,6 +72,23 @@ const fr: Record<keyof typeof en, string> = {
   'settings.lightModeDescription': 'Apparence claire et lumineuse',
   'settings.darkModeDescription': 'Confortable en faible luminosité',
   'settings.appearanceSaved': 'Vos préférences d’apparence sont enregistrées sur cet appareil.',
+  'settings.backup.title': 'Sauvegardes chiffrées et récupération',
+  'settings.backup.description': 'Créez une sauvegarde chiffrée avec un mot de récupération indépendant et vérifiez-la avant toute récupération. Conservez ce mot de passe en lieu sûr : il ne peut pas être récupéré s’il est perdu.',
+  'settings.backup.filePath': 'Chemin du fichier de sauvegarde',
+  'settings.backup.pathHint': 'Saisissez un chemin Windows complet se terminant par .prmbak',
+  'settings.backup.recoveryPassword': 'Mot de récupération (12 caractères ou plus)',
+  'settings.backup.confirmPassword': 'Confirmer le mot de récupération',
+  'settings.backup.passwordMinimum': 'Utilisez un mot de récupération de 12 à 1024 caractères.',
+  'settings.backup.passwordMismatch': 'Les mots de récupération ne correspondent pas.',
+  'settings.backup.create': 'Créer une sauvegarde chiffrée',
+  'settings.backup.verify': 'Vérifier une sauvegarde existante',
+  'settings.backup.createSuccess': 'La sauvegarde chiffrée a été créée et vérifiée.',
+  'settings.backup.validationSuccess': 'La sauvegarde a passé la validation. La base active n’a pas été modifiée.',
+  'settings.backup.operationFailed': 'Échec de l’opération. Vérifiez le chemin, les autorisations et le mot de récupération.',
+  'settings.backup.permissionRequired': 'Votre compte ne dispose pas de l’autorisation de gérer les sauvegardes.',
+  'settings.backup.integrityVerified': 'Les contrôles d’intégrité et de clés étrangères ont réussi.',
+  'settings.backup.schemaVersion': 'Version du schéma',
+  'settings.backup.encryptedSize': 'Taille de la base chiffrée'
 
 
   'about.versionLabel': 'Version',
