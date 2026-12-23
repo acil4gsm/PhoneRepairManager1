@@ -31,16 +31,14 @@ pub fn run() {
             let startup_state = match app.path().app_data_dir() {
                 Ok(app_data_dir) => match std::fs::create_dir_all(&app_data_dir) {
                     Ok(()) => {
-                        let database_path =
-                            app_data_dir.join("phone_repair_manager.db");
+                        let database_path = app_data_dir.join("phone_repair_manager.db");
 
-                        match tauri::async_runtime::block_on(
-                            database::DatabaseState::initialize(&database_path),
-                        ) {
+                        match tauri::async_runtime::block_on(database::DatabaseState::initialize(
+                            &database_path,
+                        )) {
                             Ok(database) => AppStartupState::ready(database),
                             Err(error) => {
-                                let error_code =
-                                    startup::classify_database_error(error.as_ref());
+                                let error_code = startup::classify_database_error(error.as_ref());
                                 log::error!(
                                     "database initialization failed ({error_code:?}): {error}"
                                 );
