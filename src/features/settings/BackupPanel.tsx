@@ -1,8 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { AlertCircle, CheckCircle2, FileArchive, ShieldCheck } from 'lucide-react'
 import type { ThemeColors } from '../../app/config/theme'
 import type { TranslationKey } from '../../app/i18n'
+
+interface AutomaticBackupSetupStatus {
+  configured: boolean
+}
 
 interface BackupReport {
   format_version: number
@@ -38,6 +42,53 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
   const [error, setError] = useState<string | null>(null)
   const [validated, setValidated] = useState(false)
   const [restoreStaged, setRestoreStaged] = useState(false)
+  const [automaticSetup, setAutomaticSetup] = useState<AutomaticBackupSetupStatus | null>(null)
+  const [recoveryCode, setRecoveryCode] = useState<string | null>(null)
+  const [recoveryCodeAcknowledged, setRecoveryCodeAcknowledged] = useState(false)
+  const [setupBusy, setSetupBusy] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    if (!token || !allowed || !isTauri()) return
+    void invoke<AutomaticBackupSetupStatus>('get_automatic_backup_setup_status', { token })
+      .then(result => { if (active) setAutomaticSetup(result) })
+      .catch(() => { if (active) setAutomaticSetup(null) })
+    return () => { active = false }
+  }, [token, allowed])
+
+  async function beginAutomaticSetup() {
+    if (!token || !allowed || !isTauri() || setupBusy) return
+    setError(null)
+    setSetupBusy(true)
+    try {
+      const code = await invoke<string>('begin_automatic_backup_setup', { token })
+      setRecoveryCode(code)
+      setRecoveryCodeAcknowledged(false)
+    } catch {
+      setError(t('settings.backup.automaticSetupFailed'))
+    } finally {
+      setSetupBusy(false)
+    }
+  }
+
+  async function confirmAutomaticSetup() {
+    if (!token || !allowed || !isTauri() || !recoveryCode || !recoveryCodeAcknowledged || setupBusy) return
+    setError(null)
+    setSetupBusy(true)
+    try {
+      const result = await invoke<AutomaticBackupSetupStatus>('confirm_automatic_backup_setup', {
+        token,
+        acknowledgedSavedOffline: true,
+      })
+      setAutomaticSetup(result)
+      setRecoveryCode(null)
+      setRecoveryCodeAcknowledged(false)
+    } catch {
+      setError(t('settings.backup.automaticSetupFailed'))
+    } finally {
+      setSetupBusy(false)
+    }
+  }
 
   async function runBackup() {
     setError(null)
@@ -151,6 +202,33 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
       </div>
 
       {!allowed && <p className="mt-4 text-sm" style={{ color: colors.muted }}>{t('settings.backup.permissionRequired')}</p>}
+
+      <div className="mt-4 rounded-xl border p-4" style={{ borderColor: colors.border, background: colors.surfaceAlt }}>
+        <h4 className="text-sm font-semibold">{t('settings.backup.automaticTitle')}</h4>
+        <p className="mt-1 text-xs" style={{ color: colors.muted }}>{t('settings.backup.automaticDescription')}</p>
+        {automaticSetup?.configured ? (
+          <p role="status" className="mt-3 text-sm font-semibold">{t('settings.backup.automaticConfigured')}</p>
+        ) : recoveryCode ? (
+          <div className="mt-3 grid gap-3">
+            <p className="text-xs" style={{ color: colors.muted }}>{t('settings.backup.recoveryCodeWarning')}</p>
+            <textarea readOnly value={recoveryCode} rows={3} className="w-full select-all rounded-lg border bg-transparent p-3 text-center font-mono text-sm tracking-wider"
+              style={{ borderColor: colors.border, color: colors.text }} aria-label={t('settings.backup.recoveryCode')} />
+            <label className="flex items-start gap-2 text-xs">
+              <input type="checkbox" checked={recoveryCodeAcknowledged} onChange={event => setRecoveryCodeAcknowledged(event.target.checked)} disabled={setupBusy} />
+              <span>{t('settings.backup.recoveryCodeSaved')}</span>
+            </label>
+            <button type="button" onClick={() => void confirmAutomaticSetup()} disabled={setupBusy || !recoveryCodeAcknowledged}
+              className="rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" style={{ background: colors.text }}>
+              {setupBusy ? t('common.loading') : t('settings.backup.confirmAutomaticSetup')}
+            </button>
+          </div>
+        ) : (
+          <button type="button" onClick={() => void beginAutomaticSetup()} disabled={busy || setupBusy || !allowed || automaticSetup === null}
+            className="mt-3 rounded-xl border px-4 py-2 text-sm font-semibold disabled:opacity-50" style={{ borderColor: colors.border, color: colors.text }}>
+            {setupBusy ? t('common.loading') : t('settings.backup.beginAutomaticSetup')}
+          </button>
+        )}
+      </div>
 
       <div className="mt-4 grid gap-3">
         <label className="grid gap-1 text-xs font-semibold">
