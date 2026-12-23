@@ -8,14 +8,9 @@ use std::sync::OnceLock;
 
 use serde::Serialize;
 use sqlx::{Connection, Row, SqliteConnection};
-use zeroize::Zeroizing;
-
 use crate::auth::{generate_session_token, hash_password, hash_session_token, verify_password};
 
 const ADMIN_ROLE_ID: &str = "00000000-0000-4000-8000-000000000001";
-const IDLE_TIMEOUT_SQL: &str = "-30 minutes";
-const SESSION_LENGTH_SQL: &str = "+30 minutes";
-
 static DUMMY_PASSWORD_HASH: OnceLock<Option<String>> = OnceLock::new();
 
 #[derive(Debug)]
@@ -142,7 +137,7 @@ pub(crate) async fn bootstrap_super_admin(
     )
     .await?;
 
-    let permissions = fetch_permissions(&mut transaction, &user_id).await?;
+    let permissions = fetch_permissions(&mut *transaction, &user_id).await?;
     let expires_at_utc: String = sqlx::query_scalar(
         "SELECT expires_at_utc FROM sessions WHERE id = ?",
     )
@@ -200,10 +195,12 @@ pub(crate) async fn login(
             let dummy_hash = DUMMY_PASSWORD_HASH.get_or_init(|| {
                 hash_password("dummy-password-used-only-for-timing-equalization").ok()
             });
-            dummy_hash
-                .as_deref()
-                .is_some_and(|encoded_hash| verify_password(password, encoded_hash))
-                && false
+            {
+                if let Some(encoded_hash) = dummy_hash.as_deref() {
+                    let _ = verify_password(password, encoded_hash);
+                }
+                false
+            }
         }
     };
 
