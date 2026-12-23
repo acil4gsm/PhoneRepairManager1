@@ -17,7 +17,7 @@ const AUTO_BACKUP_PAYLOAD_LENGTH: usize = 4 + 16 + KEY_LENGTH;
 
 const LOCK_FILE_NAME: &str = ".phone-repair-manager-key.lock";
 
-type AutomaticBackupMaster = ([u8; 16], Zeroizing<[u8; KEY_LENGTH]>);
+pub(crate) type AutomaticBackupMaster = ([u8; 16], Zeroizing<[u8; KEY_LENGTH]>);
 
 #[derive(Debug)]
 pub enum KeyManagerError {
