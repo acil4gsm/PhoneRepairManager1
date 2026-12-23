@@ -15,10 +15,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: desktop-preview-${{ github.ref }}-${{ matrix.os }}
-  cancel-in-progress: true
-
 jobs:
   build:
     name: Build preview installer (${{ matrix.os }})
@@ -35,6 +31,9 @@ jobs:
             artifact_name: prm-linux-x64-preview-package
             artifact_path: src-tauri/target/release/bundle/deb/*.deb
     runs-on: ${{ matrix.os }}
+    concurrency:
+      group: desktop-preview-${{ github.ref }}-${{ matrix.os }}
+      cancel-in-progress: true
     timeout-minutes: 90
 
     steps:
