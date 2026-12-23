@@ -66,6 +66,20 @@ impl RecoverySetupState {
         Ok(display_code)
     }
 
+    /// Copy the short-lived derived material so a failed credential-store write can be retried.
+    /// The pending state is cleared only after the caller confirms persistence succeeded.
+    pub(crate) fn snapshot(&self) -> Result<Option<PendingRecoverySetup>, RecoveryCodeError> {
+        self.pending
+            .lock()
+            .map(|pending| {
+                pending.as_ref().map(|value| PendingRecoverySetup {
+                    salt: value.salt,
+                    master_key: Zeroizing::new(*value.master_key),
+                })
+            })
+            .map_err(|_| RecoveryCodeError::KdfFailure)
+    }
+
     pub(crate) fn take(&self) -> Result<Option<PendingRecoverySetup>, RecoveryCodeError> {
         self.pending
             .lock()
