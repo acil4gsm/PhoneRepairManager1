@@ -58,6 +58,17 @@ fn core_mvp_tables_are_created_by_additive_migrations() {
 fn repair_records_require_existing_customer_and_device() {
     run(async {
         let pool = migrated_pool().await;
+        sqlx::query(
+            "INSERT INTO customers (id, customer_number, full_name, phone) VALUES (?, ?, ?, ?)",
+        )
+        .bind("00000000-0000-4000-8000-000000000410")
+        .bind("C-0001")
+        .bind("Test Customer")
+        .bind("0550000000")
+        .execute(&pool)
+        .await
+        .unwrap();
+
         let invalid = sqlx::query(
             "INSERT INTO devices (id, customer_id, device_type, brand, model) VALUES (?, ?, 'phone', 'Test', 'Model')",
         )
@@ -66,6 +77,27 @@ fn repair_records_require_existing_customer_and_device() {
         .execute(&pool)
         .await;
         assert!(invalid.is_err(), "device must reference an existing customer");
+
+        sqlx::query(
+            "INSERT INTO devices (id, customer_id, device_type, brand, model) VALUES (?, ?, 'phone', 'Test', 'Model')",
+        )
+        .bind("00000000-0000-4000-8000-000000000411")
+        .bind("00000000-0000-4000-8000-000000000410")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let mismatched_repair = sqlx::query(
+            "INSERT INTO repair_orders (id, job_number, customer_id, device_id, problem_description) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind("00000000-0000-4000-8000-000000000412")
+        .bind("R-0001")
+        .bind("00000000-0000-4000-8000-000000000499")
+        .bind("00000000-0000-4000-8000-000000000411")
+        .bind("Screen damaged")
+        .execute(&pool)
+        .await;
+        assert!(mismatched_repair.is_err(), "repair customer must own its selected device");
         pool.close().await;
     });
 }
