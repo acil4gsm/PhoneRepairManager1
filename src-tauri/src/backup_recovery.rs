@@ -50,7 +50,10 @@ pub(crate) struct RecoverySetupState {
 impl RecoverySetupState {
     /// Generate a one-time display code and retain only the short-lived setup state in RAM.
     pub(crate) fn begin(&self) -> Result<String, RecoveryCodeError> {
-        let mut pending = self.pending.lock().map_err(|_| RecoveryCodeError::KdfFailure)?;
+        let mut pending = self
+            .pending
+            .lock()
+            .map_err(|_| RecoveryCodeError::KdfFailure)?;
         if pending.is_some() {
             return Err(RecoveryCodeError::KdfFailure);
         }
@@ -70,7 +73,6 @@ impl RecoverySetupState {
             .map_err(|_| RecoveryCodeError::KdfFailure)
     }
 }
-
 
 /// Generates a one-time-display recovery code containing 256 random bits.
 /// Callers must display the returned string only during initial setup.
