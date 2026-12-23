@@ -82,6 +82,8 @@ const en = {
   'settings.backup.recoveryCodeSaved': 'I have securely saved this recovery code outside this computer.',
   'settings.backup.confirmAutomaticSetup': 'Confirm and securely save setup key',
   'settings.backup.automaticSetupFailed': 'Automatic backup recovery setup failed. No scheduled backups have been enabled.',
+  'settings.backup.automaticSetupStatusUnavailable': 'The automatic backup recovery status could not be loaded. Setup remains disabled until the status is checked successfully.',
+  'settings.backup.retryAutomaticSetupStatus': 'Retry status check',
   'settings.backup.title': 'Encrypted backups & recovery',
   'settings.backup.description': 'Create a separately encrypted shop backup and verify it before recovery. Keep the recovery password somewhere safe; it cannot be recovered if lost.',
   'settings.backup.filePath': 'Backup file path',
