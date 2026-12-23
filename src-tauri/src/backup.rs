@@ -38,6 +38,8 @@ pub(crate) enum BackupError {
     DestinationExists,
     KdfFailure,
     RecoveryCacheUnavailable,
+    PendingRestoreExists,
+    PendingRestoreInvalid,
 }
 impl std::fmt::Display for BackupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -55,6 +57,8 @@ impl std::fmt::Display for BackupError {
             Self::DestinationExists => write!(f, "Backup destination already exists"),
             Self::KdfFailure => write!(f, "Backup key derivation failed"),
             Self::RecoveryCacheUnavailable => write!(f, "Backup recovery key cache is unavailable"),
+            Self::PendingRestoreExists => write!(f, "A database restore is already pending"),
+            Self::PendingRestoreInvalid => write!(f, "The pending database restore could not be completed"),
         }
     }
 }
@@ -95,6 +99,178 @@ pub(crate) struct BackupValidationReport {
     pub encrypted_bytes: u64,
     pub integrity_verified: bool,
     pub foreign_keys_verified: bool,
+}
+
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct RestoreStagingReport {
+    pub format_version: u32,
+    pub schema_version: i64,
+    pub encrypted_bytes: u64,
+    pub integrity_verified: bool,
+    pub foreign_keys_verified: bool,
+    pub restart_required: bool,
+}
+
+fn pending_restore_entry() -> Result<Entry, BackupError> {
+    Entry::new(
+        "com.phonerepairmanager.desktop.backup-restore",
+        "pending-database-key-v1",
+    )
+    .map_err(|_| BackupError::RecoveryCacheUnavailable)
+}
+
+fn pending_restore_paths(database_path: &Path) -> Result<(PathBuf, PathBuf, PathBuf), BackupError> {
+    let parent = database_path.parent().ok_or(BackupError::InvalidFormat)?;
+    Ok((
+        parent.join(".prm-restore.pending"),
+        parent.join(".prm-restore.database"),
+        parent.join(".prm-restore.rollback"),
+    ))
+}
+
+/// Stage a fully verified database and its key for an atomic next-startup replacement.
+pub(crate) async fn stage_restore(
+    archive_path: &Path,
+    database_path: &Path,
+    recovery_password: &str,
+) -> Result<RestoreStagingReport, BackupError> {
+    let (marker_path, staged_path, rollback_path) = pending_restore_paths(database_path)?;
+    if marker_path.exists() || staged_path.exists() || rollback_path.exists() {
+        return Err(BackupError::PendingRestoreExists);
+    }
+    let parent = database_path.parent().ok_or(BackupError::InvalidFormat)?;
+    if !parent.is_dir() || archive_path == database_path {
+        return Err(BackupError::InvalidFormat);
+    }
+
+    let mut archive = File::open(archive_path)?;
+    let (salt, encrypted_bytes) = read_header(&mut archive)?;
+    let key = if recovery_password.is_empty() {
+        load_cached_recovery_key(archive_path, &salt)?
+    } else {
+        derive_key(recovery_password, &salt)?
+    };
+
+    let stage_result = async {
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged_path)?;
+        io::copy(&mut archive, &mut output)?;
+        output.sync_all()?;
+        drop(output);
+
+        let schema_version = verify_encrypted_database(&staged_path, &key).await?;
+        let options = SqliteConnectOptions::new()
+            .filename(&staged_path)
+            .create_if_missing(false)
+            .read_only(true)
+            .with_sqlcipher_key(&*key);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await?;
+        let metadata = sqlx::query(
+            "SELECT format_version, schema_version FROM prm_backup_metadata WHERE id = 1",
+        )
+        .fetch_one(&pool)
+        .await?;
+        let format_version: i64 = metadata.try_get("format_version")?;
+        let metadata_schema: i64 = metadata.try_get("schema_version")?;
+        pool.close().await;
+        if format_version != i64::from(FORMAT_VERSION) || metadata_schema != schema_version {
+            return Err(BackupError::InvalidFormat);
+        }
+
+        // Persist the key before publishing the marker. A marker is the commit record.
+        let entry = pending_restore_entry()?;
+        entry.set_secret(&key[..]).map_err(|_| BackupError::RecoveryCacheUnavailable)?;
+        let mut marker = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&marker_path)?;
+        marker.write_all(b"PRMRESTORE01")?;
+        marker.sync_all()?;
+        Ok(RestoreStagingReport {
+            format_version: FORMAT_VERSION,
+            schema_version,
+            encrypted_bytes,
+            integrity_verified: true,
+            foreign_keys_verified: true,
+            restart_required: true,
+        })
+    }
+    .await;
+
+    if stage_result.is_err() {
+        let _ = fs::remove_file(&staged_path);
+        let _ = fs::remove_file(&marker_path);
+        if let Ok(entry) = pending_restore_entry() {
+            let _ = entry.delete_credential();
+        }
+    }
+    stage_result
+}
+
+/// Complete a staged restore before opening the database on the next launch.
+/// The marker makes this operation idempotent across process interruption.
+pub(crate) async fn apply_pending_restore(database_path: &Path) -> Result<(), BackupError> {
+    let (marker_path, staged_path, rollback_path) = pending_restore_paths(database_path)?;
+    if !marker_path.exists() {
+        return Ok(());
+    }
+    let marker = fs::read(&marker_path)?;
+    if marker != b"PRMRESTORE01" {
+        return Err(BackupError::PendingRestoreInvalid);
+    }
+
+    let entry = pending_restore_entry()?;
+    let pending_secret = Zeroizing::new(
+        entry.get_secret().map_err(|_| BackupError::PendingRestoreInvalid)?,
+    );
+    if pending_secret.len() != KEY_LENGTH {
+        return Err(BackupError::PendingRestoreInvalid);
+    }
+    let mut key = Zeroizing::new([0u8; KEY_LENGTH]);
+    key.copy_from_slice(&pending_secret);
+
+    if staged_path.exists() {
+        verify_encrypted_database(&staged_path, &key).await?;
+        if database_path.exists() && !rollback_path.exists() {
+            fs::rename(database_path, &rollback_path)?;
+        } else if database_path.exists() {
+            // A prior attempt may already have installed the new DB. Never overwrite
+            // an unexplained live file while a rollback file also exists.
+            if verify_encrypted_database(database_path, &key).await.is_err() {
+                return Err(BackupError::PendingRestoreInvalid);
+            }
+        }
+        if !database_path.exists() {
+            if let Err(error) = fs::rename(&staged_path, database_path) {
+                if rollback_path.exists() && !database_path.exists() {
+                    let _ = fs::rename(&rollback_path, database_path);
+                }
+                return Err(BackupError::Io(error));
+            }
+        }
+    }
+
+    verify_encrypted_database(database_path, &key).await?;
+    if crate::key_manager::store_database_key(database_path, &key).is_err() {
+        // Preserve the pending marker and rollback copy so a later launch can retry.
+        if rollback_path.exists() {
+            let failed_path = database_path.with_extension("restore.failed");
+            let _ = fs::rename(database_path, failed_path);
+            let _ = fs::rename(&rollback_path, database_path);
+        }
+        return Err(BackupError::PendingRestoreInvalid);
+    }
+
+    fs::remove_file(&marker_path)?;
+    let _ = fs::remove_file(&rollback_path);
+    let _ = entry.delete_credential();
+    Ok(())
 }
 
 fn derive_key(
