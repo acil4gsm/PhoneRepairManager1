@@ -17,7 +17,7 @@ jobs:
       - name: Apply rustfmt and commit formatting
         shell: pwsh
         run: |
-          cargo fmt --all
+          cargo fmt --manifest-path src-tauri/Cargo.toml --all
           if ($LASTEXITCODE -ne 0) { throw "cargo fmt failed" }
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
