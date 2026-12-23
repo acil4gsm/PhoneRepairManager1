@@ -17,6 +17,8 @@ const AUTO_BACKUP_PAYLOAD_LENGTH: usize = 4 + 16 + KEY_LENGTH;
 
 const LOCK_FILE_NAME: &str = ".phone-repair-manager-key.lock";
 
+type AutomaticBackupMaster = ([u8; 16], Zeroizing<[u8; KEY_LENGTH]>);
+
 #[derive(Debug)]
 pub enum KeyManagerError {
     Io(io::Error),
@@ -239,7 +241,7 @@ pub(crate) fn store_automatic_backup_master(
 /// Load and validate the cached derived master key and its public KDF salt.
 pub(crate) fn load_automatic_backup_master(
     database_path: &Path,
-) -> Result<Option<([u8; 16], Zeroizing<[u8; KEY_LENGTH]>)>, KeyManagerError> {
+) -> Result<Option<AutomaticBackupMaster>, KeyManagerError> {
     let _lock = acquire_key_lock(database_path)?;
     let entry = Entry::new(AUTO_BACKUP_SERVICE, AUTO_BACKUP_USERNAME)
         .map_err(|_| KeyManagerError::KeyringUnavailable)?;
@@ -249,17 +251,6 @@ pub(crate) fn load_automatic_backup_master(
         Err(_) => return Err(KeyManagerError::KeyringUnavailable),
     };
     decode_automatic_backup_payload(&secret).map(Some)
-}
-
-/// Remove the cached derived master key when automatic backups are disabled.
-pub(crate) fn delete_automatic_backup_master(database_path: &Path) -> Result<(), KeyManagerError> {
-    let _lock = acquire_key_lock(database_path)?;
-    let entry = Entry::new(AUTO_BACKUP_SERVICE, AUTO_BACKUP_USERNAME)
-        .map_err(|_| KeyManagerError::KeyringUnavailable)?;
-    match entry.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err(KeyManagerError::KeyringUnavailable),
-    }
 }
 
 /// Production entry point for database key retrieval/provisioning.
