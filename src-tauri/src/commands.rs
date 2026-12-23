@@ -1,11 +1,13 @@
 use serde::Serialize;
 use sqlx::Row;
+use std::path::PathBuf;
 use tauri::State;
 use zeroize::Zeroizing;
 
 use crate::{
     app_error::AppError,
     auth_service::{self, AuthenticatedSession, SessionContext},
+    backup::{self, BackupReport, BackupValidationReport},
     startup::{AppStartupState, StartupStatus},
 };
 
@@ -26,20 +28,11 @@ pub fn get_startup_status(startup: State<'_, AppStartupState>) -> StartupStatus 
 pub async fn get_database_health(
     startup: State<'_, AppStartupState>,
 ) -> Result<DatabaseHealth, AppError> {
-    let database = startup
-        .database()
-        .ok_or_else(AppError::database_unavailable)?;
-
-    // The operation guard remains alive across the complete awaited query.
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
     let row = sqlx::query("SELECT schema_version FROM app_info WHERE id = 1")
-        .fetch_one(operation.connection())
-        .await?;
-
-    Ok(DatabaseHealth {
-        status: "ok",
-        schema_version: row.try_get("schema_version")?,
-    })
+        .fetch_one(operation.connection()).await?;
+    Ok(DatabaseHealth { status: "ok", schema_version: row.try_get("schema_version")? })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -51,13 +44,10 @@ pub struct AuthSetupStatus {
 pub async fn get_auth_setup_status(
     startup: State<'_, AppStartupState>,
 ) -> Result<AuthSetupStatus, AppError> {
-    let database = startup
-        .database()
-        .ok_or_else(AppError::database_unavailable)?;
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
     let setup_required = auth_service::setup_required(operation.connection())
-        .await
-        .map_err(AppError::from_auth)?;
+        .await.map_err(AppError::from_auth)?;
     Ok(AuthSetupStatus { setup_required })
 }
 
@@ -70,19 +60,11 @@ pub async fn bootstrap_super_admin(
     client_instance_id: Option<String>,
 ) -> Result<AuthenticatedSession, AppError> {
     let password = Zeroizing::new(password);
-    let database = startup
-        .database()
-        .ok_or_else(AppError::database_unavailable)?;
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
     auth_service::bootstrap_super_admin(
-        operation.connection(),
-        &username,
-        &display_name,
-        &password,
-        client_instance_id.as_deref(),
-    )
-    .await
-    .map_err(AppError::from_auth)
+        operation.connection(), &username, &display_name, &password, client_instance_id.as_deref(),
+    ).await.map_err(AppError::from_auth)
 }
 
 #[tauri::command]
@@ -93,18 +75,11 @@ pub async fn login(
     client_instance_id: Option<String>,
 ) -> Result<AuthenticatedSession, AppError> {
     let password = Zeroizing::new(password);
-    let database = startup
-        .database()
-        .ok_or_else(AppError::database_unavailable)?;
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
     auth_service::login(
-        operation.connection(),
-        &username,
-        &password,
-        client_instance_id.as_deref(),
-    )
-    .await
-    .map_err(AppError::from_auth)
+        operation.connection(), &username, &password, client_instance_id.as_deref(),
+    ).await.map_err(AppError::from_auth)
 }
 
 #[tauri::command]
@@ -114,17 +89,10 @@ pub async fn logout(
     client_instance_id: Option<String>,
 ) -> Result<(), AppError> {
     let token = Zeroizing::new(token);
-    let database = startup
-        .database()
-        .ok_or_else(AppError::database_unavailable)?;
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    auth_service::logout(
-        operation.connection(),
-        &token,
-        client_instance_id.as_deref(),
-    )
-    .await
-    .map_err(AppError::from_auth)
+    auth_service::logout(operation.connection(), &token, client_instance_id.as_deref())
+        .await.map_err(AppError::from_auth)
 }
 
 #[tauri::command]
@@ -133,13 +101,96 @@ pub async fn get_current_session(
     token: String,
 ) -> Result<SessionContext, AppError> {
     let token = Zeroizing::new(token);
-    let database = startup
-        .database()
-        .ok_or_else(AppError::database_unavailable)?;
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
     auth_service::validate_session(operation.connection(), &token)
-        .await
-        .map_err(AppError::from_auth)
+        .await.map_err(AppError::from_auth)
+}
+
+/// Creates a password-protected, independently encrypted backup.
+/// The recovery password is never persisted or logged.
+#[tauri::command]
+pub async fn create_backup(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    destination_path: String,
+    recovery_password: String,
+) -> Result<BackupReport, AppError> {
+    let token = Zeroizing::new(token);
+    let recovery_password = Zeroizing::new(recovery_password);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::validate_session(operation.connection(), &token)
+        .await.map_err(AppError::from_auth)?;
+    if !session.user.is_super_admin && !session.permissions.iter().any(|p| p == "backup.manage") {
+        return Err(AppError::permission_denied());
+    }
+
+    let destination = PathBuf::from(destination_path);
+    match backup::create_backup(operation.connection(), &destination, &recovery_password).await {
+        Ok(report) => {
+            record_backup_audit(operation.connection(), &session.user.id, "backup.create", "success").await?;
+            Ok(report)
+        }
+        Err(error) => {
+            log::error!("backup creation failed: {error}");
+            let _ = record_backup_audit(operation.connection(), &session.user.id, "backup.create", "failure").await;
+            Err(AppError::backup_failed())
+        }
+    }
+}
+
+/// Verifies a backup before it is offered for recovery. It does not alter the live database.
+#[tauri::command]
+pub async fn validate_backup(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    archive_path: String,
+    recovery_password: String,
+) -> Result<BackupValidationReport, AppError> {
+    let token = Zeroizing::new(token);
+    let recovery_password = Zeroizing::new(recovery_password);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::validate_session(operation.connection(), &token)
+        .await.map_err(AppError::from_auth)?;
+    if !session.user.is_super_admin && !session.permissions.iter().any(|p| p == "backup.manage") {
+        return Err(AppError::permission_denied());
+    }
+
+    let path = PathBuf::from(archive_path);
+    match backup::validate_backup(&path, &recovery_password).await {
+        Ok(report) => {
+            record_backup_audit(operation.connection(), &session.user.id, "backup.validate", "success").await?;
+            Ok(report)
+        }
+        Err(error) => {
+            log::error!("backup validation failed: {error}");
+            let _ = record_backup_audit(operation.connection(), &session.user.id, "backup.validate", "failure").await;
+            Err(AppError::backup_failed())
+        }
+    }
+}
+
+async fn record_backup_audit(
+    connection: &mut sqlx::SqliteConnection,
+    actor_user_id: &str,
+    action_code: &str,
+    result: &str,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "INSERT INTO audit_events (id, actor_user_id, action_code, entity_type, result, details_json)
+         VALUES (
+            lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' ||
+            substr(lower(hex(randomblob(2))), 2) || '-' ||
+            substr('89ab', abs(random()) % 4 + 1, 1) ||
+            substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6))),
+            ?, ?, 'backup', ?, '{\"format_version\":1}'
+         )"
+    )
+    .bind(actor_user_id).bind(action_code).bind(result)
+    .execute(connection).await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -148,10 +199,7 @@ mod tests {
 
     #[test]
     fn health_response_contains_only_safe_diagnostic_fields() {
-        let health = DatabaseHealth {
-            status: "ok",
-            schema_version: 1,
-        };
+        let health = DatabaseHealth { status: "ok", schema_version: 1 };
         let value = serde_json::to_value(health).unwrap();
         assert_eq!(value["status"], "ok");
         assert_eq!(value["schema_version"], 1);
