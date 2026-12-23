@@ -42,7 +42,6 @@ pub async fn get_database_health(
     })
 }
 
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AuthSetupStatus {
     pub setup_required: bool,
