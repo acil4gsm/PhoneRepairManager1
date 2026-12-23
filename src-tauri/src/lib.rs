@@ -34,6 +34,7 @@ pub fn run() {
             commands::logout,
             commands::get_current_session,
             commands::create_backup,
+            commands::create_automatic_backup,
             commands::validate_backup,
             commands::stage_backup_restore,
             commands::get_automatic_backup_setup_status,
