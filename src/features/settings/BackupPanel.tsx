@@ -11,6 +11,7 @@ interface BackupReport {
   encrypted_bytes: number
   integrity_verified: boolean
   foreign_keys_verified: boolean
+  recovery_key_cached: boolean
 }
 
 interface BackupPanelProps {
@@ -68,7 +69,7 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
     setReport(null)
     setValidated(false)
     if (!token || !allowed || !isTauri()) return
-    if (password.length < 12 || password.length > 1024) {
+    if (password.length > 0 && (password.length < 12 || password.length > 1024)) {
       setError(t('settings.backup.passwordMinimum'))
       return
     }
@@ -148,6 +149,7 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
           <p className="mt-2 flex items-center gap-2 text-xs"><ShieldCheck size={14} />{t('settings.backup.integrityVerified')}</p>
           <p className="mt-1 text-xs">{t('settings.backup.schemaVersion')}: {report.schema_version}</p>
           <p className="mt-1 text-xs">{t('settings.backup.encryptedSize')}: {Math.ceil(report.encrypted_bytes / 1024)} KB</p>
+          {!validated && <p className="mt-1 text-xs">{t(report.recovery_key_cached ? 'settings.backup.recoveryKeyCached' : 'settings.backup.recoveryKeyNotCached')}</p>}
         </div>
       )}
     </section>
