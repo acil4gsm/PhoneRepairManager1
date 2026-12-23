@@ -519,3 +519,150 @@ fn new_id() -> Result<String, AuthServiceError> {
         bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
     ))
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
+
+    static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+    fn run<F>(future: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime should initialize")
+            .block_on(future);
+    }
+
+    async fn migrated_memory_pool() -> sqlx::SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory SQLite pool should initialize");
+        MIGRATOR
+            .run(&pool)
+            .await
+            .expect("all migrations should apply to the isolated test database");
+        pool
+    }
+
+    #[test]
+    fn bootstrap_login_and_session_idle_expiry_work_end_to_end() {
+        run(async {
+            let pool = migrated_memory_pool().await;
+            let mut connection = pool.acquire().await.unwrap();
+
+            assert!(setup_required(&mut connection).await.unwrap());
+
+            let bootstrap = bootstrap_super_admin(
+                &mut connection,
+                "Root.Admin",
+                "Shop Owner",
+                "a-strong-bootstrap-password",
+                Some("test-client"),
+            )
+            .await
+            .unwrap();
+
+            assert!(bootstrap.user.is_super_admin);
+            assert_eq!(bootstrap.user.username, "Root.Admin");
+            assert_eq!(bootstrap.permissions.len(), 25);
+            assert!(!setup_required(&mut connection).await.unwrap());
+
+            let stored_bootstrap_digest: String = sqlx::query_scalar(
+                "SELECT token_hash FROM sessions WHERE user_id = ?",
+            )
+            .bind(&bootstrap.user.id)
+            .fetch_one(&mut *connection)
+            .await
+            .unwrap();
+            assert_eq!(
+                Some(stored_bootstrap_digest),
+                hash_session_token(&bootstrap.token),
+                "only the digest of the opaque bearer token may be persisted"
+            );
+
+            let failed_login = login(
+                &mut connection,
+                "root.admin",
+                "incorrect-password",
+                Some("test-client"),
+            )
+            .await;
+            assert!(matches!(
+                failed_login,
+                Err(AuthServiceError::InvalidCredentials)
+            ));
+
+            let authenticated = login(
+                &mut connection,
+                "ROOT.ADMIN",
+                "a-strong-bootstrap-password",
+                Some("test-client"),
+            )
+            .await
+            .unwrap();
+            assert!(authenticated.user.is_super_admin);
+            assert_eq!(authenticated.permissions.len(), 25);
+
+            let context = validate_session(&mut connection, &authenticated.token)
+                .await
+                .unwrap();
+            assert_eq!(context.user.id, authenticated.user.id);
+            assert_eq!(context.permissions.len(), 25);
+
+            let attempt_count: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM login_attempts")
+                    .fetch_one(&mut *connection)
+                    .await
+                    .unwrap();
+            assert_eq!(attempt_count, 2);
+
+            let authenticated_digest = hash_session_token(&authenticated.token).unwrap();
+            sqlx::query(
+                "UPDATE sessions SET last_activity_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-31 minutes') WHERE token_hash = ?",
+            )
+            .bind(&authenticated_digest)
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+
+            let expired = validate_session(&mut connection, &authenticated.token).await;
+            assert!(matches!(expired, Err(AuthServiceError::InvalidSession)));
+
+            let revoked_reason: Option<String> = sqlx::query_scalar(
+                "SELECT revocation_reason FROM sessions WHERE token_hash = ?",
+            )
+            .bind(&authenticated_digest)
+            .fetch_one(&mut *connection)
+            .await
+            .unwrap();
+            assert_eq!(revoked_reason.as_deref(), Some("idle_timeout"));
+
+            logout(&mut connection, &bootstrap.token, Some("test-client"))
+                .await
+                .unwrap();
+            assert!(matches!(
+                validate_session(&mut connection, &bootstrap.token).await,
+                Err(AuthServiceError::InvalidSession)
+            ));
+
+            pool.close().await;
+        });
+    }
+
+    #[test]
+    fn username_validation_rejects_non_ascii_and_out_of_range_values() {
+        assert_eq!(normalize_username("  Repair.Admin  ").as_deref(), Some("repair.admin"));
+        assert!(normalize_username("ab").is_none());
+        assert!(normalize_username("repair admin").is_none());
+        assert!(normalize_username("مستخدم").is_none());
+        assert!(normalize_username(&"a".repeat(65)).is_none());
+    }
+}
