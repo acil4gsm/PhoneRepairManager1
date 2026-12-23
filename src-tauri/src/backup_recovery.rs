@@ -38,7 +38,6 @@ impl std::error::Error for RecoveryCodeError {}
 
 /// Volatile first-run setup material. It is intentionally never serialized or persisted.
 pub(crate) struct PendingRecoverySetup {
-    pub code: Zeroizing<String>,
     pub salt: [u8; SALT_BYTES],
     pub master_key: Zeroizing<[u8; MASTER_KEY_BYTES]>,
 }
@@ -60,7 +59,7 @@ impl RecoverySetupState {
         fill(&mut salt).map_err(|_| RecoveryCodeError::RandomSourceUnavailable)?;
         let master_key = derive_master_key(&code, &salt)?;
         let display_code = code.to_string();
-        *pending = Some(PendingRecoverySetup { code, salt, master_key });
+        *pending = Some(PendingRecoverySetup { salt, master_key });
         Ok(display_code)
     }
 
