@@ -89,6 +89,8 @@ const ar: Record<keyof typeof en, string> = {
   'settings.backup.integrityVerified': 'نجح فحص سلامة قاعدة البيانات والعلاقات المرجعية.',
   'settings.backup.schemaVersion': 'إصدار المخطط',
   'settings.backup.encryptedSize': 'حجم قاعدة البيانات المشفّرة',
+  'settings.backup.recoveryKeyCached': 'حُفظت نسخة من مفتاح الاسترداد في حساب Windows هذا. احتفظ بكلمة الاسترداد لاستخدامها على حاسوب آخر.',
+  'settings.backup.recoveryKeyNotCached': 'تعذر حفظ مفتاح الاسترداد في Windows. احتفظ بكلمة الاسترداد؛ فهي مطلوبة للتحقق من النسخة.',
 
 
   'about.versionLabel': 'الإصدار',
