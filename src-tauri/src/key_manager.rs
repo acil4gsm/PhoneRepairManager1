@@ -378,8 +378,14 @@ mod tests {
         let payload = encode_automatic_backup_payload(&salt, &key);
         let mut wrong_magic = payload.to_vec();
         wrong_magic[0] = b'X';
-        assert!(matches!(decode_automatic_backup_payload(&wrong_magic), Err(KeyManagerError::InvalidKeyLength(_))));
-        assert!(matches!(decode_automatic_backup_payload(&payload[..payload.len()-1]), Err(KeyManagerError::InvalidKeyLength(_))));
+        assert!(matches!(
+            decode_automatic_backup_payload(&wrong_magic),
+            Err(KeyManagerError::InvalidKeyLength(_))
+        ));
+        assert!(matches!(
+            decode_automatic_backup_payload(&payload[..payload.len() - 1]),
+            Err(KeyManagerError::InvalidKeyLength(_))
+        ));
     }
 
     #[cfg(unix)]
