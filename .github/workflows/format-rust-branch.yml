@@ -18,6 +18,7 @@ jobs:
       - name: Check out feature branch
         uses: actions/checkout@v4
         with:
+          ref: feature/mvp-windows-foundation
           persist-credentials: true
 
       - name: Install stable Rust
@@ -25,19 +26,24 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Format Rust sources
-        shell: pwsh
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all
-
-      - name: Commit formatting changes
+      - name: Format and safely publish Rust formatting
         shell: pwsh
         run: |
-          if (-not (git diff --quiet)) {
+          for ($attempt = 1; $attempt -le 5; $attempt++) {
+            git fetch origin feature/mvp-windows-foundation
+            git reset --hard origin/feature/mvp-windows-foundation
+            cargo fmt --manifest-path src-tauri/Cargo.toml --all
+            if (git diff --quiet) {
+              Write-Host "Rust sources are already formatted."
+              break
+            }
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add src-tauri
             git commit -m "style(rust): apply rustfmt"
-            git push
+            git push origin HEAD:feature/mvp-windows-foundation
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 5) { throw "Could not publish formatting after five safe retries." }
           }
 
       - name: Verify formatting
