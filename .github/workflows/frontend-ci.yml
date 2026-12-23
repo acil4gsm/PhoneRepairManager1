@@ -2,7 +2,7 @@ name: Frontend CI
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   frontend:
     name: Frontend checks
-    runs-on: [self-hosted, Windows, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
 
     steps:
@@ -31,17 +31,13 @@ jobs:
           cache: npm
 
       - name: Install locked dependencies
-        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm ci
 
       - name: Run unit tests
-        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm test
 
       - name: Run ESLint
-        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm run lint
 
       - name: Build production frontend
-        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm run build
