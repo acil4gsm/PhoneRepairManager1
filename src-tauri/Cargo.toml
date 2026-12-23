@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Phone Repair Manager desktop application for phone sales and repair shop workflows."
 authors = ["you"]
 license = ""
-repository = ""
+repository = "https://github.com/acil4gsm/PhoneRepairManager1"
 edition = "2024"
 rust-version = "1.94"
 
