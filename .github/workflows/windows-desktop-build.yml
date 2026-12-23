@@ -45,15 +45,15 @@ jobs:
         shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm run build
 
-      - name: Install stable Rust
-        uses: dtolnay/rust-toolchain@stable
-
       - name: Add Git Bash to PATH for Rust toolchain action
         shell: powershell -ExecutionPolicy Bypass -File {0}
         run: |
           $bash = "C:\Program Files\Git\bin"
           if (-not (Test-Path (Join-Path $bash "bash.exe"))) { throw "Git Bash was not found at $bash" }
           Add-Content -Path $env:GITHUB_PATH -Value $bash
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Cargo dependencies
         uses: swatinem/rust-cache@v2
