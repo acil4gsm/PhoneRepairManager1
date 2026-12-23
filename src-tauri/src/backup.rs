@@ -151,10 +151,12 @@ pub(crate) async fn create_backup(
     let snapshot = temp_path(parent, "snapshot");
     let partial = temp_path(parent, "archive");
 
+    let mut attached = false;
     let result = async {
         sqlx::query("ATTACH DATABASE ? AS prm_backup KEY ?")
             .bind(snapshot.to_string_lossy().as_ref()).bind(&key_expr)
             .execute(&mut *connection).await?;
+        attached = true;
         sqlx::query("SELECT sqlcipher_export('prm_backup')")
             .execute(&mut *connection).await?;
 
@@ -182,6 +184,7 @@ pub(crate) async fn create_backup(
         let fk = sqlx::query("PRAGMA prm_backup.foreign_key_check").fetch_all(&mut *connection).await?;
         if !fk.is_empty() { return Err(BackupError::ForeignKeyFailure); }
         sqlx::query("DETACH DATABASE prm_backup").execute(&mut *connection).await?;
+        attached = false;
 
         if verify_encrypted_database(&snapshot, &key).await? != schema_version {
             return Err(BackupError::IntegrityFailure);
@@ -212,6 +215,9 @@ pub(crate) async fn create_backup(
         })
     }.await;
 
+    if attached {
+        let _ = sqlx::query("DETACH DATABASE prm_backup").execute(&mut *connection).await;
+    }
     let _ = fs::remove_file(&snapshot);
     let _ = fs::remove_file(&partial);
     result
