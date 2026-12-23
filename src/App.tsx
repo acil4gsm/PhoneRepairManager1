@@ -1,8 +1,36 @@
+import { useEffect, useState } from 'react'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { AlertTriangle } from 'lucide-react'
+
+import { languageMetadata, type TranslationKey } from './app/i18n'
 import { useAppController } from './app/hooks/useAppController'
 import Sidebar from './app/layout/Sidebar'
 import Header from './app/layout/Header'
 import PageRenderer from './app/layout/PageRenderer'
 import { DEFAULT_BUSINESS_CALENDAR_SETTINGS } from './app/config/calendar'
+
+type StartupErrorCode =
+  | 'another_instance_running'
+  | 'app_data_unavailable'
+  | 'database_unavailable'
+  | 'internal'
+
+interface StartupStatus {
+  status: 'ready' | 'failed'
+  error_code?: StartupErrorCode
+}
+
+type StartupViewState =
+  | 'checking'
+  | 'ready'
+  | { status: 'failed'; errorCode: StartupErrorCode }
+
+const startupErrorTranslation: Record<StartupErrorCode, TranslationKey> = {
+  another_instance_running: 'startup.anotherInstanceRunning',
+  app_data_unavailable: 'startup.appDataUnavailable',
+  database_unavailable: 'startup.databaseUnavailable',
+  internal: 'startup.internal',
+}
 
 function App() {
   const {
@@ -28,6 +56,103 @@ function App() {
     changeLanguage,
     t,
   } = useAppController()
+
+  const [startupStatus, setStartupStatus] = useState<StartupViewState>('checking')
+
+  useEffect(() => {
+    let active = true
+
+    if (!isTauri()) {
+      setStartupStatus('ready')
+      return () => {
+        active = false
+      }
+    }
+
+    void invoke<StartupStatus>('get_startup_status')
+      .then(status => {
+        if (!active) return
+
+        if (status.status === 'failed') {
+          setStartupStatus({
+            status: 'failed',
+            errorCode: status.error_code ?? 'internal',
+          })
+        } else {
+          setStartupStatus('ready')
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setStartupStatus({ status: 'failed', errorCode: 'internal' })
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  if (startupStatus === 'checking') {
+    return (
+      <main
+        className="flex min-h-screen items-center justify-center p-6"
+        style={{ background: colors.page, color: colors.muted }}
+        role="status"
+        aria-live="polite"
+      >
+        {t('common.loading')}
+      </main>
+    )
+  }
+
+  if (startupStatus !== 'ready') {
+    const errorKey = startupErrorTranslation[startupStatus.errorCode]
+
+    return (
+      <main
+        dir={languageMetadata[language].direction}
+        className="flex min-h-screen items-center justify-center p-6"
+        style={{ background: colors.page, color: colors.text }}
+      >
+        <section
+          role="alert"
+          aria-live="assertive"
+          className="w-full max-w-xl rounded-2xl border p-7 shadow-sm"
+          style={{
+            background: colors.surface,
+            borderColor: colors.border,
+          }}
+        >
+          <div
+            className="mb-5 inline-flex rounded-2xl p-3"
+            style={{ background: theme.soft, color: theme.primary }}
+          >
+            <AlertTriangle size={30} />
+          </div>
+
+          <h1 className="text-xl font-bold">{t('startup.title')}</h1>
+          <p className="mt-2 text-sm" style={{ color: colors.muted }}>
+            {t('startup.description')}
+          </p>
+
+          <p
+            className="mt-5 rounded-xl border p-4 text-sm leading-7"
+            style={{
+              background: colors.page,
+              borderColor: colors.border,
+            }}
+          >
+            {t(errorKey)}
+          </p>
+
+          <p className="mt-5 text-xs leading-6" style={{ color: colors.muted }}>
+            {t('startup.footer')}
+          </p>
+        </section>
+      </main>
+    )
+  }
 
   return (
     <div
