@@ -656,13 +656,33 @@ pub(crate) async fn create_backup(
     }
 }
 
-
 /// Create a V2 archive using the configured automatic-recovery master key.
 /// Every archive receives an independent random salt and derived SQLCipher key.
 pub(crate) async fn create_automatic_backup(
     connection: &mut SqliteConnection,
     database_path: &Path,
     destination: &Path,
+) -> Result<BackupReport, BackupError> {
+    let (master_salt, master_key) =
+        crate::key_manager::load_automatic_backup_master(database_path)
+            .map_err(|_| BackupError::RecoveryCacheUnavailable)?
+            .ok_or(BackupError::RecoveryCacheUnavailable)?;
+    create_automatic_backup_with_master(
+        connection,
+        database_path,
+        destination,
+        master_salt,
+        master_key,
+    )
+    .await
+}
+
+async fn create_automatic_backup_with_master(
+    connection: &mut SqliteConnection,
+    _database_path: &Path,
+    destination: &Path,
+    master_salt: [u8; SALT_LENGTH],
+    master_key: Zeroizing<[u8; KEY_LENGTH]>,
 ) -> Result<BackupReport, BackupError> {
     if destination.extension().and_then(|s| s.to_str()) != Some("prmbak") {
         return Err(BackupError::InvalidFormat);
@@ -675,9 +695,6 @@ pub(crate) async fn create_automatic_backup(
         return Err(BackupError::DestinationExists);
     }
 
-    let (master_salt, master_key) = crate::key_manager::load_automatic_backup_master(database_path)
-        .map_err(|_| BackupError::RecoveryCacheUnavailable)?
-        .ok_or(BackupError::RecoveryCacheUnavailable)?;
     let mut archive_salt = [0u8; SALT_LENGTH];
     fill(&mut archive_salt).map_err(|_| BackupError::KdfFailure)?;
     let key = crate::backup_recovery::derive_archive_key(&master_key, &archive_salt)
@@ -792,12 +809,7 @@ pub(crate) async fn create_automatic_backup(
     }
     let _ = fs::remove_file(&snapshot);
     let _ = fs::remove_file(&partial);
-    match result {
-        Ok(mut report) => {
-            Ok(report)
-        }
-        Err(error) => Err(error),
-    }
+    result
 }
 
 /// Validate password, archive framing, SQLCipher authentication, integrity and FK constraints.
@@ -1008,6 +1020,35 @@ mod tests {
                     &archive_path,
                     "backup recovery password for tests",
                 ).await.unwrap();
+
+                let automatic_archive = directory.join("automatic.prmbak");
+                let recovery_code = crate::backup_recovery::generate_recovery_code().unwrap();
+                let master_salt = [0x37; SALT_LENGTH];
+                let master_key =
+                    crate::backup_recovery::derive_master_key(&recovery_code, &master_salt)
+                        .unwrap();
+                let automatic_report = create_automatic_backup_with_master(
+                    &mut connection,
+                    &source_path,
+                    &automatic_archive,
+                    master_salt,
+                    master_key,
+                )
+                .await
+                .unwrap();
+                assert_eq!(automatic_report.format_version, 2);
+                assert!(automatic_report.integrity_verified);
+                assert!(automatic_report.foreign_keys_verified);
+                let automatic_validation = validate_backup(
+                    &automatic_archive,
+                    &source_path,
+                    &recovery_code,
+                )
+                .await
+                .unwrap();
+                assert_eq!(automatic_validation.format_version, 2);
+                assert_eq!(automatic_validation.schema_version, 3);
+                assert!(automatic_validation.integrity_verified);
                 assert!(report.integrity_verified);
                 assert!(report.foreign_keys_verified);
                 assert_eq!(report.schema_version, 3);
