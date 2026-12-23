@@ -54,6 +54,10 @@ const fr: Record<keyof typeof en, string> = {
   'settings.appearanceSaved': 'Vos préférences d’apparence sont enregistrées sur cet appareil.',
 
 
+  'about.versionLabel': 'Version',
+  'about.developedBy': 'Développé et maintenu par',
+  'about.productAttribution': 'Un produit de Veltrano Digital',
+  'about.close': 'Fermer la fenêtre À propos',
   'app.version': 'Version 0.1.0',
   'header.openMenu': 'Ouvrir le menu',
   'header.closeMenu': 'Fermer le menu',

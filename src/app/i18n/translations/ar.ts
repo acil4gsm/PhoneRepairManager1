@@ -54,6 +54,10 @@ const ar: Record<keyof typeof en, string> = {
   'settings.appearanceSaved': 'يتم حفظ تفضيلات المظهر على هذا الجهاز.',
 
 
+  'about.versionLabel': 'الإصدار',
+  'about.developedBy': 'تطوير وصيانة',
+  'about.productAttribution': 'أحد منتجات Veltrano Digital',
+  'about.close': 'إغلاق نافذة حول التطبيق',
   'app.version': 'الإصدار 0.1.0',
   'header.openMenu': 'فتح القائمة',
   'header.closeMenu': 'إغلاق القائمة',
