@@ -11,7 +11,6 @@ pub enum StartupErrorCode {
     AnotherInstanceRunning,
     AppDataUnavailable,
     DatabaseUnavailable,
-    Internal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
