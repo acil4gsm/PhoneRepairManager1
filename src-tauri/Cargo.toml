@@ -26,6 +26,7 @@ serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 keyring = { version = "=4.2.0", default-features = false, features = ["v1"] }
 tauri = { version = "2.13.1", features = [] }
+tauri-plugin-log = "=2.10.2"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "sync", "time"] }
 sqlx = { version = "0.9", default-features = false, features = ["macros", "migrate", "runtime-tokio", "sqlite"] }
 sqlx-sqlite = { path = "vendor/sqlx-sqlite", features = ["sqlcipher"] }
