@@ -31,12 +31,13 @@ Authentication/RBAC, operational business tables, complete CRUD workflows, LAN s
 
 ## Requirements and support targets
 
-- Windows 10 and Windows 11 (64-bit).
-- Linux desktop builds are a product target; the exact supported distributions and packaging matrix remain subject to release validation.
+- Windows 10 and Windows 11 (64-bit) only for V1.0.
+- Windows 7 and Windows XP are not supported.
+- Linux desktop builds are outside the V1.0 scope and are deferred to a possible later release.
 - Node.js/npm for the frontend toolchain.
-- Rust/Cargo and the native Tauri prerequisites for the selected operating system.
+- Rust/Cargo, Visual Studio C++ Build Tools, Windows SDK, and WebView2 prerequisites for Windows development and packaging.
 
-Windows 7 and Windows XP are not supported targets. Security controls such as Windows Defender and Smart App Control must not be disabled as an installation requirement.
+Security controls such as Windows Defender and Smart App Control must not be disabled as an installation requirement.
 
 ## Development
 
@@ -65,14 +66,14 @@ npm run lint
 npm run build
 ```
 
-Run Rust tests from the Tauri project directory:
+Run Rust tests from the Tauri project directory on the supported Windows development environment:
 
-```bash
+```powershell
 cd src-tauri
 cargo test
 ```
 
-Use the Tauri CLI/build workflow appropriate to the target OS to run or package the desktop application. Native Windows and Linux builds must be validated on their respective supported environments; a successful frontend test run alone does not establish desktop release readiness.
+Use the Tauri CLI/build workflow for the Windows NSIS installer. A successful frontend test run alone does not establish desktop release readiness.
 
 ## Security and data boundaries
 
@@ -83,7 +84,7 @@ Use the Tauri CLI/build workflow appropriate to the target OS to run or package 
 
 ## Verification status of this snapshot
 
-The current source snapshot's Node test suite was run with Node.js 22.16.0 using `node --experimental-strip-types --test tests/*.test.mjs`: **20 passed, 0 failed**. Rust compilation/tests, frontend production build, ESLint, native Windows/Linux packaging, and GUI/WebView visual checks have not been verified in this execution environment.
+The current source snapshot's Node test suite was previously reported as 20 passed, 0 failed. That historical result is not a verification of the current branch. Rust compilation/tests, frontend production build, ESLint, native Windows packaging, and GUI/WebView visual checks must be run and recorded for the exact commit being evaluated.
 
 ## License
 
