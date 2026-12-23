@@ -286,3 +286,31 @@ SELECT '00000000-0000-4000-8000-000000000007', id FROM permissions
 WHERE code IN ('customers.read', 'devices.read', 'repairs.read', 'inventory.read', 'purchasing.read', 'sales.read', 'payments.read', 'reports.read');
 
 UPDATE app_info SET schema_version = 2 WHERE id = 1;
+
+-- Authentication attempts are security evidence and must remain append-only.
+CREATE TRIGGER IF NOT EXISTS trg_login_attempts_prevent_update
+BEFORE UPDATE ON login_attempts
+BEGIN
+    SELECT RAISE(ABORT, 'login_attempts_are_append_only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_login_attempts_prevent_delete
+BEFORE DELETE ON login_attempts
+BEGIN
+    SELECT RAISE(ABORT, 'login_attempts_are_append_only');
+END;
+
+-- A session's owner and token digest are immutable. Revocation is terminal.
+CREATE TRIGGER IF NOT EXISTS trg_sessions_prevent_identity_change
+BEFORE UPDATE OF id, user_id, token_hash, created_at_utc ON sessions
+BEGIN
+    SELECT RAISE(ABORT, 'session_identity_is_immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_sessions_prevent_unrevoke
+BEFORE UPDATE OF revoked_at_utc, revocation_reason ON sessions
+WHEN OLD.revoked_at_utc IS NOT NULL
+ AND (NEW.revoked_at_utc IS NULL OR NEW.revocation_reason IS NULL)
+BEGIN
+    SELECT RAISE(ABORT, 'session_revocation_is_terminal');
+END;
