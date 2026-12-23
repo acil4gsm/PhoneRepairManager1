@@ -50,6 +50,9 @@ const en = {
   'auth.language': 'Language',
   'auth.signOut': 'Sign out',
   'startup.footer': "The application has been placed in a safe, read-only startup-failure state. No database changes were made by this screen.",
+  'startup.recoveryTitle': 'Recover from an encrypted backup',
+  'startup.recoveryDescription': 'The local database could not be opened. Select a verified .prmbak backup and enter its recovery password. If this Windows account has the recovery key cached, you may leave the password blank. The existing database is kept for rollback until the restored database opens successfully.',
+  'startup.prepareRecovery': 'Verify and prepare recovery'
 
   'settings.language': 'Application language',
   'settings.languageDescription': 'Choose the language used throughout the application.',
