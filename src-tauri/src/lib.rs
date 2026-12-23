@@ -53,7 +53,7 @@ pub fn run() {
                                 log::error!(
                                     "database initialization failed ({error_code:?}): {error}"
                                 );
-                                AppStartupState::failed(error_code)
+                                AppStartupState::failed_with_database_path(error_code, database_path)
                             }
                         }
                     }
