@@ -35,7 +35,10 @@ pub fn run() {
             commands::get_current_session,
             commands::create_backup,
             commands::validate_backup,
-            commands::stage_backup_restore
+            commands::stage_backup_restore,
+            commands::get_automatic_backup_setup_status,
+            commands::begin_automatic_backup_setup,
+            commands::confirm_automatic_backup_setup
         ])
         .setup(|app| {
             // Always register a startup state so initialization failures can be
@@ -73,6 +76,7 @@ pub fn run() {
             };
 
             app.manage(startup_state);
+            app.manage(backup_recovery::RecoverySetupState::default());
             Ok(())
         });
 
