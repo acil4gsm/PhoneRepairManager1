@@ -38,13 +38,8 @@ pub fn hash_password(password: &str) -> Result<String, PasswordHashError> {
     let salt = SaltString::encode_b64(&*salt_bytes)
         .map_err(|_| PasswordHashError::HashingFailed)?;
 
-    let params = Params::new(
-        MEMORY_KIB,
-        ITERATIONS,
-        PARALLELISM,
-        Some(OUTPUT_LENGTH),
-    )
-    .map_err(|_| PasswordHashError::HashingFailed)?;
+    let params = Params::new(MEMORY_KIB, ITERATIONS, PARALLELISM, Some(OUTPUT_LENGTH))
+        .map_err(|_| PasswordHashError::HashingFailed)?;
 
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let hash = argon2
