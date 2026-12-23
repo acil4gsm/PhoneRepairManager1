@@ -3,6 +3,7 @@ mod commands;
 mod database;
 mod key_manager;
 mod lifecycle;
+mod process_lock;
 
 use tauri::Manager;
 
