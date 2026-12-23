@@ -84,6 +84,8 @@ const ar: Record<keyof typeof en, string> = {
   'settings.backup.recoveryCodeSaved': 'لقد حفظت رمز الاسترداد بأمان خارج هذا الحاسوب.',
   'settings.backup.confirmAutomaticSetup': 'تأكيد وحفظ مفتاح الإعداد بأمان',
   'settings.backup.automaticSetupFailed': 'فشل إعداد استرداد النسخ التلقائية. لم يتم تفعيل النسخ المجدولة.',
+  'settings.backup.automaticSetupStatusUnavailable': 'تعذر تحميل حالة استرداد النسخ التلقائية. سيظل الإعداد معطلاً حتى ينجح التحقق من الحالة.',
+  'settings.backup.retryAutomaticSetupStatus': 'إعادة التحقق من الحالة',
   'settings.backup.title': 'النسخ الاحتياطي المشفّر والاستعادة',
   'settings.backup.description': 'أنشئ نسخة احتياطية مشفّرة بكلمة استرداد مستقلة، وتحقق منها قبل الاستعادة. احتفظ بكلمة الاسترداد في مكان آمن؛ لا يمكن استرجاعها إذا فقدتها.',
   'settings.backup.filePath': 'مسار ملف النسخة الاحتياطية',
