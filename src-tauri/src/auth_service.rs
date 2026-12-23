@@ -660,6 +660,7 @@ mod tests {
                 Err(AuthServiceError::InvalidSession)
             ));
 
+            drop(connection);
             pool.close().await;
         });
     }
