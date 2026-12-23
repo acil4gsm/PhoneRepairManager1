@@ -40,14 +40,13 @@ impl std::error::Error for RecoveryCodeError {}
 /// Callers must display the returned string only during initial setup.
 pub fn generate_recovery_code() -> Result<String, RecoveryCodeError> {
     let mut payload = Zeroizing::new([0u8; CODE_BYTES + CHECKSUM_BYTES]);
-    fill(&mut payload[..CODE_BYTES])
-        .map_err(|_| RecoveryCodeError::RandomSourceUnavailable)?;
+    fill(&mut payload[..CODE_BYTES]).map_err(|_| RecoveryCodeError::RandomSourceUnavailable)?;
     let mut checksum_input = Vec::with_capacity(CODE_BYTES + CODE_PREFIX.len());
     checksum_input.extend_from_slice(CODE_PREFIX.as_bytes());
     checksum_input.extend_from_slice(&payload[..CODE_BYTES]);
     let digest = Sha256::digest(&checksum_input);
     payload[CODE_BYTES..].copy_from_slice(&digest[..CHECKSUM_BYTES]);
-    Ok(format!("{CODE_PREFIX}-{}", encode_base32(&payload)))
+    Ok(format!("{CODE_PREFIX}-{}", encode_base32(&payload[..])))
 }
 
 /// Derives the stable master key. The caller stores only this key in the OS
@@ -90,7 +89,9 @@ fn derive_argon_key(
     Ok(key)
 }
 
-fn decode_recovery_code(code: &str) -> Result<Zeroizing<[u8; CODE_BYTES + CHECKSUM_BYTES]>, RecoveryCodeError> {
+fn decode_recovery_code(
+    code: &str,
+) -> Result<Zeroizing<[u8; CODE_BYTES + CHECKSUM_BYTES]>, RecoveryCodeError> {
     let normalized = code.trim().to_ascii_uppercase().replace('-', "");
     let expected_prefix = CODE_PREFIX;
     if !normalized.starts_with(expected_prefix) {
@@ -166,7 +167,10 @@ mod tests {
         let index = damaged.len() - 2;
         damaged[index] = if damaged[index] == b'0' { b'1' } else { b'0' };
         let damaged = String::from_utf8(damaged).unwrap();
-        assert!(matches!(decode_recovery_code(&damaged), Err(RecoveryCodeError::InvalidCode)));
+        assert!(matches!(
+            decode_recovery_code(&damaged),
+            Err(RecoveryCodeError::InvalidCode)
+        ));
     }
 
     #[test]
