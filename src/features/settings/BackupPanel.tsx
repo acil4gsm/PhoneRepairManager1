@@ -14,6 +14,14 @@ interface BackupReport {
   recovery_key_cached: boolean
 }
 
+interface RestoreStagingReport {
+  schema_version: number
+  encrypted_bytes: number
+  integrity_verified: boolean
+  foreign_keys_verified: boolean
+  restart_required: boolean
+}
+
 interface BackupPanelProps {
   token: string | null
   allowed: boolean
@@ -29,6 +37,7 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
   const [report, setReport] = useState<BackupReport | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [validated, setValidated] = useState(false)
+  const [restoreStaged, setRestoreStaged] = useState(false)
 
   async function runBackup() {
     setError(null)
@@ -95,6 +104,40 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
     }
   }
 
+
+  async function stageRestore() {
+    setError(null)
+    setReport(null)
+    setValidated(false)
+    setRestoreStaged(false)
+    if (!token || !allowed || !isTauri()) return
+    if (password.length > 0 && (password.length < 12 || password.length > 1024)) {
+      setError(t('settings.backup.passwordMinimum'))
+      return
+    }
+    if (!path.trim() || !path.toLowerCase().endsWith('.prmbak')) {
+      setError(t('settings.backup.pathHint'))
+      return
+    }
+    if (!window.confirm(t('settings.backup.restoreConfirm'))) return
+
+    setBusy(true)
+    try {
+      const result = await invoke<RestoreStagingReport>('stage_backup_restore', {
+        token,
+        archivePath: path.trim(),
+        recoveryPassword: password,
+      })
+      setRestoreStaged(result.restart_required)
+      setPassword('')
+      setConfirmation('')
+    } catch {
+      setError(t('settings.backup.operationFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <section className="mb-6 rounded-2xl border p-5" style={{ background: colors.surface, borderColor: colors.border }}>
       <div className="flex items-center gap-3">
@@ -140,8 +183,14 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
           style={{ borderColor: colors.border, color: colors.text }}>
           {t('settings.backup.verify')}
         </button>
+        <button type="button" onClick={() => void stageRestore()} disabled={busy || !allowed}
+          className="rounded-xl border px-4 py-2 text-sm font-semibold disabled:opacity-50"
+          style={{ borderColor: colors.border, color: colors.text }}>
+          {t('settings.backup.prepareRestore')}
+        </button>
       </div>
 
+      {restoreStaged && <p role="status" className="mt-3 rounded-xl border p-3 text-sm" style={{ borderColor: colors.border, background: colors.surfaceAlt }}>{t('settings.backup.restoreStaged')}</p>}
       {error && <p role="alert" className="mt-3 flex items-center gap-2 text-sm text-red-600"><AlertCircle size={16} />{error}</p>}
       {report && (
         <div role="status" className="mt-4 rounded-xl border p-3" style={{ borderColor: colors.border, background: colors.surfaceAlt }}>
