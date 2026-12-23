@@ -210,7 +210,9 @@ pub async fn confirm_automatic_backup_setup(
         return Err(AppError::invalid_input());
     }
     let token = Zeroizing::new(token);
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
     let session = auth_service::validate_session(operation.connection(), &token)
         .await
