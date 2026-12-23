@@ -221,4 +221,24 @@ BEGIN
     SELECT RAISE(ABORT, 'stock_movements_are_append_only');
 END;
 
+CREATE TRIGGER IF NOT EXISTS trg_repair_job_device_customer_match_insert
+BEFORE INSERT ON repair_jobs
+WHEN NOT EXISTS (
+    SELECT 1 FROM devices
+     WHERE id = NEW.device_id AND customer_id = NEW.customer_id
+)
+BEGIN
+    SELECT RAISE(ABORT, 'repair_job_device_customer_mismatch');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_repair_job_device_customer_match_update
+BEFORE UPDATE OF customer_id, device_id ON repair_jobs
+WHEN NOT EXISTS (
+    SELECT 1 FROM devices
+     WHERE id = NEW.device_id AND customer_id = NEW.customer_id
+)
+BEGIN
+    SELECT RAISE(ABORT, 'repair_job_device_customer_mismatch');
+END;
+
 UPDATE app_info SET schema_version = 3 WHERE id = 1;
