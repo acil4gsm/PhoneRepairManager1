@@ -83,7 +83,6 @@ impl DatabaseOperation {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
