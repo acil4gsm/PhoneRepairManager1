@@ -18,7 +18,7 @@ concurrency:
 jobs:
   rust-windows:
     name: Rust tests and checks (Windows 10/11 target)
-    runs-on: [self-hosted, windows, x64, prm-windows]
+    runs-on: [self-hosted, windows, x64]
     timeout-minutes: 60
 
     steps:
