@@ -151,18 +151,18 @@ mod tests {
                     closing_database.shutdown().await;
                 });
 
-                let closing_error = timeout(Duration::from_secs(2), async {
-                    loop {
-                        match database.acquire_operation().await {
-                            Err(error) => break error,
-                            Ok(operation) => drop(operation),
-                        }
-
+                timeout(Duration::from_secs(2), async {
+                    while !database.lifecycle.is_closing() {
                         tokio::task::yield_now().await;
                     }
                 })
                 .await
-                .expect("Shutdown should reject new work promptly");
+                .expect("Shutdown should enter the closing state promptly");
+
+                let closing_error = database
+                    .acquire_operation()
+                    .await
+                    .expect_err("Shutdown must reject new work after closing starts");
 
                 assert_eq!(closing_error, AppError::database_closing());
                 assert!(
