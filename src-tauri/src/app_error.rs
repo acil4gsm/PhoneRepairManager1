@@ -6,6 +6,8 @@ use serde::Serialize;
 pub enum AppErrorCode {
     DatabaseUnavailable,
     DatabaseClosing,
+    // Reserved for non-database command failures as command coverage expands.
+    #[allow(dead_code)]
     Internal,
 }
 
@@ -30,6 +32,8 @@ impl AppError {
         }
     }
 
+    // Kept as the stable generic command-error constructor for upcoming commands.
+    #[allow(dead_code)]
     pub const fn internal() -> Self {
         Self {
             code: AppErrorCode::Internal,
