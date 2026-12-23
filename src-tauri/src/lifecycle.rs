@@ -144,7 +144,7 @@ mod tests {
                     .unwrap()
                     .unwrap();
                 drop(next_permit);
-                });
+            });
     }
 
     #[test]
@@ -179,7 +179,7 @@ mod tests {
                     .await
                     .unwrap()
                     .unwrap();
-                });
+            });
     }
 
     #[test]
@@ -193,7 +193,8 @@ mod tests {
                 let maintenance = gate.acquire_maintenance().await.unwrap();
                 let operation_gate = gate.clone();
 
-                let mut operation = tokio::spawn(async move { operation_gate.acquire_operation().await });
+                let mut operation =
+                    tokio::spawn(async move { operation_gate.acquire_operation().await });
                 assert!(
                     timeout(Duration::from_millis(40), &mut operation)
                         .await
@@ -207,7 +208,7 @@ mod tests {
                     .unwrap()
                     .unwrap();
                 drop(permit);
-                });
+            });
     }
 
     #[test]
@@ -251,6 +252,6 @@ mod tests {
                     .unwrap()
                     .unwrap();
                 drop(operation_permit);
-                });
+            });
     }
 }
