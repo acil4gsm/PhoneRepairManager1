@@ -1,4 +1,5 @@
 import { CheckCircle2, Moon, Sun } from 'lucide-react'
+import BackupPanel from './BackupPanel'
 import type { LucideIcon } from 'lucide-react'
 import { supportedLanguages, languageMetadata, type Language, type TranslationKey } from '../../app/i18n'
 
@@ -26,6 +27,8 @@ interface SettingsProps {
   language: Language
   onLanguageChange: (value: Language) => void
   t: (key: TranslationKey) => string
+  authToken: string | null
+  canManageBackup: boolean
 }
 
 export default function Settings({
@@ -38,9 +41,12 @@ export default function Settings({
   language,
   onLanguageChange,
   t,
+  authToken,
+  canManageBackup,
 }: SettingsProps) {
   return (
     <section className="max-w-4xl">
+      <BackupPanel token={authToken} allowed={canManageBackup} colors={colors} t={t} />
       <div
         className="mb-6 rounded-2xl border p-5"
         style={{ background: colors.surface, borderColor: colors.border }}
