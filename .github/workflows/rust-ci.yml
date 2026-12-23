@@ -25,6 +25,13 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
+      - name: Add Git Bash to PATH for Rust toolchain action
+        shell: powershell -ExecutionPolicy Bypass -File {0}
+        run: |
+          $bash = "C:\Program Files\Git\bin"
+          if (-not (Test-Path (Join-Path $bash "bash.exe"))) { throw "Git Bash was not found at $bash" }
+          Add-Content -Path $env:GITHUB_PATH -Value $bash
+
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -37,10 +44,13 @@ jobs:
             src-tauri -> target
 
       - name: Check formatting
+        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
 
       - name: Run Rust tests
+        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
 
       - name: Run Clippy
+        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
