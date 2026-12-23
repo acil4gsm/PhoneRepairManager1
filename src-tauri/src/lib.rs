@@ -2,6 +2,7 @@ mod app_error;
 pub mod auth;
 mod auth_service;
 mod backup;
+pub mod backup_recovery;
 mod commands;
 mod database;
 mod key_manager;
