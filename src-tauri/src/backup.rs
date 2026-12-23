@@ -18,10 +18,28 @@ use sqlx::{
 use zeroize::Zeroizing;
 
 const MAGIC: &[u8; 8] = b"PRMBAK01";
+const MAGIC_V2: &[u8; 8] = b"PRMBAK02";
 const FORMAT_VERSION: u32 = 1;
+const AUTOMATIC_FORMAT_VERSION: u32 = 2;
 const SALT_LENGTH: usize = 16;
 const KEY_LENGTH: usize = 32;
 const HEADER_LENGTH: u64 = 36;
+const HEADER_V2_LENGTH: u64 = 56;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArchiveKeyMode {
+    ManualPassword,
+    AutomaticRecovery,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ArchiveHeader {
+    format_version: u32,
+    key_mode: ArchiveKeyMode,
+    master_salt: Option<[u8; SALT_LENGTH]>,
+    archive_salt: [u8; SALT_LENGTH],
+    encrypted_bytes: u64,
+}
 const MAX_BACKUP_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -146,12 +164,14 @@ pub(crate) async fn stage_restore(
     }
 
     let mut archive = File::open(archive_path)?;
-    let (salt, encrypted_bytes) = read_header(&mut archive)?;
-    let key = if recovery_password.is_empty() {
-        load_cached_recovery_key(archive_path, &salt)?
-    } else {
-        derive_key(recovery_password, &salt)?
-    };
+    let header = read_header(&mut archive)?;
+    let encrypted_bytes = header.encrypted_bytes;
+    let key = derive_archive_encryption_key(
+        &header,
+        archive_path,
+        database_path,
+        recovery_password,
+    )?;
 
     let stage_result = async {
         let mut output = OpenOptions::new()
@@ -180,7 +200,7 @@ pub(crate) async fn stage_restore(
         let format_version: i64 = metadata.try_get("format_version")?;
         let metadata_schema: i64 = metadata.try_get("schema_version")?;
         pool.close().await;
-        if format_version != i64::from(FORMAT_VERSION) || metadata_schema != schema_version {
+        if format_version != i64::from(header.format_version) || metadata_schema != schema_version {
             return Err(BackupError::InvalidFormat);
         }
 
@@ -196,7 +216,7 @@ pub(crate) async fn stage_restore(
         marker.write_all(b"PRMRESTORE01")?;
         marker.sync_all()?;
         Ok(RestoreStagingReport {
-            format_version: FORMAT_VERSION,
+            format_version: header.format_version,
             schema_version,
             encrypted_bytes,
             integrity_verified: true,
@@ -316,8 +336,11 @@ pub(crate) fn cache_recovery_key(
     recovery_password: &str,
 ) -> Result<(), BackupError> {
     let mut archive = File::open(archive_path)?;
-    let (salt, _) = read_header(&mut archive)?;
-    let key = derive_key(recovery_password, &salt)?;
+    let header = read_header(&mut archive)?;
+    if header.key_mode != ArchiveKeyMode::ManualPassword {
+        return Err(BackupError::InvalidFormat);
+    }
+    let key = derive_key(recovery_password, &header.archive_salt)?;
     let entry = recovery_cache_entry(archive_path)?;
     let mut payload = Zeroizing::new(Vec::with_capacity(SALT_LENGTH + KEY_LENGTH));
     payload.extend_from_slice(&salt);
@@ -359,31 +382,109 @@ fn temp_path(parent: &Path, label: &str) -> PathBuf {
     let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     parent.join(format!(".prm-{label}-{}-{id}.tmp", std::process::id()))
 }
-fn read_header(file: &mut File) -> Result<([u8; SALT_LENGTH], u64), BackupError> {
+fn read_header(file: &mut File) -> Result<ArchiveHeader, BackupError> {
     let mut magic = [0u8; 8];
     file.read_exact(&mut magic)
         .map_err(|_| BackupError::InvalidFormat)?;
-    if &magic != MAGIC {
+    if &magic != MAGIC && &magic != MAGIC_V2 {
         return Err(BackupError::InvalidFormat);
     }
     let mut version = [0u8; 4];
     file.read_exact(&mut version)
         .map_err(|_| BackupError::InvalidFormat)?;
-    if u32::from_le_bytes(version) != FORMAT_VERSION {
-        return Err(BackupError::UnsupportedVersion);
-    }
-    let mut salt = [0u8; SALT_LENGTH];
-    file.read_exact(&mut salt)
-        .map_err(|_| BackupError::InvalidFormat)?;
+    let format_version = u32::from_le_bytes(version);
+
+    let (key_mode, master_salt, archive_salt, header_length) = match (&magic, format_version) {
+        (value, 1) if value == MAGIC => {
+            let mut salt = [0u8; SALT_LENGTH];
+            file.read_exact(&mut salt)
+                .map_err(|_| BackupError::InvalidFormat)?;
+            (ArchiveKeyMode::ManualPassword, None, salt, HEADER_LENGTH)
+        }
+        (value, 2) if value == MAGIC_V2 => {
+            let mut identifiers = [0u8; 4];
+            file.read_exact(&mut identifiers)
+                .map_err(|_| BackupError::InvalidFormat)?;
+            // key mode 1 = automatic recovery; KDF 1 = Argon2id v=19,
+            // 64 MiB, t=3, p=1, 32-byte output. Reserved flags must be zero.
+            if identifiers != [1, 1, 0, 0] {
+                return Err(BackupError::UnsupportedVersion);
+            }
+            let mut master = [0u8; SALT_LENGTH];
+            let mut archive = [0u8; SALT_LENGTH];
+            file.read_exact(&mut master)
+                .map_err(|_| BackupError::InvalidFormat)?;
+            file.read_exact(&mut archive)
+                .map_err(|_| BackupError::InvalidFormat)?;
+            (
+                ArchiveKeyMode::AutomaticRecovery,
+                Some(master),
+                archive,
+                HEADER_V2_LENGTH,
+            )
+        }
+        _ => return Err(BackupError::UnsupportedVersion),
+    };
+
     let mut length = [0u8; 8];
     file.read_exact(&mut length)
         .map_err(|_| BackupError::InvalidFormat)?;
-    let length = u64::from_le_bytes(length);
-    if length == 0 || length > MAX_BACKUP_BYTES || file.metadata()?.len() != HEADER_LENGTH + length
+    let encrypted_bytes = u64::from_le_bytes(length);
+    if encrypted_bytes == 0
+        || encrypted_bytes > MAX_BACKUP_BYTES
+        || file.metadata()?.len() != header_length + encrypted_bytes
     {
         return Err(BackupError::InvalidLength);
     }
-    Ok((salt, length))
+    Ok(ArchiveHeader {
+        format_version,
+        key_mode,
+        master_salt,
+        archive_salt,
+        encrypted_bytes,
+    })
+}
+
+fn derive_archive_encryption_key(
+    header: &ArchiveHeader,
+    archive_path: &Path,
+    database_path: &Path,
+    recovery_secret: &str,
+) -> Result<Zeroizing<[u8; KEY_LENGTH]>, BackupError> {
+    match header.key_mode {
+        ArchiveKeyMode::ManualPassword => {
+            if recovery_secret.is_empty() {
+                load_cached_recovery_key(archive_path, &header.archive_salt)
+            } else {
+                derive_key(recovery_secret, &header.archive_salt)
+            }
+        }
+        ArchiveKeyMode::AutomaticRecovery => {
+            let expected_master_salt = header.master_salt.ok_or(BackupError::InvalidFormat)?;
+            let (master_salt, master_key) = if recovery_secret.is_empty() {
+                crate::key_manager::load_automatic_backup_master(database_path)
+                    .map_err(|_| BackupError::RecoveryCacheUnavailable)?
+                    .ok_or(BackupError::RecoveryCacheUnavailable)?
+            } else {
+                let master_key = crate::backup_recovery::derive_master_key(
+                    recovery_secret,
+                    &expected_master_salt,
+                )
+                .map_err(|error| match error {
+                    crate::backup_recovery::RecoveryCodeError::InvalidCode => {
+                        BackupError::InvalidPassword
+                    }
+                    _ => BackupError::KdfFailure,
+                })?;
+                (expected_master_salt, master_key)
+            };
+            if master_salt != expected_master_salt {
+                return Err(BackupError::RecoveryCacheUnavailable);
+            }
+            crate::backup_recovery::derive_archive_key(&master_key, &header.archive_salt)
+                .map_err(|_| BackupError::KdfFailure)
+        }
+    }
 }
 async fn verify_encrypted_database(
     path: &Path,
@@ -563,16 +664,19 @@ pub(crate) async fn create_backup(
 /// Validate password, archive framing, SQLCipher authentication, integrity and FK constraints.
 pub(crate) async fn validate_backup(
     archive_path: &Path,
+    database_path: &Path,
     recovery_password: &str,
 ) -> Result<BackupValidationReport, BackupError> {
     let parent = archive_path.parent().ok_or(BackupError::InvalidFormat)?;
     let mut archive = File::open(archive_path)?;
-    let (salt, encrypted_bytes) = read_header(&mut archive)?;
-    let key = if recovery_password.is_empty() {
-        load_cached_recovery_key(archive_path, &salt)?
-    } else {
-        derive_key(recovery_password, &salt)?
-    };
+    let header = read_header(&mut archive)?;
+    let encrypted_bytes = header.encrypted_bytes;
+    let key = derive_archive_encryption_key(
+        &header,
+        archive_path,
+        database_path,
+        recovery_password,
+    )?;
     let snapshot = temp_path(parent, "verify");
 
     let result = async {
@@ -602,11 +706,11 @@ pub(crate) async fn validate_backup(
         let format_version: i64 = metadata.try_get("format_version")?;
         let metadata_schema: i64 = metadata.try_get("schema_version")?;
         pool.close().await;
-        if format_version != i64::from(FORMAT_VERSION) || metadata_schema != schema_version {
+        if format_version != i64::from(header.format_version) || metadata_schema != schema_version {
             return Err(BackupError::InvalidFormat);
         }
         Ok(BackupValidationReport {
-            format_version: FORMAT_VERSION,
+            format_version: header.format_version,
             schema_version,
             encrypted_bytes,
             integrity_verified: true,
@@ -726,7 +830,8 @@ mod tests {
 
                 // Extract the verified SQLCipher payload and prove its rows survive export.
                 let mut archive = File::open(&archive_path).unwrap();
-                let (salt, _) = read_header(&mut archive).unwrap();
+                let header = read_header(&mut archive).unwrap();
+                let salt = header.archive_salt;
                 let mut restored = OpenOptions::new().write(true).create_new(true)
                     .open(&restored_path).unwrap();
                 io::copy(&mut archive, &mut restored).unwrap();
