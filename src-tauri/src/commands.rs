@@ -155,7 +155,7 @@ pub async fn create_backup(
     let database = startup
         .database()
         .ok_or_else(AppError::database_unavailable)?;
-    let mut operation = database.acquire_operation().await?;
+    let mut operation = database.acquire_maintenance_operation().await?;
     let session = auth_service::validate_session(operation.connection(), &token)
         .await
         .map_err(AppError::from_auth)?;
@@ -202,7 +202,7 @@ pub async fn validate_backup(
     let database = startup
         .database()
         .ok_or_else(AppError::database_unavailable)?;
-    let mut operation = database.acquire_operation().await?;
+    let mut operation = database.acquire_maintenance_operation().await?;
     let session = auth_service::validate_session(operation.connection(), &token)
         .await
         .map_err(AppError::from_auth)?;
