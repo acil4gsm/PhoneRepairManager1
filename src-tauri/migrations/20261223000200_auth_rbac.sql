@@ -220,7 +220,7 @@ INSERT OR IGNORE INTO permissions (id, code, module, action, description_key) VA
 ('10000000-0000-4000-8000-000000000006', 'devices.read', 'devices', 'read', 'permissions.devices.read'),
 ('10000000-0000-4000-8000-000000000007', 'devices.write', 'devices', 'write', 'permissions.devices.write'),
 ('10000000-0000-4000-8000-000000000008', 'repairs.read', 'repairs', 'read', 'permissions.repairs.read'),
-('10000000-0000-4000-8000/000000000009', 'repairs.manage', 'repairs', 'manage', 'permissions.repairs.manage'),
+('10000000-0000-4000-8000-000000000009', 'repairs.manage', 'repairs', 'manage', 'permissions.repairs.manage'),
 ('10000000-0000-4000-8000-000000000010', 'inventory.read', 'inventory', 'read', 'permissions.inventory.read'),
 ('10000000-0000-4000-8000-000000000011', 'inventory.manage', 'inventory', 'manage', 'permissions.inventory.manage'),
 ('10000000-0000-4000-8000-000000000012', 'purchasing.read', 'purchasing', 'read', 'permissions.purchasing.read'),
