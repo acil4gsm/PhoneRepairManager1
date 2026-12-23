@@ -6,9 +6,9 @@
 
 use std::sync::OnceLock;
 
+use crate::auth::{generate_session_token, hash_password, hash_session_token, verify_password};
 use serde::Serialize;
 use sqlx::{Connection, Row, SqliteConnection};
-use crate::auth::{generate_session_token, hash_password, hash_session_token, verify_password};
 
 const ADMIN_ROLE_ID: &str = "00000000-0000-4000-8000-000000000001";
 static DUMMY_PASSWORD_HASH: OnceLock<Option<String>> = OnceLock::new();
@@ -71,8 +71,7 @@ pub(crate) async fn bootstrap_super_admin(
     password: &str,
     client_instance_id: Option<&str>,
 ) -> Result<AuthenticatedSession, AuthServiceError> {
-    let (username, username_normalized, display_name) =
-        validate_identity(username, display_name)?;
+    let (username, username_normalized, display_name) = validate_identity(username, display_name)?;
     if !(12..=1024).contains(&password.len()) {
         return Err(AuthServiceError::PasswordPolicy);
     }
@@ -105,9 +104,7 @@ pub(crate) async fn bootstrap_super_admin(
     .execute(&mut *transaction)
     .await?;
 
-    sqlx::query(
-        "INSERT INTO user_roles (user_id, role_id, granted_by) VALUES (?, ?, ?)",
-    )
+    sqlx::query("INSERT INTO user_roles (user_id, role_id, granted_by) VALUES (?, ?, ?)")
     .bind(&user_id)
     .bind(ADMIN_ROLE_ID)
     .bind(&user_id)
@@ -137,9 +134,8 @@ pub(crate) async fn bootstrap_super_admin(
     .await?;
 
     let permissions = fetch_permissions(&mut *transaction, &user_id).await?;
-    let expires_at_utc: String = sqlx::query_scalar(
-        "SELECT expires_at_utc FROM sessions WHERE id = ?",
-    )
+    let expires_at_utc: String =
+        sqlx::query_scalar("SELECT expires_at_utc FROM sessions WHERE id = ?")
     .bind(&session_id)
     .fetch_one(&mut *transaction)
     .await?;
@@ -460,7 +456,8 @@ async fn insert_audit(
     result: &str,
     reason_code: Option<&str>,
 ) -> Result<(), sqlx::Error> {
-    let id = new_id().map_err(|_| sqlx::Error::Protocol("secure random source unavailable".into()))?;
+    let id =
+        new_id().map_err(|_| sqlx::Error::Protocol("secure random source unavailable".into()))?;
     sqlx::query(
         "INSERT INTO audit_events (id, actor_user_id, client_instance_id, action_code, entity_type, entity_id, result, reason_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
@@ -493,9 +490,9 @@ fn validate_identity(
 fn normalize_username(username: &str) -> Option<String> {
     let normalized = username.trim().to_ascii_lowercase();
     if !(3..=64).contains(&normalized.len())
-        || !normalized
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte))
+        || !normalized.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
+        })
     {
         return None;
     }
@@ -516,11 +513,24 @@ fn new_id() -> Result<String, AuthServiceError> {
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     Ok(format!(
         "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15]
     ))
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -576,9 +586,8 @@ mod tests {
             assert_eq!(bootstrap.permissions.len(), 25);
             assert!(!setup_required(&mut connection).await.unwrap());
 
-            let stored_bootstrap_digest: String = sqlx::query_scalar(
-                "SELECT token_hash FROM sessions WHERE user_id = ?",
-            )
+            let stored_bootstrap_digest: String =
+                sqlx::query_scalar("SELECT token_hash FROM sessions WHERE user_id = ?")
             .bind(&bootstrap.user.id)
             .fetch_one(&mut *connection)
             .await
@@ -618,8 +627,7 @@ mod tests {
             assert_eq!(context.user.id, authenticated.user.id);
             assert_eq!(context.permissions.len(), 25);
 
-            let attempt_count: i64 =
-                sqlx::query_scalar("SELECT COUNT(*) FROM login_attempts")
+            let attempt_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM login_attempts")
                     .fetch_one(&mut *connection)
                     .await
                     .unwrap();
@@ -637,9 +645,8 @@ mod tests {
             let expired = validate_session(&mut connection, &authenticated.token).await;
             assert!(matches!(expired, Err(AuthServiceError::InvalidSession)));
 
-            let revoked_reason: Option<String> = sqlx::query_scalar(
-                "SELECT revocation_reason FROM sessions WHERE token_hash = ?",
-            )
+            let revoked_reason: Option<String> =
+                sqlx::query_scalar("SELECT revocation_reason FROM sessions WHERE token_hash = ?")
             .bind(&authenticated_digest)
             .fetch_one(&mut *connection)
             .await
@@ -660,7 +667,10 @@ mod tests {
 
     #[test]
     fn username_validation_rejects_non_ascii_and_out_of_range_values() {
-        assert_eq!(normalize_username("  Repair.Admin  ").as_deref(), Some("repair.admin"));
+        assert_eq!(
+            normalize_username("  Repair.Admin  ").as_deref(),
+            Some("repair.admin")
+        );
         assert!(normalize_username("ab").is_none());
         assert!(normalize_username("repair admin").is_none());
         assert!(normalize_username("مستخدم").is_none());
