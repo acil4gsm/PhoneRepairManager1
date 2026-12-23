@@ -21,7 +21,10 @@ impl DatabaseProcessLock {
     /// Returns AlreadyExists when another process currently owns the lock.
     pub(crate) fn acquire(database_path: &Path) -> io::Result<Self> {
         let parent = database_path.parent().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "Database path has no parent directory")
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Database path has no parent directory",
+            )
         })?;
         let lock_path = parent.join(".phone-repair-manager-instance.lock");
 
