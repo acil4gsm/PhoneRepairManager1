@@ -17,9 +17,9 @@ pub async fn get_database_health(
     database: State<'_, DatabaseState>,
 ) -> Result<DatabaseHealth, AppError> {
     // The operation guard remains alive across the complete awaited query.
-    let operation = database.acquire_operation()?;
+    let mut operation = database.acquire_operation().await?;
     let row = sqlx::query("SELECT schema_version FROM app_info WHERE id = 1")
-        .fetch_one(operation.pool())
+        .fetch_one(operation.connection())
         .await?;
 
     Ok(DatabaseHealth {
