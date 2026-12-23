@@ -167,7 +167,7 @@ pub(crate) async fn stage_restore(
             .filename(&staged_path)
             .create_if_missing(false)
             .read_only(true)
-            .with_sqlcipher_key(&*key);
+            .with_sqlcipher_key(&key);
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(options)
@@ -254,13 +254,13 @@ pub(crate) async fn apply_pending_restore(database_path: &Path) -> Result<(), Ba
                 return Err(BackupError::PendingRestoreInvalid);
             }
         }
-        if !database_path.exists() {
-            if let Err(error) = fs::rename(&staged_path, database_path) {
-                if rollback_path.exists() && !database_path.exists() {
-                    let _ = fs::rename(&rollback_path, database_path);
-                }
-                return Err(BackupError::Io(error));
+        if !database_path.exists()
+            && let Err(error) = fs::rename(&staged_path, database_path)
+        {
+            if rollback_path.exists() && !database_path.exists() {
+                let _ = fs::rename(&rollback_path, database_path);
             }
+            return Err(BackupError::Io(error));
         }
     }
 
@@ -549,7 +549,15 @@ pub(crate) async fn create_backup(
     }
     let _ = fs::remove_file(&snapshot);
     let _ = fs::remove_file(&partial);
-    result
+    match result {
+        Ok(mut report) => {
+            if cache_recovery_key(destination, recovery_password).is_ok() {
+                report.recovery_key_cached = true;
+            }
+            Ok(report)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Validate password, archive framing, SQLCipher authentication, integrity and FK constraints.
@@ -729,7 +737,7 @@ mod tests {
                     .filename(&restored_path)
                     .create_if_missing(false)
                     .read_only(true)
-                    .with_sqlcipher_key(&*recovery_key);
+                    .with_sqlcipher_key(&recovery_key);
                 let restored_pool = SqlitePoolOptions::new()
                     .max_connections(1)
                     .connect_with(restored_options)
