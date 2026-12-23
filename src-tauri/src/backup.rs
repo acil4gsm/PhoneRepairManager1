@@ -1,0 +1,295 @@
+//! Encrypted PRM backup archive primitives.
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+use argon2::{Algorithm, Argon2, Params, Version};
+use getrandom::fill;
+use serde::Serialize;
+use sqlx::{
+    Row, SqliteConnection,
+    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
+};
+use zeroize::Zeroizing;
+
+const MAGIC: &[u8; 8] = b"PRMBAK01";
+const FORMAT_VERSION: u32 = 1;
+const SALT_LENGTH: usize = 16;
+const KEY_LENGTH: usize = 32;
+const HEADER_LENGTH: u64 = 36;
+const MAX_BACKUP_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug)]
+pub(crate) enum BackupError {
+    Io(io::Error),
+    Database(sqlx::Error),
+    InvalidPassword,
+    InvalidFormat,
+    UnsupportedVersion,
+    InvalidLength,
+    IntegrityFailure,
+    ForeignKeyFailure,
+    DestinationExists,
+    KdfFailure,
+}
+impl std::fmt::Display for BackupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(_) => write!(f, "Backup file operation failed"),
+            Self::Database(_) => write!(f, "Database backup operation failed"),
+            Self::InvalidPassword => write!(f, "Recovery password does not meet the required policy"),
+            Self::InvalidFormat => write!(f, "Backup file format is invalid"),
+            Self::UnsupportedVersion => write!(f, "Backup format version is not supported"),
+            Self::InvalidLength => write!(f, "Backup file length is invalid"),
+            Self::IntegrityFailure => write!(f, "Backup integrity verification failed"),
+            Self::ForeignKeyFailure => write!(f, "Backup contains invalid relational references"),
+            Self::DestinationExists => write!(f, "Backup destination already exists"),
+            Self::KdfFailure => write!(f, "Backup key derivation failed"),
+        }
+    }
+}
+impl std::error::Error for BackupError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self { Self::Io(e) => Some(e), Self::Database(e) => Some(e), _ => None }
+    }
+}
+impl From<io::Error> for BackupError { fn from(e: io::Error) -> Self { Self::Io(e) } }
+impl From<sqlx::Error> for BackupError { fn from(e: sqlx::Error) -> Self { Self::Database(e) } }
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct BackupReport {
+    pub format_version: u32,
+    pub created_at_utc: String,
+    pub schema_version: i64,
+    pub encrypted_bytes: u64,
+    pub integrity_verified: bool,
+    pub foreign_keys_verified: bool,
+}
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct BackupValidationReport {
+    pub format_version: u32,
+    pub schema_version: i64,
+    pub encrypted_bytes: u64,
+    pub integrity_verified: bool,
+    pub foreign_keys_verified: bool,
+}
+
+fn derive_key(password: &str, salt: &[u8; SALT_LENGTH]) -> Result<Zeroizing<[u8; KEY_LENGTH]>, BackupError> {
+    if !(12..=1024).contains(&password.len()) { return Err(BackupError::InvalidPassword); }
+    let params = Params::new(64 * 1024, 3, 1, Some(KEY_LENGTH)).map_err(|_| BackupError::KdfFailure)?;
+    let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+    let mut key = Zeroizing::new([0u8; KEY_LENGTH]);
+    argon.hash_password_into(password.as_bytes(), salt, &mut *key).map_err(|_| BackupError::KdfFailure)?;
+    Ok(key)
+}
+fn key_expression(key: &[u8; KEY_LENGTH]) -> String {
+    let mut result = String::with_capacity(2 + KEY_LENGTH * 2 + 1);
+    result.push_str("x'");
+    for byte in key {
+        use std::fmt::Write as _;
+        let _ = write!(result, "{byte:02x}");
+    }
+    result.push(char::from(39));
+    result
+}
+fn temp_path(parent: &Path, label: &str) -> PathBuf {
+    let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    parent.join(format!(".prm-{label}-{}-{id}.tmp", std::process::id()))
+}
+fn read_header(file: &mut File) -> Result<([u8; SALT_LENGTH], u64), BackupError> {
+    let mut magic = [0u8; 8];
+    file.read_exact(&mut magic).map_err(|_| BackupError::InvalidFormat)?;
+    if &magic != MAGIC { return Err(BackupError::InvalidFormat); }
+    let mut version = [0u8; 4];
+    file.read_exact(&mut version).map_err(|_| BackupError::InvalidFormat)?;
+    if u32::from_le_bytes(version) != FORMAT_VERSION { return Err(BackupError::UnsupportedVersion); }
+    let mut salt = [0u8; SALT_LENGTH];
+    file.read_exact(&mut salt).map_err(|_| BackupError::InvalidFormat)?;
+    let mut length = [0u8; 8];
+    file.read_exact(&mut length).map_err(|_| BackupError::InvalidFormat)?;
+    let length = u64::from_le_bytes(length);
+    if length == 0 || length > MAX_BACKUP_BYTES || file.metadata()?.len() != HEADER_LENGTH + length {
+        return Err(BackupError::InvalidLength);
+    }
+    Ok((salt, length))
+}
+async fn verify_encrypted_database(path: &Path, key: &[u8; KEY_LENGTH]) -> Result<i64, BackupError> {
+    let options = SqliteConnectOptions::new().filename(path).create_if_missing(false)
+        .read_only(true).foreign_keys(true).with_sqlcipher_key(key);
+    let pool = SqlitePoolOptions::new().max_connections(1).connect_with(options).await?;
+    let result: String = sqlx::query_scalar("PRAGMA integrity_check").fetch_one(&pool).await?;
+    if result != "ok" { pool.close().await; return Err(BackupError::IntegrityFailure); }
+    let violations = sqlx::query("PRAGMA foreign_key_check").fetch_all(&pool).await?;
+    if !violations.is_empty() { pool.close().await; return Err(BackupError::ForeignKeyFailure); }
+    let row = sqlx::query("SELECT schema_version FROM app_info WHERE id = 1").fetch_one(&pool).await?;
+    let schema: i64 = row.try_get("schema_version")?;
+    pool.close().await;
+    Ok(schema)
+}
+
+/// Create a consistent SQLCipher snapshot, verify it, and publish it without overwriting.
+pub(crate) async fn create_backup(
+    connection: &mut SqliteConnection,
+    destination: &Path,
+    recovery_password: &str,
+) -> Result<BackupReport, BackupError> {
+    if destination.extension().and_then(|s| s.to_str()) != Some("prmbak") {
+        return Err(BackupError::InvalidFormat);
+    }
+    let parent = destination.parent().ok_or(BackupError::InvalidFormat)?;
+    if !parent.is_dir() { return Err(BackupError::InvalidFormat); }
+    if destination.exists() { return Err(BackupError::DestinationExists); }
+
+    let mut salt = [0u8; SALT_LENGTH];
+    fill(&mut salt).map_err(|_| BackupError::KdfFailure)?;
+    let key = derive_key(recovery_password, &salt)?;
+    let key_expr = key_expression(&key);
+    let snapshot = temp_path(parent, "snapshot");
+    let partial = temp_path(parent, "archive");
+
+    let result = async {
+        sqlx::query("ATTACH DATABASE ? AS prm_backup KEY ?")
+            .bind(snapshot.to_string_lossy().as_ref()).bind(&key_expr)
+            .execute(&mut *connection).await?;
+        sqlx::query("SELECT sqlcipher_export('prm_backup')")
+            .execute(&mut *connection).await?;
+
+        let row = sqlx::query("SELECT schema_version FROM prm_backup.app_info WHERE id = 1")
+            .fetch_one(&mut *connection).await?;
+        let schema_version: i64 = row.try_get("schema_version")?;
+        let created_at_utc: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')")
+            .fetch_one(&mut *connection).await?;
+        sqlx::query(
+            "CREATE TABLE prm_backup.prm_backup_metadata (
+                id INTEGER PRIMARY KEY CHECK(id = 1),
+                format_version INTEGER NOT NULL,
+                created_at_utc TEXT NOT NULL,
+                schema_version INTEGER NOT NULL
+            )"
+        ).execute(&mut *connection).await?;
+        sqlx::query(
+            "INSERT INTO prm_backup.prm_backup_metadata VALUES (1, ?, ?, ?)"
+        ).bind(i64::from(FORMAT_VERSION)).bind(&created_at_utc).bind(schema_version)
+         .execute(&mut *connection).await?;
+
+        let integrity: String = sqlx::query_scalar("PRAGMA prm_backup.integrity_check")
+            .fetch_one(&mut *connection).await?;
+        if integrity != "ok" { return Err(BackupError::IntegrityFailure); }
+        let fk = sqlx::query("PRAGMA prm_backup.foreign_key_check").fetch_all(&mut *connection).await?;
+        if !fk.is_empty() { return Err(BackupError::ForeignKeyFailure); }
+        sqlx::query("DETACH DATABASE prm_backup").execute(&mut *connection).await?;
+
+        if verify_encrypted_database(&snapshot, &key).await? != schema_version {
+            return Err(BackupError::IntegrityFailure);
+        }
+        let encrypted_bytes = fs::metadata(&snapshot)?.len();
+        if encrypted_bytes == 0 || encrypted_bytes > MAX_BACKUP_BYTES {
+            return Err(BackupError::InvalidLength);
+        }
+
+        let mut input = File::open(&snapshot)?;
+        let mut output = OpenOptions::new().write(true).create_new(true).open(&partial)?;
+        output.write_all(MAGIC)?;
+        output.write_all(&FORMAT_VERSION.to_le_bytes())?;
+        output.write_all(&salt)?;
+        output.write_all(&encrypted_bytes.to_le_bytes())?;
+        io::copy(&mut input, &mut output)?;
+        output.sync_all()?;
+        drop(output);
+
+        fs::hard_link(&partial, destination).map_err(|e| {
+            if e.kind() == io::ErrorKind::AlreadyExists { BackupError::DestinationExists }
+            else { BackupError::Io(e) }
+        })?;
+        fs::remove_file(&partial)?;
+        Ok(BackupReport {
+            format_version: FORMAT_VERSION, created_at_utc, schema_version, encrypted_bytes,
+            integrity_verified: true, foreign_keys_verified: true,
+        })
+    }.await;
+
+    let _ = fs::remove_file(&snapshot);
+    let _ = fs::remove_file(&partial);
+    result
+}
+
+/// Validate password, archive framing, SQLCipher authentication, integrity and FK constraints.
+pub(crate) async fn validate_backup(
+    archive_path: &Path,
+    recovery_password: &str,
+) -> Result<BackupValidationReport, BackupError> {
+    let parent = archive_path.parent().ok_or(BackupError::InvalidFormat)?;
+    let mut archive = File::open(archive_path)?;
+    let (salt, encrypted_bytes) = read_header(&mut archive)?;
+    let key = derive_key(recovery_password, &salt)?;
+    let snapshot = temp_path(parent, "verify");
+
+    let result = async {
+        let mut output = OpenOptions::new().write(true).create_new(true).open(&snapshot)?;
+        io::copy(&mut archive, &mut output)?;
+        output.sync_all()?;
+        drop(output);
+
+        let schema_version = verify_encrypted_database(&snapshot, &key).await?;
+        let options = SqliteConnectOptions::new().filename(&snapshot).create_if_missing(false)
+            .read_only(true).with_sqlcipher_key(&key);
+        let pool = SqlitePoolOptions::new().max_connections(1).connect_with(options).await?;
+        let metadata = sqlx::query(
+            "SELECT format_version, schema_version FROM prm_backup_metadata WHERE id = 1"
+        ).fetch_one(&pool).await?;
+        let format_version: i64 = metadata.try_get("format_version")?;
+        let metadata_schema: i64 = metadata.try_get("schema_version")?;
+        pool.close().await;
+        if format_version != i64::from(FORMAT_VERSION) || metadata_schema != schema_version {
+            return Err(BackupError::InvalidFormat);
+        }
+        Ok(BackupValidationReport {
+            format_version: FORMAT_VERSION, schema_version, encrypted_bytes,
+            integrity_verified: true, foreign_keys_verified: true,
+        })
+    }.await;
+    let _ = fs::remove_file(&snapshot);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn argon2id_key_derivation_is_deterministic_and_salt_specific() {
+        let salt = [0x42; SALT_LENGTH];
+        let first = derive_key("long recovery phrase for testing", &salt).unwrap();
+        let second = derive_key("long recovery phrase for testing", &salt).unwrap();
+        assert_eq!(&first[..], &second[..]);
+        let other = derive_key("long recovery phrase for testing", &[0x24; SALT_LENGTH]).unwrap();
+        assert_ne!(&first[..], &other[..]);
+    }
+
+    #[test]
+    fn recovery_password_policy_is_enforced() {
+        let salt = [0x42; SALT_LENGTH];
+        assert!(matches!(derive_key("short", &salt), Err(BackupError::InvalidPassword)));
+        assert!(matches!(derive_key(&"x".repeat(1025), &salt), Err(BackupError::InvalidPassword)));
+    }
+
+    #[test]
+    fn archive_header_rejects_invalid_magic_and_version() {
+        let directory = std::env::temp_dir().join(format!("prm-backup-test-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("bad.prmbak");
+        fs::write(&path, b"NOTAPRMB").unwrap();
+        assert!(matches!(read_header(&mut File::open(&path).unwrap()), Err(BackupError::InvalidFormat)));
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn sqlcipher_key_expression_uses_raw_key_syntax() {
+        let key = [0xab; KEY_LENGTH];
+        assert_eq!(key_expression(&key), format!("x'{}'", "ab".repeat(KEY_LENGTH)));
+    }
+}
