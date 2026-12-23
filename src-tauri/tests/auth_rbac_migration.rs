@@ -99,6 +99,21 @@ fn super_admin_cannot_be_deleted_or_demoted_and_last_active_one_cannot_be_disabl
     run(async {
         let pool = migrated_memory_pool().await;
 
+        let inactive_super_admin = sqlx::query(
+            "INSERT INTO users (id, username, username_normalized, display_name, password_hash, is_active, is_super_admin) VALUES (?, ?, ?, ?, ?, 0, 1)",
+        )
+        .bind("00000000-0000-4000-8000-000000000200")
+        .bind("inactive.root")
+        .bind("inactive.root")
+        .bind("Inactive Root")
+        .bind("$argon2id$test-phc-placeholder")
+        .execute(&pool)
+        .await;
+        assert!(
+            inactive_super_admin.is_err(),
+            "Super Admin identity must be active and not archived"
+        );
+
         sqlx::query(
             "INSERT INTO users (id, username, username_normalized, display_name, password_hash, is_super_admin) VALUES (?, ?, ?, ?, ?, 1)",
         )
