@@ -211,6 +211,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn setup_snapshot_preserves_pending_material_until_explicit_take() {
+        let state = RecoverySetupState {
+            pending: std::sync::Mutex::new(Some(PendingRecoverySetup {
+                salt: [0x42; SALT_BYTES],
+                master_key: Zeroizing::new([0xA5; MASTER_KEY_BYTES]),
+            })),
+        };
+
+        let snapshot = state.snapshot().unwrap().unwrap();
+        assert_eq!(snapshot.salt, [0x42; SALT_BYTES]);
+        assert_eq!(&snapshot.master_key[..], &[0xA5; MASTER_KEY_BYTES]);
+        assert!(state.pending.lock().unwrap().is_some());
+
+        let _consumed = state.take().unwrap().unwrap();
+        assert!(state.snapshot().unwrap().is_none());
+    }
+
+    #[test]
     fn generated_recovery_code_round_trips_and_detects_typographical_errors() {
         let code = generate_recovery_code().unwrap();
         let decoded = decode_recovery_code(&code).unwrap();
