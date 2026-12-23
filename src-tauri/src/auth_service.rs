@@ -105,11 +105,11 @@ pub(crate) async fn bootstrap_super_admin(
     .await?;
 
     sqlx::query("INSERT INTO user_roles (user_id, role_id, granted_by) VALUES (?, ?, ?)")
-    .bind(&user_id)
-    .bind(ADMIN_ROLE_ID)
-    .bind(&user_id)
-    .execute(&mut *transaction)
-    .await?;
+        .bind(&user_id)
+        .bind(ADMIN_ROLE_ID)
+        .bind(&user_id)
+        .execute(&mut *transaction)
+        .await?;
 
     sqlx::query(
         "INSERT INTO sessions (id, user_id, token_hash, client_instance_id, expires_at_utc) VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+30 minutes'))",
@@ -136,9 +136,9 @@ pub(crate) async fn bootstrap_super_admin(
     let permissions = fetch_permissions(&mut *transaction, &user_id).await?;
     let expires_at_utc: String =
         sqlx::query_scalar("SELECT expires_at_utc FROM sessions WHERE id = ?")
-    .bind(&session_id)
-    .fetch_one(&mut *transaction)
-    .await?;
+            .bind(&session_id)
+            .fetch_one(&mut *transaction)
+            .await?;
 
     transaction.commit().await?;
 
@@ -295,12 +295,11 @@ pub(crate) async fn login(
     .await?;
 
     let permissions = fetch_permissions(&mut *transaction, &user_id).await?;
-    let expires_at_utc: String = sqlx::query_scalar(
-        "SELECT expires_at_utc FROM sessions WHERE id = ?",
-    )
-    .bind(&session_id)
-    .fetch_one(&mut *transaction)
-    .await?;
+    let expires_at_utc: String =
+        sqlx::query_scalar("SELECT expires_at_utc FROM sessions WHERE id = ?")
+            .bind(&session_id)
+            .fetch_one(&mut *transaction)
+            .await?;
 
     transaction.commit().await?;
 
@@ -588,10 +587,10 @@ mod tests {
 
             let stored_bootstrap_digest: String =
                 sqlx::query_scalar("SELECT token_hash FROM sessions WHERE user_id = ?")
-            .bind(&bootstrap.user.id)
-            .fetch_one(&mut *connection)
-            .await
-            .unwrap();
+                    .bind(&bootstrap.user.id)
+                    .fetch_one(&mut *connection)
+                    .await
+                    .unwrap();
             assert_eq!(
                 Some(stored_bootstrap_digest),
                 hash_session_token(&bootstrap.token),
@@ -628,9 +627,9 @@ mod tests {
             assert_eq!(context.permissions.len(), 25);
 
             let attempt_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM login_attempts")
-                    .fetch_one(&mut *connection)
-                    .await
-                    .unwrap();
+                .fetch_one(&mut *connection)
+                .await
+                .unwrap();
             assert_eq!(attempt_count, 2);
 
             let authenticated_digest = hash_session_token(&authenticated.token).unwrap();
@@ -647,10 +646,10 @@ mod tests {
 
             let revoked_reason: Option<String> =
                 sqlx::query_scalar("SELECT revocation_reason FROM sessions WHERE token_hash = ?")
-            .bind(&authenticated_digest)
-            .fetch_one(&mut *connection)
-            .await
-            .unwrap();
+                    .bind(&authenticated_digest)
+                    .fetch_one(&mut *connection)
+                    .await
+                    .unwrap();
             assert_eq!(revoked_reason.as_deref(), Some("idle_timeout"));
 
             logout(&mut connection, &bootstrap.token, Some("test-client"))
