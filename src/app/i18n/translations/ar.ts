@@ -78,6 +78,7 @@ const ar: Record<keyof typeof en, string> = {
   'settings.backup.automaticTitle': 'استرداد النسخ الاحتياطية التلقائية',
   'settings.backup.automaticDescription': 'أنشئ رمز استرداد يُعرض مرة واحدة قبل تفعيل النسخ المشفّرة المجدولة. احفظ الرمز خارج هذا الحاسوب.',
   'settings.backup.automaticConfigured': 'تم إعداد استرداد النسخ التلقائية بأمان في حساب Windows هذا.',
+  'settings.backup.createAutomaticNow': 'إنشاء نسخة احتياطية تلقائية الآن',
   'settings.backup.beginAutomaticSetup': 'إنشاء رمز الاسترداد لمرة واحدة',
   'settings.backup.recoveryCode': 'رمز استرداد النسخ التلقائية لمرة واحدة',
   'settings.backup.recoveryCodeWarning': 'لن يُعرض هذا الرمز مرة أخرى. احفظه خارج الحاسوب في مكان آمن قبل التأكيد. يمكن لأي شخص يملك الرمز ونسخة احتياطية استعادة بيانات المحل.',
