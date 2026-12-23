@@ -311,7 +311,7 @@ pub async fn validate_backup(
     }
 
     let path = PathBuf::from(archive_path);
-    match backup::validate_backup(&path, &recovery_password).await {
+    match backup::validate_backup(&path, database.database_path(), &recovery_password).await {
         Ok(report) => {
             record_backup_audit(
                 operation.connection(),
