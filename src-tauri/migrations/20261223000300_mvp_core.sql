@@ -127,3 +127,5 @@ BEFORE DELETE ON inventory_movements
 BEGIN
     SELECT RAISE(ABORT, 'inventory movements are append-only');
 END;
+
+UPDATE app_info SET schema_version = 3 WHERE id = 1;
