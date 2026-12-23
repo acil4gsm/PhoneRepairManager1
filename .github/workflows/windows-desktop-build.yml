@@ -24,7 +24,7 @@ concurrency:
 jobs:
   windows-x64:
     name: Windows x64 desktop compile
-    runs-on: [self-hosted, windows, x64]
+    runs-on: windows-latest
     timeout-minutes: 90
 
     steps:
@@ -38,19 +38,10 @@ jobs:
           cache: npm
 
       - name: Install locked frontend dependencies
-        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm ci
 
       - name: Build production frontend
-        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm run build
-
-      - name: Add Git Bash to PATH for Rust toolchain action
-        shell: powershell -ExecutionPolicy Bypass -File {0}
-        run: |
-          $bash = "C:\Program Files\Git\bin"
-          if (-not (Test-Path (Join-Path $bash "bash.exe"))) { throw "Git Bash was not found at $bash" }
-          Add-Content -Path $env:GITHUB_PATH -Value $bash
 
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
@@ -62,5 +53,4 @@ jobs:
             src-tauri -> target
 
       - name: Compile Tauri desktop application for Windows x64
-        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: cargo build --release --locked --manifest-path src-tauri/Cargo.toml
