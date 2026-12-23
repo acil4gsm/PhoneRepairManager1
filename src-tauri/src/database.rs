@@ -7,16 +7,16 @@ use sqlx::{
 use std::path::Path;
 
 use crate::{
-    key_manager::load_or_create_database_key,
     app_error::AppError,
+    key_manager::load_or_create_database_key,
     lifecycle::{DatabaseLifecycle, LifecycleError, OperationPermit},
 };
 
 /// Owns the application's database pool and its process-local lifecycle gate.
 ///
-/// Database-facing commands must obtain a guarded pool through
-/// [`DatabaseState::acquire_operation`] and keep the returned permit alive until
-/// their database work has completed. The raw pool is intentionally private.
+/// Database-facing commands must obtain a guarded connection through
+/// [`DatabaseState::acquire_operation`] and keep the returned operation alive
+/// until their database work has completed. The raw pool is intentionally private.
 pub struct DatabaseState {
     pool: SqlitePool,
     lifecycle: DatabaseLifecycle,
@@ -52,12 +52,9 @@ impl DatabaseState {
         })
     }
 
-    /// Acquires one connection while holding a lifecycle permit.
-    ///
-    /// The raw pool is never exposed to callers, so an operation cannot clone
-    /// the pool and accidentally outlive its lifecycle permit.
+    /// Acquires one checked-out connection while holding a lifecycle permit.
     pub(crate) async fn acquire_operation(&self) -> Result<DatabaseOperation, AppError> {
-        let permit = self.lifecycle.acquire_operation()?;
+        let permit = self.lifecycle.acquire_operation().await?;
         let connection = self.pool.acquire().await?;
         Ok(DatabaseOperation {
             connection,
@@ -67,12 +64,10 @@ impl DatabaseState {
 
     /// Stop accepting database work, wait for guarded work to finish, then close
     /// the SQLx pool. Call from the Tauri `RunEvent::Exit` callback.
-    pub fn shutdown(&self) -> Result<(), LifecycleError> {
-        // Attempt pool closure even if lifecycle coordination is poisoned.
-        // SQLx close also prevents new pool acquisitions and drains checked-out
-        // connections before returning.
-        let lifecycle_result = self.lifecycle.begin_close();
-        tauri::async_runtime::block_on(self.pool.close());
+    pub async fn shutdown(&self) -> Result<(), LifecycleError> {
+        // Pool closure is attempted even if lifecycle coordination reports an error.
+        let lifecycle_result = self.lifecycle.begin_close().await;
+        self.pool.close().await;
         lifecycle_result
     }
 }
