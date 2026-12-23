@@ -108,6 +108,28 @@ mod tests {
         assert_ne!(result, "error");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn lock_file_permissions_are_restricted_to_owner() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = test_directory();
+        let database_path = directory.join("database.db");
+        let lock_path = directory.join(".phone-repair-manager-instance.lock");
+
+        let lock = DatabaseProcessLock::acquire(&database_path).unwrap();
+        let metadata = std::fs::metadata(&lock_path).unwrap();
+
+        assert_eq!(
+            metadata.permissions().mode() & 0o777,
+            0o600,
+            "The process lock file must be readable and writable only by its owner"
+        );
+
+        drop(lock);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
     #[test]
     fn exclusive_ownership_is_enforced_across_processes_and_released_on_drop() {
         let directory = test_directory();

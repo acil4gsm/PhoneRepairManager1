@@ -281,6 +281,27 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn key_lock_file_permissions_are_restricted_to_owner() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = TestDirectory::new();
+        let database_path = directory.database_path();
+        let lock_path = directory.path.join(LOCK_FILE_NAME);
+
+        let lock = acquire_key_lock(&database_path).unwrap();
+        let metadata = std::fs::metadata(&lock_path).unwrap();
+
+        assert_eq!(
+            metadata.permissions().mode() & 0o777,
+            0o600,
+            "The key lock file must be readable and writable only by its owner"
+        );
+
+        drop(lock);
+    }
+
     #[test]
     fn concurrent_first_run_creates_only_one_key() {
         let directory = TestDirectory::new();
