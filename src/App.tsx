@@ -71,8 +71,8 @@ function App() {
     isTauri() ? 'checking' : 'authenticated',
   )
   const [authSession, setAuthSession] = useState<AuthenticatedSession | null>(null)
-  const lastActivityAt = useRef(Date.now())
-  const lastSessionCheckAt = useRef(Date.now())
+  const lastActivityAt = useRef(0)
+  const lastSessionCheckAt = useRef(0)
 
   useEffect(() => {
     let active = true
