@@ -296,6 +296,8 @@ function App() {
             onLanguageChange={changeLanguage}
             calendarSettings={DEFAULT_BUSINESS_CALENDAR_SETTINGS}
             t={t}
+            authToken={authSession?.token ?? null}
+            canManageBackup={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('backup.manage'))}
           />
 
           <footer
