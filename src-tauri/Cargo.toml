@@ -26,7 +26,7 @@ serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 keyring = { version = "=4.2.0", default-features = false, features = ["v1"] }
 tauri = { version = "2.13.1", features = [] }
-tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "=1.54.2", features = ["rt-multi-thread", "sync", "time"] }
 sqlx = { version = "0.9", default-features = false, features = ["macros", "migrate", "runtime-tokio", "sqlite"] }
 sqlx-sqlite = { path = "vendor/sqlx-sqlite", features = ["sqlcipher"] }
 libsqlite3-sys = { version = "=0.40.0", default-features = false, features = ["bundled-sqlcipher-vendored-openssl"] }
