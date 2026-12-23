@@ -666,12 +666,8 @@ pub(crate) async fn validate_backup(
     let mut archive = File::open(archive_path)?;
     let header = read_header(&mut archive)?;
     let encrypted_bytes = header.encrypted_bytes;
-    let key = derive_archive_encryption_key(
-        &header,
-        archive_path,
-        database_path,
-        recovery_password,
-    )?;
+    let key =
+        derive_archive_encryption_key(&header, archive_path, database_path, recovery_password)?;
     let snapshot = temp_path(parent, "verify");
 
     let result = async {
