@@ -32,11 +32,10 @@ pub fn hash_password(password: &str) -> Result<String, PasswordHashError> {
     validate_password_length(password)?;
 
     let mut salt_bytes = Zeroizing::new([0_u8; SALT_LENGTH]);
-    getrandom::fill(&mut *salt_bytes)
-        .map_err(|_| PasswordHashError::RandomSourceUnavailable)?;
+    getrandom::fill(&mut *salt_bytes).map_err(|_| PasswordHashError::RandomSourceUnavailable)?;
 
-    let salt = SaltString::encode_b64(&*salt_bytes)
-        .map_err(|_| PasswordHashError::HashingFailed)?;
+    let salt =
+        SaltString::encode_b64(&*salt_bytes).map_err(|_| PasswordHashError::HashingFailed)?;
 
     let params = Params::new(MEMORY_KIB, ITERATIONS, PARALLELISM, Some(OUTPUT_LENGTH))
         .map_err(|_| PasswordHashError::HashingFailed)?;
@@ -90,7 +89,10 @@ mod tests {
 
         assert!(verify_password("a-long-and-unique-password", &hash));
         assert!(!verify_password("a-different-password", &hash));
-        assert!(!verify_password("a-long-and-unique-password", "not-a-phc-hash"));
+        assert!(!verify_password(
+            "a-long-and-unique-password",
+            "not-a-phc-hash"
+        ));
     }
 
     #[test]
@@ -104,6 +106,9 @@ mod tests {
             PasswordHashError::InvalidLength
         );
         assert!(!verify_password("", "$argon2id$malformed"));
-        assert!(!verify_password(&"x".repeat(MAX_PASSWORD_BYTES + 1), "$argon2id$malformed"));
+        assert!(!verify_password(
+            &"x".repeat(MAX_PASSWORD_BYTES + 1),
+            "$argon2id$malformed"
+        ));
     }
 }

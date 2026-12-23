@@ -1,5 +1,5 @@
-pub mod auth;
 mod app_error;
+pub mod auth;
 mod commands;
 mod database;
 mod key_manager;
