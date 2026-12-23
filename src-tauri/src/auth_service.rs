@@ -17,7 +17,6 @@ static DUMMY_PASSWORD_HASH: OnceLock<Option<String>> = OnceLock::new();
 pub(crate) enum AuthServiceError {
     InvalidInput,
     SetupAlreadyCompleted,
-    SetupRequired,
     InvalidCredentials,
     InvalidSession,
     RandomSourceUnavailable,
@@ -195,12 +194,10 @@ pub(crate) async fn login(
             let dummy_hash = DUMMY_PASSWORD_HASH.get_or_init(|| {
                 hash_password("dummy-password-used-only-for-timing-equalization").ok()
             });
-            {
-                if let Some(encoded_hash) = dummy_hash.as_deref() {
-                    let _ = verify_password(password, encoded_hash);
-                }
-                false
+            if let Some(encoded_hash) = dummy_hash.as_deref() {
+                let _ = verify_password(password, encoded_hash);
             }
+            false
         }
     };
 
@@ -301,7 +298,7 @@ pub(crate) async fn login(
     )
     .await?;
 
-    let permissions = fetch_permissions(&mut transaction, &user_id).await?;
+    let permissions = fetch_permissions(&mut *transaction, &user_id).await?;
     let expires_at_utc: String = sqlx::query_scalar(
         "SELECT expires_at_utc FROM sessions WHERE id = ?",
     )
