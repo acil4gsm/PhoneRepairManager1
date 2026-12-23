@@ -38,13 +38,22 @@ jobs:
           cache: npm
 
       - name: Install locked frontend dependencies
+        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm ci
 
       - name: Build production frontend
+        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm run build
 
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Add Git Bash to PATH for Rust toolchain action
+        shell: powershell -ExecutionPolicy Bypass -File {0}
+        run: |
+          $bash = "C:\Program Files\Git\bin"
+          if (-not (Test-Path (Join-Path $bash "bash.exe"))) { throw "Git Bash was not found at $bash" }
+          Add-Content -Path $env:GITHUB_PATH -Value $bash
 
       - name: Cache Cargo dependencies
         uses: swatinem/rust-cache@v2
@@ -53,4 +62,5 @@ jobs:
             src-tauri -> target
 
       - name: Compile Tauri desktop application for Windows x64
+        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: cargo build --release --locked --manifest-path src-tauri/Cargo.toml
