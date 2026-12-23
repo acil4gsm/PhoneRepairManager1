@@ -210,14 +210,16 @@ pub(crate) async fn create_backup(
 
     let mut attached = false;
     let result = async {
-        sqlx::query("ATTACH DATABASE ? AS prm_backup KEY ?")
+        // The raw-key expression is generated exclusively from our 32-byte key
+        // and contains only hexadecimal characters. Bind the file path separately.
+        let attach_sql = format!("ATTACH DATABASE ? AS prm_backup KEY \"{key_expr}\"");
+        sqlx::query(&attach_sql)
             .bind(snapshot.to_string_lossy().as_ref())
-            .bind(&key_expr)
             .execute(&mut *connection)
             .await?;
         attached = true;
-        sqlx::query("SELECT sqlcipher_export('prm_backup')")
-            .execute(&mut *connection)
+        let _: i64 = sqlx::query_scalar("SELECT sqlcipher_export('prm_backup')")
+            .fetch_one(&mut *connection)
             .await?;
 
         let row = sqlx::query("SELECT schema_version FROM prm_backup.app_info WHERE id = 1")
