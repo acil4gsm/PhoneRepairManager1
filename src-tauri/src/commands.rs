@@ -2,7 +2,10 @@ use serde::Serialize;
 use sqlx::Row;
 use tauri::State;
 
-use crate::{app_error::AppError, database::DatabaseState};
+use crate::{
+    app_error::AppError,
+    startup::{AppStartupState, StartupStatus},
+};
 
 /// Read-only diagnostic response. It deliberately exposes no filesystem paths,
 /// encryption material, SQL text, or database contents.
@@ -13,9 +16,18 @@ pub struct DatabaseHealth {
 }
 
 #[tauri::command]
+pub fn get_startup_status(startup: State<'_, AppStartupState>) -> StartupStatus {
+    startup.status()
+}
+
+#[tauri::command]
 pub async fn get_database_health(
-    database: State<'_, DatabaseState>,
+    startup: State<'_, AppStartupState>,
 ) -> Result<DatabaseHealth, AppError> {
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
+
     // The operation guard remains alive across the complete awaited query.
     let mut operation = database.acquire_operation().await?;
     let row = sqlx::query("SELECT schema_version FROM app_info WHERE id = 1")

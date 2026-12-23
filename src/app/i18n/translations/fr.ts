@@ -25,6 +25,13 @@ const fr: Record<keyof typeof en, string> = {
   'common.backToDashboard': 'Retour au tableau de bord',
   'common.noResults': 'Aucun résultat correspondant trouvé.',
   'common.demoData': 'Données de démonstration',
+  'startup.title': "Phone Repair Manager n’a pas pu démarrer",
+  'startup.description': "L’application n’a pas pu s’initialiser en toute sécurité. Consultez le message ci-dessous avant de réessayer.",
+  'startup.anotherInstanceRunning': "Une autre instance de Phone Repair Manager utilise déjà cette base de données. Fermez l’autre instance avant de démarrer l’application sur cet ordinateur.",
+  'startup.appDataUnavailable': "L’application ne peut pas accéder à son dossier de données. Vérifiez les autorisations du compte Windows ou Linux actuel, puis redémarrez l’application.",
+  'startup.databaseUnavailable': "La base de données chiffrée n’a pas pu être ouverte. Ne supprimez et ne renommez pas la base de données, les clés ou les sauvegardes. Consultez les journaux de l’application ou contactez le support.",
+  'startup.internal': "Un composant requis de l’application n’a pas pu être initialisé. Redémarrez l’application et contactez le support si le problème persiste.",
+  'startup.footer': "L’application est placée dans un état de démarrage sécurisé en échec. Cet écran n’a apporté aucune modification à la base de données.",
 
   'settings.language': 'Langue de l’application',
   'settings.languageDescription': 'Choisissez la langue utilisée dans toute l’application.',
