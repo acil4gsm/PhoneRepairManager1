@@ -61,6 +61,8 @@ impl DatabaseLifecycle {
     }
 
     /// Exclusively block normal operations for backup/restore maintenance.
+    // Reserved until the backup/restore service is integrated; do not remove this gate.
+    #[allow(dead_code)]
     pub async fn acquire_maintenance(&self) -> Result<MaintenancePermit, LifecycleError> {
         if self.inner.closing.load(Ordering::Acquire) {
             return Err(LifecycleError::Closing);
@@ -92,6 +94,8 @@ pub struct OperationPermit {
 }
 
 /// An exclusive write guard held for the complete maintenance operation.
+// Constructed when the backup/restore maintenance service is integrated.
+#[allow(dead_code)]
 pub struct MaintenancePermit {
     _guard: OwnedRwLockWriteGuard<()>,
 }
