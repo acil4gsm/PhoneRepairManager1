@@ -108,7 +108,6 @@ mod tests {
         assert_ne!(result, "error");
     }
 
-
     #[cfg(unix)]
     #[test]
     fn lock_file_permissions_are_restricted_to_owner() {
