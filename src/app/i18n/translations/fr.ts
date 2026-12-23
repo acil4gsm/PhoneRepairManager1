@@ -84,6 +84,8 @@ const fr: Record<keyof typeof en, string> = {
   'settings.backup.recoveryCodeSaved': 'J’ai enregistré ce code de récupération en lieu sûr, hors de cet ordinateur.',
   'settings.backup.confirmAutomaticSetup': 'Confirmer et enregistrer la clé de configuration',
   'settings.backup.automaticSetupFailed': 'Échec de la configuration de récupération automatique. Aucune sauvegarde planifiée n’a été activée.',
+  'settings.backup.automaticSetupStatusUnavailable': 'Impossible de charger l’état de récupération automatique. La configuration reste désactivée jusqu’à la vérification réussie de cet état.',
+  'settings.backup.retryAutomaticSetupStatus': 'Réessayer la vérification',
   'settings.backup.title': 'Sauvegardes chiffrées et récupération',
   'settings.backup.description': 'Créez une sauvegarde chiffrée avec un mot de récupération indépendant et vérifiez-la avant toute récupération. Conservez ce mot de passe en lieu sûr : il ne peut pas être récupéré s’il est perdu.',
   'settings.backup.filePath': 'Chemin du fichier de sauvegarde',
