@@ -165,12 +165,8 @@ pub(crate) async fn stage_restore(
     let mut archive = File::open(archive_path)?;
     let header = read_header(&mut archive)?;
     let encrypted_bytes = header.encrypted_bytes;
-    let key = derive_archive_encryption_key(
-        &header,
-        archive_path,
-        database_path,
-        recovery_password,
-    )?;
+    let key =
+        derive_archive_encryption_key(&header, archive_path, database_path, recovery_password)?;
 
     let stage_result = async {
         let mut output = OpenOptions::new()
@@ -342,7 +338,7 @@ pub(crate) fn cache_recovery_key(
     let key = derive_key(recovery_password, &header.archive_salt)?;
     let entry = recovery_cache_entry(archive_path)?;
     let mut payload = Zeroizing::new(Vec::with_capacity(SALT_LENGTH + KEY_LENGTH));
-    payload.extend_from_slice(&salt);
+    payload.extend_from_slice(&header.archive_salt);
     payload.extend_from_slice(&key[..]);
     entry
         .set_secret(&payload)
@@ -811,8 +807,7 @@ mod tests {
         };
         let master =
             crate::backup_recovery::derive_master_key(&recovery_code, &master_salt).unwrap();
-        let expected =
-            crate::backup_recovery::derive_archive_key(&master, &archive_salt).unwrap();
+        let expected = crate::backup_recovery::derive_archive_key(&master, &archive_salt).unwrap();
         let actual = derive_archive_encryption_key(
             &header,
             Path::new("not-used-for-recovery-code.prmbak"),
