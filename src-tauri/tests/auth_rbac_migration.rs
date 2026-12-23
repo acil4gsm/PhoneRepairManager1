@@ -148,11 +148,10 @@ fn super_admin_cannot_be_deleted_or_demoted_and_last_active_one_cannot_be_disabl
         .await;
         assert!(demotion.is_err(), "Super Admin must not be demoted");
 
-        let deletion = sqlx::query(
-            "DELETE FROM users WHERE id = '00000000-0000-4000-8000-000000000201'",
-        )
-        .execute(&pool)
-        .await;
+        let deletion =
+            sqlx::query("DELETE FROM users WHERE id = '00000000-0000-4000-8000-000000000201'")
+                .execute(&pool)
+                .await;
         assert!(deletion.is_err(), "Super Admin must not be deleted");
 
         let deactivation = sqlx::query(
@@ -203,7 +202,6 @@ fn audit_events_are_append_only() {
     });
 }
 
-
 #[test]
 fn login_attempts_are_append_only_and_session_revocation_is_terminal() {
     run(async {
@@ -236,14 +234,20 @@ fn login_attempts_are_append_only_and_session_revocation_is_terminal() {
         )
         .execute(&pool)
         .await;
-        assert!(attempt_update.is_err(), "login evidence must not be mutable");
+        assert!(
+            attempt_update.is_err(),
+            "login evidence must not be mutable"
+        );
 
         let attempt_delete = sqlx::query(
             "DELETE FROM login_attempts WHERE id = '00000000-0000-4000-8000-000000000602'",
         )
         .execute(&pool)
         .await;
-        assert!(attempt_delete.is_err(), "login evidence must not be deletable");
+        assert!(
+            attempt_delete.is_err(),
+            "login evidence must not be deletable"
+        );
 
         sqlx::query(
             "INSERT INTO sessions (id, user_id, token_hash, expires_at_utc) VALUES (?, ?, ?, '2099-01-01T00:00:00.000Z')",
@@ -261,7 +265,10 @@ fn login_attempts_are_append_only_and_session_revocation_is_terminal() {
         .bind("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
         .execute(&pool)
         .await;
-        assert!(token_change.is_err(), "session token digest must be immutable");
+        assert!(
+            token_change.is_err(),
+            "session token digest must be immutable"
+        );
 
         sqlx::query(
             "UPDATE sessions SET revoked_at_utc = '2026-12-23T00:00:00.000Z', revocation_reason = 'user_logout' WHERE id = '00000000-0000-4000-8000-000000000603'",
@@ -275,7 +282,10 @@ fn login_attempts_are_append_only_and_session_revocation_is_terminal() {
         )
         .execute(&pool)
         .await;
-        assert!(un_revoke.is_err(), "a revoked session must never become active again");
+        assert!(
+            un_revoke.is_err(),
+            "a revoked session must never become active again"
+        );
 
         pool.close().await;
     });
