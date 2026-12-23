@@ -52,6 +52,10 @@ const en = {
   'settings.appearanceSaved': 'Your appearance preference is saved on this device.',
 
 
+  'about.versionLabel': 'Version',
+  'about.developedBy': 'Developed and maintained by',
+  'about.productAttribution': 'A Veltrano Digital Product',
+  'about.close': 'Close about window',
   'app.version': 'Version 0.1.0',
   'header.openMenu': 'Open menu',
   'header.closeMenu': 'Close menu',
