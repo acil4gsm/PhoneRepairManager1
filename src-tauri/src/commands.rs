@@ -225,7 +225,7 @@ pub async fn confirm_automatic_backup_setup(
         return Err(AppError::setup_already_completed());
     }
     let pending = setup
-        .take()
+        .snapshot()
         .map_err(|_| AppError::backup_failed())?
         .ok_or_else(AppError::invalid_input)?;
     crate::key_manager::store_automatic_backup_master(
@@ -234,6 +234,8 @@ pub async fn confirm_automatic_backup_setup(
         &pending.master_key,
     )
     .map_err(|_| AppError::backup_failed())?;
+    // Clear the volatile setup only after Windows Credential Manager confirms the write.
+    let _ = setup.take().map_err(|_| AppError::backup_failed())?;
     Ok(AutomaticBackupSetupStatus { configured: true })
 }
 
