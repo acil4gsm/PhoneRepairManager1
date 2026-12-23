@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { AlertTriangle } from 'lucide-react'
+import AboutDialog from './app/components/AboutDialog'
 
 import { languageMetadata, type TranslationKey } from './app/i18n'
 import { useAppController } from './app/hooks/useAppController'
@@ -60,6 +61,7 @@ function App() {
   const [startupStatus, setStartupStatus] = useState<StartupViewState>(() =>
     isTauri() ? 'checking' : 'ready',
   )
+  const [aboutOpen, setAboutOpen] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -209,10 +211,26 @@ function App() {
             className="mt-8 pb-2 text-center text-[10px]"
             style={{ color: colors.muted }}
           >
-            {t('app.name')} · {t('app.version')} · {t('common.demoData')}
+            <span>{t('app.name')} · {t('app.version')} · {t('common.demoData')}</span>
+            <span aria-hidden="true"> · </span>
+            <span className="font-semibold">Veltrano Digital</span>
+            <button
+              className="ms-2 underline underline-offset-2 hover:opacity-80"
+              onClick={() => setAboutOpen(true)}
+              type="button"
+            >
+              {t('about.productAttribution')}
+            </button>
           </footer>
         </div>
       </main>
+      {aboutOpen && (
+        <AboutDialog
+          colors={colors}
+          t={t}
+          onClose={() => setAboutOpen(false)}
+        />
+      )}
     </div>
   )
 }
