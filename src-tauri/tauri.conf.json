@@ -20,7 +20,32 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": {
+        "default-src": "'self' customprotocol: asset:",
+        "base-uri": "'self'",
+        "object-src": "'none'",
+        "form-action": "'self'",
+        "frame-ancestors": "'none'",
+        "script-src": "'self'",
+        "connect-src": "ipc: http://ipc.localhost",
+        "font-src": "'self'",
+        "img-src": "'self' asset: http://asset.localhost",
+        "style-src": "'self'",
+        "style-src-attr": "'unsafe-inline'"
+      },
+      "devCsp": {
+        "default-src": "'self' customprotocol: asset:",
+        "base-uri": "'self'",
+        "object-src": "'none'",
+        "form-action": "'self'",
+        "frame-ancestors": "'none'",
+        "script-src": "'self'",
+        "connect-src": "ipc: http://ipc.localhost http://localhost:5173 ws://localhost:5173",
+        "font-src": "'self'",
+        "img-src": "'self' asset: http://asset.localhost",
+        "style-src": "'self'",
+        "style-src-attr": "'unsafe-inline'"
+      }
     }
   },
   "bundle": {
