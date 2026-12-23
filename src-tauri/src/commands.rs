@@ -160,9 +160,7 @@ pub async fn get_automatic_backup_setup_status(
     let session = auth_service::validate_session(operation.connection(), &token)
         .await
         .map_err(AppError::from_auth)?;
-    if !session.user.is_super_admin
-        && !session.permissions.iter().any(|p| p == "backup.manage")
-    {
+    if !session.user.is_super_admin && !session.permissions.iter().any(|p| p == "backup.manage") {
         return Err(AppError::permission_denied());
     }
     let configured = crate::key_manager::load_automatic_backup_master(database.database_path())
@@ -180,7 +178,9 @@ pub async fn begin_automatic_backup_setup(
     token: String,
 ) -> Result<String, AppError> {
     let token = Zeroizing::new(token);
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
     let session = auth_service::validate_session(operation.connection(), &token)
         .await
