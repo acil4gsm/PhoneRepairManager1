@@ -10,16 +10,20 @@ use crate::{
     app_error::AppError,
     key_manager::load_or_create_database_key,
     lifecycle::{DatabaseLifecycle, OperationPermit},
+    process_lock::DatabaseProcessLock,
 };
 
 /// Owns the application's database pool and its process-local lifecycle gate.
 ///
 /// Database-facing commands must obtain a guarded connection through
-/// [`DatabaseState::acquire_operation`] and keep the returned operation alive
+/// [DatabaseState::acquire_operation] and keep the returned operation alive
 /// until their database work has completed. The raw pool is intentionally private.
 pub struct DatabaseState {
     pool: SqlitePool,
     lifecycle: DatabaseLifecycle,
+    // Keep OS-level exclusive ownership until the pool has shut down and this state drops.
+    #[cfg(not(test))]
+    _process_lock: DatabaseProcessLock,
 }
 
 impl DatabaseState {
@@ -27,6 +31,9 @@ impl DatabaseState {
     ///
     /// Existing databases without a stored key are rejected by the key manager.
     pub async fn initialize(database_path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        // Acquire exclusive process ownership before key access, DB open, or migration.
+        let process_lock = DatabaseProcessLock::acquire(database_path)?;
+
         // Retrieve or securely provision the database encryption key.
         let encryption_key = load_or_create_database_key(database_path)?;
 
@@ -49,6 +56,8 @@ impl DatabaseState {
         Ok(Self {
             pool,
             lifecycle: DatabaseLifecycle::new(),
+            #[cfg(not(test))]
+            _process_lock: process_lock,
         })
     }
 
@@ -63,7 +72,7 @@ impl DatabaseState {
     }
 
     /// Stop accepting database work, wait for guarded work to finish, then close
-    /// the SQLx pool. Call from the Tauri `RunEvent::Exit` callback.
+    /// the SQLx pool. The process lock remains held until DatabaseState is dropped.
     pub async fn shutdown(&self) {
         self.lifecycle.begin_close().await;
         self.pool.close().await;
