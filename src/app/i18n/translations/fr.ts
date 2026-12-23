@@ -91,6 +91,9 @@ const fr: Record<keyof typeof en, string> = {
   'settings.backup.encryptedSize': 'Taille de la base chiffrée',
   'settings.backup.recoveryKeyCached': 'Une copie de la clé de récupération est enregistrée dans ce compte Windows. Conservez le mot de récupération pour un autre ordinateur.',
   'settings.backup.recoveryKeyNotCached': 'Le cache Windows de la clé de récupération est indisponible. Conservez le mot de récupération pour vérifier cette sauvegarde.',
+  'settings.backup.prepareRestore': 'Préparer la restauration au prochain démarrage',
+  'settings.backup.restoreConfirm': 'La sauvegarde vérifiée remplacera la base de données actuelle du magasin au prochain démarrage. La base actuelle sera conservée temporairement pour permettre un retour arrière. Continuer ?',
+  'settings.backup.restoreStaged': 'La restauration est préparée en toute sécurité. Fermez et redémarrez l’application pour l’appliquer. N’interrompez pas le premier démarrage après le redémarrage.'
 
 
   'about.versionLabel': 'Version',
