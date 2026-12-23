@@ -12,6 +12,17 @@ on:
       - "vite.config.*"
       - "tsconfig*.json"
       - ".github/workflows/windows-desktop-build.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "src-tauri/**"
+      - "package.json"
+      - "package-lock.json"
+      - "index.html"
+      - "vite.config.*"
+      - "tsconfig*.json"
+      - ".github/workflows/windows-desktop-build.yml"
   workflow_dispatch:
 
 permissions:
