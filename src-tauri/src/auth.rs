@@ -49,7 +49,8 @@ pub fn hash_password(password: &str) -> Result<String, PasswordHashError> {
 }
 
 /// Verify a candidate against a stored PHC-encoded Argon2 password hash.
-/// Malformed hashes and all verification failures are treated as a mismatch.
+/// The verifier honors the parameters embedded in the PHC string. Malformed
+/// hashes and all verification failures are treated as a mismatch.
 pub fn verify_password(password: &str, encoded_hash: &str) -> bool {
     if password.is_empty() || password.len() > MAX_PASSWORD_BYTES {
         return false;
