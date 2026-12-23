@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { AlertTriangle } from 'lucide-react'
 import AboutDialog from './app/components/AboutDialog'
+import AuthGate, { type AuthenticatedSession } from './app/components/AuthGate'
 
 import { languageMetadata, type TranslationKey } from './app/i18n'
 import { useAppController } from './app/hooks/useAppController'
@@ -19,6 +20,10 @@ type StartupErrorCode =
 interface StartupStatus {
   status: 'ready' | 'failed'
   error_code?: StartupErrorCode
+}
+
+interface AuthSetupStatus {
+  setup_required: boolean
 }
 
 type StartupViewState =
@@ -62,6 +67,12 @@ function App() {
     isTauri() ? 'checking' : 'ready',
   )
   const [aboutOpen, setAboutOpen] = useState(false)
+  const [authMode, setAuthMode] = useState<'checking' | 'setup' | 'login' | 'authenticated'>(() =>
+    isTauri() ? 'checking' : 'authenticated',
+  )
+  const [authSession, setAuthSession] = useState<AuthenticatedSession | null>(null)
+  const lastActivityAt = useRef(Date.now())
+  const lastSessionCheckAt = useRef(Date.now())
 
   useEffect(() => {
     let active = true
@@ -69,7 +80,7 @@ function App() {
     if (!isTauri()) return
 
     void invoke<StartupStatus>('get_startup_status')
-      .then(status => {
+      .then(async status => {
         if (!active) return
 
         if (status.status === 'failed') {
@@ -77,8 +88,17 @@ function App() {
             status: 'failed',
             errorCode: status.error_code ?? 'internal',
           })
-        } else {
-          setStartupStatus('ready')
+          return
+        }
+
+        setStartupStatus('ready')
+        try {
+          const authStatus = await invoke<AuthSetupStatus>('get_auth_setup_status')
+          if (active) setAuthMode(authStatus.setup_required ? 'setup' : 'login')
+        } catch {
+          if (active) {
+            setStartupStatus({ status: 'failed', errorCode: 'internal' })
+          }
         }
       })
       .catch(() => {
@@ -92,7 +112,60 @@ function App() {
     }
   }, [])
 
-  if (startupStatus === 'checking') {
+
+  useEffect(() => {
+    if (!authSession?.token || !isTauri()) return
+
+    lastActivityAt.current = Date.now()
+    lastSessionCheckAt.current = Date.now()
+
+    const markActivity = () => {
+      lastActivityAt.current = Date.now()
+    }
+
+    const interval = window.setInterval(() => {
+      const now = Date.now()
+      const idleFor = now - lastActivityAt.current
+      const hasNewActivity = lastActivityAt.current > lastSessionCheckAt.current
+      const idleLimitReached = idleFor >= 30 * 60 * 1000
+
+      if (!hasNewActivity && !idleLimitReached) return
+
+      lastSessionCheckAt.current = now
+      void invoke('get_current_session', { token: authSession.token }).catch(() => {
+        setAuthSession(null)
+        setAuthMode('login')
+      })
+    }, 60_000)
+
+    window.addEventListener('pointerdown', markActivity)
+    window.addEventListener('keydown', markActivity)
+    window.addEventListener('touchstart', markActivity)
+
+    return () => {
+      window.clearInterval(interval)
+      window.removeEventListener('pointerdown', markActivity)
+      window.removeEventListener('keydown', markActivity)
+      window.removeEventListener('touchstart', markActivity)
+    }
+  }, [authSession?.token])
+
+  async function signOut() {
+    if (authSession?.token && isTauri()) {
+      try {
+        await invoke('logout', {
+          token: authSession.token,
+          clientInstanceId: null,
+        })
+      } catch {
+        // The UI is locked even if the local database is unavailable.
+      }
+    }
+    setAuthSession(null)
+    setAuthMode('login')
+  }
+
+  if (startupStatus === 'checking' || (startupStatus === 'ready' && authMode === 'checking')) {
     return (
       <main
         className="flex min-h-screen items-center justify-center p-6"
@@ -150,6 +223,24 @@ function App() {
           </p>
         </section>
       </main>
+    )
+  }
+
+
+  if (startupStatus === 'ready' && authMode !== 'authenticated') {
+    return (
+      <AuthGate
+        setupRequired={authMode === 'setup'}
+        language={language}
+        theme={theme}
+        colors={colors}
+        t={t}
+        onLanguageChange={changeLanguage}
+        onAuthenticated={session => {
+          setAuthSession(session)
+          setAuthMode('authenticated')
+        }}
+      />
     )
   }
 
@@ -221,6 +312,18 @@ function App() {
             >
               {t('about.productAttribution')}
             </button>
+            {authSession && (
+              <>
+                <span aria-hidden="true"> · </span>
+                <button
+                  className="underline underline-offset-2 hover:opacity-80"
+                  onClick={() => void signOut()}
+                  type="button"
+                >
+                  {t('auth.signOut')}
+                </button>
+              </>
+            )}
           </footer>
         </div>
       </main>
