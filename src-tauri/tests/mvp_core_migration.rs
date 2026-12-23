@@ -138,6 +138,24 @@ fn inventory_movements_are_append_only_and_money_uses_integer_minor_units() {
         .await
         .unwrap();
 
+        let quantity: i64 = sqlx::query_scalar(
+            "SELECT quantity_on_hand FROM inventory_items WHERE sku = 'CASE-001'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(quantity, 10, "movement insertion must update on-hand stock");
+
+        let overdraw = sqlx::query(
+            "INSERT INTO inventory_movements (id, inventory_item_id, quantity_delta, movement_type) VALUES (?, ?, ?, 'sale')",
+        )
+        .bind("00000000-0000-4000-8000-000000000503")
+        .bind("00000000-0000-4000-8000-000000000501")
+        .bind(-11_i64)
+        .execute(&pool)
+        .await;
+        assert!(overdraw.is_err(), "stock must never become negative");
+
         let update = sqlx::query(
             "UPDATE inventory_movements SET quantity_delta = 9 WHERE id = '00000000-0000-4000-8000-000000000502'",
         )
