@@ -11,7 +11,7 @@ interface BackupReport {
   encrypted_bytes: number
   integrity_verified: boolean
   foreign_keys_verified: boolean
-  recovery_key_cached: boolean
+  recovery_key_cached?: boolean
 }
 
 interface RestoreStagingReport {
