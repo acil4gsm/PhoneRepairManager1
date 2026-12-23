@@ -17,7 +17,7 @@ concurrency:
 jobs:
   frontend:
     name: Frontend checks
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 15
 
     steps:
@@ -31,13 +31,17 @@ jobs:
           cache: npm
 
       - name: Install locked dependencies
+        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm ci
 
       - name: Run unit tests
+        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm test
 
       - name: Run ESLint
+        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm run lint
 
       - name: Build production frontend
+        shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm run build
