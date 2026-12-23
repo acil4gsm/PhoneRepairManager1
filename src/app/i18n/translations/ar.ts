@@ -91,6 +91,9 @@ const ar: Record<keyof typeof en, string> = {
   'settings.backup.encryptedSize': 'حجم قاعدة البيانات المشفّرة',
   'settings.backup.recoveryKeyCached': 'حُفظت نسخة من مفتاح الاسترداد في حساب Windows هذا. احتفظ بكلمة الاسترداد لاستخدامها على حاسوب آخر.',
   'settings.backup.recoveryKeyNotCached': 'تعذر حفظ مفتاح الاسترداد في Windows. احتفظ بكلمة الاسترداد؛ فهي مطلوبة للتحقق من النسخة.',
+  'settings.backup.prepareRestore': 'تجهيز الاستعادة عند التشغيل القادم',
+  'settings.backup.restoreConfirm': 'ستحل النسخة التي اجتازت التحقق محل قاعدة بيانات المحل الحالية عند تشغيل التطبيق في المرة القادمة. سيُحتفظ مؤقتاً بالقاعدة الحالية للتراجع عند الفشل. هل تريد المتابعة؟',
+  'settings.backup.restoreStaged': 'تم تجهيز الاستعادة بأمان. أغلق التطبيق وأعد تشغيله لتطبيقها. لا تقاطع التشغيل الأول بعد إعادة التشغيل.'
 
 
   'about.versionLabel': 'الإصدار',
