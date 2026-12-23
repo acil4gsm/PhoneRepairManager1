@@ -112,9 +112,10 @@ mod tests {
                 let operation = gate.acquire_operation().await.unwrap();
                 let maintenance_gate = gate.clone();
 
-                let mut maintenance = tokio::spawn(
-                    async move { maintenance_gate.acquire_maintenance().await.unwrap() },
-                );
+                let mut maintenance =
+                    tokio::spawn(
+                        async move { maintenance_gate.acquire_maintenance().await.unwrap() },
+                    );
 
                 assert!(
                     timeout(Duration::from_millis(40), &mut maintenance)
@@ -222,9 +223,8 @@ mod tests {
                 let first = gate.acquire_maintenance().await.unwrap();
                 let second_gate = gate.clone();
 
-                let mut second = tokio::spawn(
-                    async move { second_gate.acquire_maintenance().await.unwrap() },
-                );
+                let mut second =
+                    tokio::spawn(async move { second_gate.acquire_maintenance().await.unwrap() });
                 assert!(
                     timeout(Duration::from_millis(40), &mut second)
                         .await
@@ -238,7 +238,8 @@ mod tests {
                     .unwrap();
 
                 let operation_gate = gate.clone();
-                let mut operation = tokio::spawn(async move { operation_gate.acquire_operation().await });
+                let mut operation =
+                    tokio::spawn(async move { operation_gate.acquire_operation().await });
                 assert!(
                     timeout(Duration::from_millis(40), &mut operation)
                         .await
