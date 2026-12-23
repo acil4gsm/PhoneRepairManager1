@@ -14,7 +14,6 @@ use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LifecycleError {
     Closing,
-    Poisoned,
 }
 
 struct Inner {
@@ -80,11 +79,10 @@ impl DatabaseLifecycle {
 
     /// Permanently reject new work and asynchronously wait for all active
     /// operations and maintenance to release their guards.
-    pub async fn begin_close(&self) -> Result<(), LifecycleError> {
+    pub async fn begin_close(&self) {
         self.inner.closing.store(true, Ordering::Release);
         let guard = Arc::clone(&self.inner.gate).write_owned().await;
         drop(guard);
-        Ok(())
     }
 }
 
@@ -158,7 +156,6 @@ mod tests {
         drop(operation);
         timeout(Duration::from_secs(2), closing)
             .await
-            .unwrap()
             .unwrap()
             .unwrap();
     }

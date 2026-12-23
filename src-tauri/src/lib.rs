@@ -44,11 +44,7 @@ pub fn run() {
         .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
                 let database = app_handle.state::<database::DatabaseState>();
-                if let Err(error) =
-                    tauri::async_runtime::block_on(database.shutdown())
-                {
-                    log::error!("database shutdown did not complete cleanly: {error:?}");
-                }
+                tauri::async_runtime::block_on(database.shutdown());
             }
         });
 }

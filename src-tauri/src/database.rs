@@ -9,7 +9,7 @@ use std::path::Path;
 use crate::{
     app_error::AppError,
     key_manager::load_or_create_database_key,
-    lifecycle::{DatabaseLifecycle, LifecycleError, OperationPermit},
+    lifecycle::{DatabaseLifecycle, OperationPermit},
 };
 
 /// Owns the application's database pool and its process-local lifecycle gate.
@@ -64,11 +64,9 @@ impl DatabaseState {
 
     /// Stop accepting database work, wait for guarded work to finish, then close
     /// the SQLx pool. Call from the Tauri `RunEvent::Exit` callback.
-    pub async fn shutdown(&self) -> Result<(), LifecycleError> {
-        // Pool closure is attempted even if lifecycle coordination reports an error.
-        let lifecycle_result = self.lifecycle.begin_close().await;
+    pub async fn shutdown(&self) {
+        self.lifecycle.begin_close().await;
         self.pool.close().await;
-        lifecycle_result
     }
 }
 

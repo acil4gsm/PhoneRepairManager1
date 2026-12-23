@@ -50,11 +50,8 @@ impl From<sqlx::Error> for AppError {
 }
 
 impl From<crate::lifecycle::LifecycleError> for AppError {
-    fn from(error: crate::lifecycle::LifecycleError) -> Self {
-        match error {
-            crate::lifecycle::LifecycleError::Closing => Self::database_closing(),
-            crate::lifecycle::LifecycleError::Poisoned => Self::internal(),
-        }
+    fn from(_: crate::lifecycle::LifecycleError) -> Self {
+        Self::database_closing()
     }
 }
 
