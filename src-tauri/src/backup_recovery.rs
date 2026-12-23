@@ -36,6 +36,43 @@ impl std::fmt::Display for RecoveryCodeError {
 }
 impl std::error::Error for RecoveryCodeError {}
 
+/// Volatile first-run setup material. It is intentionally never serialized or persisted.
+pub(crate) struct PendingRecoverySetup {
+    pub code: Zeroizing<String>,
+    pub salt: [u8; SALT_BYTES],
+    pub master_key: Zeroizing<[u8; MASTER_KEY_BYTES]>,
+}
+
+#[derive(Default)]
+pub(crate) struct RecoverySetupState {
+    pending: std::sync::Mutex<Option<PendingRecoverySetup>>,
+}
+
+impl RecoverySetupState {
+    /// Generate a one-time display code and retain only the short-lived setup state in RAM.
+    pub(crate) fn begin(&self) -> Result<String, RecoveryCodeError> {
+        let mut pending = self.pending.lock().map_err(|_| RecoveryCodeError::KdfFailure)?;
+        if pending.is_some() {
+            return Err(RecoveryCodeError::KdfFailure);
+        }
+        let code = Zeroizing::new(generate_recovery_code()?);
+        let mut salt = [0u8; SALT_BYTES];
+        fill(&mut salt).map_err(|_| RecoveryCodeError::RandomSourceUnavailable)?;
+        let master_key = derive_master_key(&code, &salt)?;
+        let display_code = code.to_string();
+        *pending = Some(PendingRecoverySetup { code, salt, master_key });
+        Ok(display_code)
+    }
+
+    pub(crate) fn take(&self) -> Result<Option<PendingRecoverySetup>, RecoveryCodeError> {
+        self.pending
+            .lock()
+            .map(|mut pending| pending.take())
+            .map_err(|_| RecoveryCodeError::KdfFailure)
+    }
+}
+
+
 /// Generates a one-time-display recovery code containing 256 random bits.
 /// Callers must display the returned string only during initial setup.
 pub fn generate_recovery_code() -> Result<String, RecoveryCodeError> {
