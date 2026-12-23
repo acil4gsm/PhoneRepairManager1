@@ -98,6 +98,48 @@ fn repair_records_require_existing_customer_and_device() {
         .execute(&pool)
         .await;
         assert!(mismatched_repair.is_err(), "repair customer must own its selected device");
+
+        sqlx::query(
+            "INSERT INTO repair_orders (id, job_number, customer_id, device_id, problem_description) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind("00000000-0000-4000-8000-000000000413")
+        .bind("R-0002")
+        .bind("00000000-0000-4000-8000-000000000410")
+        .bind("00000000-0000-4000-8000-000000000411")
+        .bind("Charging port damaged")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let reassignment = sqlx::query(
+            "UPDATE devices SET customer_id = '00000000-0000-4000-8000-000000000499' WHERE id = '00000000-0000-4000-8000-000000000411'",
+        )
+        .execute(&pool)
+        .await;
+        assert!(reassignment.is_err(), "device ownership cannot change after repair history exists");
+
+        sqlx::query(
+            "INSERT INTO repair_order_status_history (id, repair_order_id, new_status) VALUES (?, ?, 'received')",
+        )
+        .bind("00000000-0000-4000-8000-000000000414")
+        .bind("00000000-0000-4000-8000-000000000413")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let history_update = sqlx::query(
+            "UPDATE repair_order_status_history SET note = 'rewritten' WHERE id = '00000000-0000-4000-8000-000000000414'",
+        )
+        .execute(&pool)
+        .await;
+        assert!(history_update.is_err(), "repair status history must not be editable");
+
+        let history_delete = sqlx::query(
+            "DELETE FROM repair_order_status_history WHERE id = '00000000-0000-4000-8000-000000000414'",
+        )
+        .execute(&pool)
+        .await;
+        assert!(history_delete.is_err(), "repair status history must not be deletable");
         pool.close().await;
     });
 }
