@@ -281,7 +281,6 @@ mod tests {
         }
     }
 
-
     #[cfg(unix)]
     #[test]
     fn key_lock_file_permissions_are_restricted_to_owner() {
