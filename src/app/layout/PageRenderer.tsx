@@ -30,6 +30,8 @@ interface PageRendererProps {
   onLanguageChange: (value: Language) => void
   calendarSettings: BusinessCalendarSettings
   t: (key: TranslationKey) => string
+  authToken: string | null
+  canManageBackup: boolean
 }
 
 export default function PageRenderer({
@@ -47,6 +49,8 @@ export default function PageRenderer({
   onLanguageChange,
   calendarSettings,
   t,
+  authToken,
+  canManageBackup,
 }: PageRendererProps) {
   return (
     <Suspense
@@ -87,6 +91,8 @@ export default function PageRenderer({
           language={language}
           onLanguageChange={onLanguageChange}
           t={t}
+          authToken={authToken}
+          canManageBackup={canManageBackup}
         />
       ) : (
         <section
