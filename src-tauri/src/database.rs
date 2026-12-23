@@ -82,3 +82,107 @@ impl DatabaseOperation {
         &mut self.connection
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use sqlx::Row;
+    use std::sync::Arc;
+    use tokio::time::{Duration, timeout};
+
+    async fn test_database_state() -> DatabaseState {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("In-memory SQLite pool should initialize");
+
+        DatabaseState {
+            pool,
+            lifecycle: DatabaseLifecycle::new(),
+        }
+    }
+
+    #[test]
+    fn guarded_database_operation_executes_queries() {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let database = test_database_state().await;
+                let mut operation = database
+                    .acquire_operation()
+                    .await
+                    .expect("An open database should allow an operation");
+
+                let row = sqlx::query("SELECT 42 AS answer")
+                    .fetch_one(operation.connection())
+                    .await
+                    .expect("The guarded connection should execute a query");
+
+                let answer: i64 = row
+                    .try_get("answer")
+                    .expect("The query result should contain its answer");
+
+                assert_eq!(answer, 42);
+
+                drop(operation);
+                database.shutdown().await;
+            });
+    }
+
+    #[test]
+    fn shutdown_waits_for_database_operations_and_rejects_new_work() {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let database = Arc::new(test_database_state().await);
+                let operation = database
+                    .acquire_operation()
+                    .await
+                    .expect("An open database should allow an operation");
+
+                let closing_database = Arc::clone(&database);
+                let closing = tokio::spawn(async move {
+                    closing_database.shutdown().await;
+                });
+
+                let closing_error = timeout(Duration::from_secs(2), async {
+                    loop {
+                        match database.acquire_operation().await {
+                            Err(error) => break error,
+                            Ok(operation) => drop(operation),
+                        }
+
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("Shutdown should reject new work promptly");
+
+                assert_eq!(closing_error, AppError::database_closing());
+                assert!(
+                    !closing.is_finished(),
+                    "Shutdown must wait while an operation still owns its permit"
+                );
+
+                drop(operation);
+
+                timeout(Duration::from_secs(2), closing)
+                    .await
+                    .expect("Shutdown should finish after the active operation releases")
+                    .expect("Shutdown task should not panic");
+
+                assert_eq!(
+                    database.acquire_operation().await.err(),
+                    Some(AppError::database_closing()),
+                    "A closed database must permanently reject new operations"
+                );
+            });
+    }
+}
