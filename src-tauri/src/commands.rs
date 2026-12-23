@@ -1,9 +1,11 @@
 use serde::Serialize;
 use sqlx::Row;
 use tauri::State;
+use zeroize::Zeroizing;
 
 use crate::{
     app_error::AppError,
+    auth_service::{self, AuthenticatedSession, SessionContext},
     startup::{AppStartupState, StartupStatus},
 };
 
@@ -38,6 +40,107 @@ pub async fn get_database_health(
         status: "ok",
         schema_version: row.try_get("schema_version")?,
     })
+}
+
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AuthSetupStatus {
+    pub setup_required: bool,
+}
+
+#[tauri::command]
+pub async fn get_auth_setup_status(
+    startup: State<'_, AppStartupState>,
+) -> Result<AuthSetupStatus, AppError> {
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let setup_required = auth_service::setup_required(operation.connection())
+        .await
+        .map_err(AppError::from_auth)?;
+    Ok(AuthSetupStatus { setup_required })
+}
+
+#[tauri::command]
+pub async fn bootstrap_super_admin(
+    startup: State<'_, AppStartupState>,
+    username: String,
+    display_name: String,
+    password: String,
+    client_instance_id: Option<String>,
+) -> Result<AuthenticatedSession, AppError> {
+    let password = Zeroizing::new(password);
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    auth_service::bootstrap_super_admin(
+        operation.connection(),
+        &username,
+        &display_name,
+        &password,
+        client_instance_id.as_deref(),
+    )
+    .await
+    .map_err(AppError::from_auth)
+}
+
+#[tauri::command]
+pub async fn login(
+    startup: State<'_, AppStartupState>,
+    username: String,
+    password: String,
+    client_instance_id: Option<String>,
+) -> Result<AuthenticatedSession, AppError> {
+    let password = Zeroizing::new(password);
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    auth_service::login(
+        operation.connection(),
+        &username,
+        &password,
+        client_instance_id.as_deref(),
+    )
+    .await
+    .map_err(AppError::from_auth)
+}
+
+#[tauri::command]
+pub async fn logout(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    client_instance_id: Option<String>,
+) -> Result<(), AppError> {
+    let token = Zeroizing::new(token);
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    auth_service::logout(
+        operation.connection(),
+        &token,
+        client_instance_id.as_deref(),
+    )
+    .await
+    .map_err(AppError::from_auth)
+}
+
+#[tauri::command]
+pub async fn get_current_session(
+    startup: State<'_, AppStartupState>,
+    token: String,
+) -> Result<SessionContext, AppError> {
+    let token = Zeroizing::new(token);
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    auth_service::validate_session(operation.connection(), &token)
+        .await
+        .map_err(AppError::from_auth)
 }
 
 #[cfg(test)]
