@@ -88,7 +88,7 @@ const ar: Record<keyof typeof en, string> = {
   'settings.backup.permissionRequired': 'حسابك لا يملك صلاحية إدارة النسخ الاحتياطية.',
   'settings.backup.integrityVerified': 'نجح فحص سلامة قاعدة البيانات والعلاقات المرجعية.',
   'settings.backup.schemaVersion': 'إصدار المخطط',
-  'settings.backup.encryptedSize': 'حجم قاعدة البيانات المشفّرة'
+  'settings.backup.encryptedSize': 'حجم قاعدة البيانات المشفّرة',
 
 
   'about.versionLabel': 'الإصدار',
