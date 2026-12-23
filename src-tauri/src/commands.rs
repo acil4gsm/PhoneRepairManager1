@@ -8,7 +8,7 @@ use crate::{
     app_error::AppError,
     auth_service::{self, AuthenticatedSession, SessionContext},
     backup::{self, BackupReport, BackupValidationReport, RestoreStagingReport},
-    startup::{AppStartupState, StartupStatus},
+    startup::{AppStartupState, StartupErrorCode, StartupStatus},
 };
 
 /// Read-only diagnostic response. It deliberately exposes no filesystem paths,
@@ -240,31 +240,61 @@ pub async fn validate_backup(
 #[tauri::command]
 pub async fn stage_backup_restore(
     startup: State<'_, AppStartupState>,
-    token: String,
+    token: Option<String>,
     archive_path: String,
     recovery_password: String,
 ) -> Result<RestoreStagingReport, AppError> {
-    let token = Zeroizing::new(token);
     let recovery_password = Zeroizing::new(recovery_password);
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
-    let mut operation = database.acquire_maintenance_operation().await?;
-    let session = auth_service::validate_session(operation.connection(), &token)
-        .await.map_err(AppError::from_auth)?;
-    if !session.user.is_super_admin && !session.permissions.iter().any(|p| p == "backup.manage") {
-        return Err(AppError::permission_denied());
-    }
-
     let archive = PathBuf::from(archive_path);
-    match backup::stage_restore(&archive, database.database_path(), &recovery_password).await {
-        Ok(report) => {
-            record_backup_audit(operation.connection(), &session.user.id, "backup.restore.stage", "success").await?;
-            Ok(report)
+
+    if let Some(database) = startup.database() {
+        let token = Zeroizing::new(token.ok_or_else(AppError::invalid_session)?);
+        let mut operation = database.acquire_maintenance_operation().await?;
+        let session = auth_service::validate_session(operation.connection(), &token)
+            .await.map_err(AppError::from_auth)?;
+        if !session.user.is_super_admin
+            && !session.permissions.iter().any(|p| p == "backup.manage")
+        {
+            return Err(AppError::permission_denied());
         }
-        Err(error) => {
-            log::error!("backup restore staging failed: {error}");
-            let _ = record_backup_audit(operation.connection(), &session.user.id, "backup.restore.stage", "failure").await;
-            Err(AppError::backup_failed())
+
+        match backup::stage_restore(&archive, database.database_path(), &recovery_password).await {
+            Ok(report) => {
+                record_backup_audit(
+                    operation.connection(),
+                    &session.user.id,
+                    "backup.restore.stage",
+                    "success",
+                ).await?;
+                Ok(report)
+            }
+            Err(error) => {
+                log::error!("backup restore staging failed: {error}");
+                let _ = record_backup_audit(
+                    operation.connection(),
+                    &session.user.id,
+                    "backup.restore.stage",
+                    "failure",
+                ).await;
+                Err(AppError::backup_failed())
+            }
         }
+    } else {
+        // When the local DB cannot open (e.g. lost OS key or corruption), the
+        // backup password itself authorizes recovery. Do not offer this path
+        // for the "another instance is running" condition.
+        if startup.error_code() != Some(StartupErrorCode::DatabaseUnavailable) {
+            return Err(AppError::database_unavailable());
+        }
+        let database_path = startup
+            .recovery_database_path()
+            .ok_or_else(AppError::database_unavailable)?;
+        backup::stage_restore(&archive, database_path, &recovery_password)
+            .await
+            .map_err(|error| {
+                log::error!("startup backup recovery staging failed: {error}");
+                AppError::backup_failed()
+            })
     }
 }
 
