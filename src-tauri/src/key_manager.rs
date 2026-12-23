@@ -183,6 +183,16 @@ fn load_or_create_with_store<S: SecretStore>(
     Ok(key)
 }
 
+/// Replaces the OS-stored database key only during a verified pending restore.
+pub(crate) fn store_database_key(
+    database_path: &Path,
+    key: &[u8; KEY_LENGTH],
+) -> Result<(), KeyManagerError> {
+    let _lock = acquire_key_lock(database_path)?;
+    let store = KeyringStore::new()?;
+    store.set_secret(key)
+}
+
 /// Production entry point for database key retrieval/provisioning.
 pub fn load_or_create_database_key(
     database_path: &Path,
