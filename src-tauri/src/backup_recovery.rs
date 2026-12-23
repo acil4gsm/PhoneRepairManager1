@@ -41,7 +41,7 @@ impl std::error::Error for RecoveryCodeError {}
 pub fn generate_recovery_code() -> Result<String, RecoveryCodeError> {
     let mut payload = Zeroizing::new([0u8; CODE_BYTES + CHECKSUM_BYTES]);
     fill(&mut payload[..CODE_BYTES]).map_err(|_| RecoveryCodeError::RandomSourceUnavailable)?;
-    let mut checksum_input = Vec::with_capacity(CODE_BYTES + CODE_PREFIX.len());
+    let mut checksum_input = Zeroizing::new(Vec::with_capacity(CODE_BYTES + CODE_PREFIX.len()));
     checksum_input.extend_from_slice(CODE_PREFIX.as_bytes());
     checksum_input.extend_from_slice(&payload[..CODE_BYTES]);
     let digest = Sha256::digest(&checksum_input);
@@ -104,7 +104,7 @@ fn decode_recovery_code(
         return Err(RecoveryCodeError::InvalidCode);
     }
     payload.copy_from_slice(&decoded);
-    let mut checksum_input = Vec::with_capacity(CODE_BYTES + CODE_PREFIX.len());
+    let mut checksum_input = Zeroizing::new(Vec::with_capacity(CODE_BYTES + CODE_PREFIX.len()));
     checksum_input.extend_from_slice(CODE_PREFIX.as_bytes());
     checksum_input.extend_from_slice(&payload[..CODE_BYTES]);
     let digest = Sha256::digest(&checksum_input);
@@ -132,8 +132,8 @@ fn encode_base32(bytes: &[u8]) -> String {
     output
 }
 
-fn decode_base32(encoded: &str) -> Result<Vec<u8>, RecoveryCodeError> {
-    let mut output = Vec::with_capacity(encoded.len() * 5 / 8);
+fn decode_base32(encoded: &str) -> Result<Zeroizing<Vec<u8>>, RecoveryCodeError> {
+    let mut output = Zeroizing::new(Vec::with_capacity(encoded.len() * 5 / 8));
     let mut accumulator: u32 = 0;
     let mut bits = 0u8;
     for byte in encoded.bytes() {
