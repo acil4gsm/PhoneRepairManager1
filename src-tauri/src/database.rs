@@ -159,10 +159,13 @@ mod tests {
                 .await
                 .expect("Shutdown should enter the closing state promptly");
 
-                let closing_error = database
-                    .acquire_operation()
-                    .await
-                    .expect_err("Shutdown must reject new work after closing starts");
+                let closing_error = match database.acquire_operation().await {
+                    Err(error) => error,
+                    Ok(operation) => {
+                        drop(operation);
+                        panic!("Shutdown must reject new work after closing starts");
+                    }
+                };
 
                 assert_eq!(closing_error, AppError::database_closing());
                 assert!(
