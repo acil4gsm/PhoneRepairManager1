@@ -12,17 +12,6 @@ on:
       - "vite.config.*"
       - "tsconfig*.json"
       - ".github/workflows/windows-desktop-build.yml"
-  pull_request:
-    branches: [main]
-    paths:
-      - "src/**"
-      - "src-tauri/**"
-      - "package.json"
-      - "package-lock.json"
-      - "index.html"
-      - "vite.config.*"
-      - "tsconfig*.json"
-      - ".github/workflows/windows-desktop-build.yml"
   workflow_dispatch:
 
 permissions:
@@ -35,7 +24,7 @@ concurrency:
 jobs:
   windows-x64:
     name: Windows x64 desktop compile
-    runs-on: windows-latest
+    runs-on: [self-hosted, windows, x64, prm-windows]
     timeout-minutes: 90
 
     steps:
