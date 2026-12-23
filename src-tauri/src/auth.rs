@@ -31,8 +31,7 @@ pub enum SessionTokenError {
 /// Callers must return it to the client once and persist only its SHA-256 digest.
 pub fn generate_session_token() -> Result<String, SessionTokenError> {
     let mut random_bytes = Zeroizing::new([0_u8; SESSION_TOKEN_BYTES]);
-    getrandom::fill(&mut *random_bytes)
-        .map_err(|_| SessionTokenError::RandomSourceUnavailable)?;
+    getrandom::fill(&mut *random_bytes).map_err(|_| SessionTokenError::RandomSourceUnavailable)?;
 
     let mut token = String::with_capacity(SESSION_TOKEN_BYTES * 2);
     for byte in random_bytes.iter() {
