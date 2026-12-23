@@ -33,7 +33,8 @@ pub fn run() {
             commands::logout,
             commands::get_current_session,
             commands::create_backup,
-            commands::validate_backup
+            commands::validate_backup,
+            commands::stage_backup_restore
         ])
         .setup(|app| {
             // Always register a startup state so initialization failures can be
