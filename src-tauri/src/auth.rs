@@ -129,7 +129,11 @@ mod tests {
 
         assert_eq!(first.len(), SESSION_TOKEN_BYTES * 2);
         assert_ne!(first, second);
-        assert!(first.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+        assert!(
+            first
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        );
 
         let digest = hash_session_token(&first).unwrap();
         assert_eq!(digest.len(), 64);
