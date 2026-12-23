@@ -289,7 +289,6 @@ pub async fn create_backup(
     }
 }
 
-
 /// Creates a V2 automatic backup using the OS-protected derived master key.
 #[tauri::command]
 pub async fn create_automatic_backup(
