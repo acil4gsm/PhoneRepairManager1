@@ -1,6 +1,7 @@
 mod app_error;
 pub mod auth;
 mod commands;
+mod auth_service;
 mod database;
 mod key_manager;
 mod lifecycle;
@@ -24,7 +25,12 @@ pub fn run() {
         )
         .invoke_handler(tauri::generate_handler![
             commands::get_database_health,
-            commands::get_startup_status
+            commands::get_startup_status,
+            commands::get_auth_setup_status,
+            commands::bootstrap_super_admin,
+            commands::login,
+            commands::logout,
+            commands::get_current_session
         ])
         .setup(|app| {
             // Always register a startup state so initialization failures can be
