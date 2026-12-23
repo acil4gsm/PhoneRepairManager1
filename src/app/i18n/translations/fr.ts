@@ -78,6 +78,7 @@ const fr: Record<keyof typeof en, string> = {
   'settings.backup.automaticTitle': 'Récupération des sauvegardes automatiques',
   'settings.backup.automaticDescription': 'Configurez un code de récupération à usage unique avant d’activer les sauvegardes chiffrées planifiées. Le code ne sera affiché qu’une fois ; conservez-le hors de cet ordinateur.',
   'settings.backup.automaticConfigured': 'La récupération des sauvegardes automatiques est configurée en toute sécurité pour ce compte Windows.',
+  'settings.backup.createAutomaticNow': 'Créer une sauvegarde automatique maintenant',
   'settings.backup.beginAutomaticSetup': 'Générer le code de récupération unique',
   'settings.backup.recoveryCode': 'Code unique de récupération des sauvegardes automatiques',
   'settings.backup.recoveryCodeWarning': 'Ce code ne sera plus affiché. Conservez-le hors ligne dans un endroit sûr avant de confirmer. Toute personne disposant de ce code et d’une sauvegarde peut récupérer les données du magasin.',
