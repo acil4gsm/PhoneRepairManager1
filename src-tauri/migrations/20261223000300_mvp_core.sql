@@ -152,3 +152,15 @@ WHEN NOT EXISTS (
 BEGIN
     SELECT RAISE(ABORT, 'repair order customer must own the selected device');
 END;
+
+-- The movement ledger is the source of truth for stock quantity.
+-- A movement and its quantity projection update are one SQLite statement/transaction.
+CREATE TRIGGER IF NOT EXISTS trg_inventory_movement_apply_quantity
+AFTER INSERT ON inventory_movements
+BEGIN
+    UPDATE inventory_items
+       SET quantity_on_hand = quantity_on_hand + NEW.quantity_delta,
+           updated_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+           version = version + 1
+     WHERE id = NEW.inventory_item_id;
+END;
