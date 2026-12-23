@@ -261,8 +261,9 @@ pub(crate) async fn apply_pending_restore(database_path: &Path) -> Result<(), Ba
         // Preserve the pending marker and rollback copy so a later launch can retry.
         if rollback_path.exists() {
             let failed_path = database_path.with_extension("restore.failed");
-            let _ = fs::rename(database_path, failed_path);
+            let _ = fs::rename(database_path, &failed_path);
             let _ = fs::rename(&rollback_path, database_path);
+            let _ = fs::rename(failed_path, &staged_path);
         }
         return Err(BackupError::PendingRestoreInvalid);
     }
