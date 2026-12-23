@@ -141,6 +141,96 @@ pub async fn get_current_session(
         .map_err(AppError::from_auth)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AutomaticBackupSetupStatus {
+    pub configured: bool,
+}
+
+/// Return whether the derived automatic-backup master key is available in Windows Credential Manager.
+#[tauri::command]
+pub async fn get_automatic_backup_setup_status(
+    startup: State<'_, AppStartupState>,
+    token: String,
+) -> Result<AutomaticBackupSetupStatus, AppError> {
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::validate_session(operation.connection(), &token)
+        .await
+        .map_err(AppError::from_auth)?;
+    if !session.user.is_super_admin && !session.permissions.iter().any(|p| p == "backup.manage") {
+        return Err(AppError::permission_denied());
+    }
+    let configured = crate::key_manager::load_automatic_backup_master(database.database_path())
+        .map_err(|_| AppError::backup_failed())?
+        .is_some();
+    Ok(AutomaticBackupSetupStatus { configured })
+}
+
+/// Generate the recovery code for first-time automatic-backup setup.
+/// The returned plaintext is shown once; only its derived key remains in volatile state.
+#[tauri::command]
+pub async fn begin_automatic_backup_setup(
+    startup: State<'_, AppStartupState>,
+    setup: State<'_, crate::backup_recovery::RecoverySetupState>,
+    token: String,
+) -> Result<String, AppError> {
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::validate_session(operation.connection(), &token)
+        .await
+        .map_err(AppError::from_auth)?;
+    if !session.user.is_super_admin && !session.permissions.iter().any(|p| p == "backup.manage") {
+        return Err(AppError::permission_denied());
+    }
+    if crate::key_manager::load_automatic_backup_master(database.database_path())
+        .map_err(|_| AppError::backup_failed())?
+        .is_some()
+    {
+        return Err(AppError::setup_already_completed());
+    }
+    setup.begin().map_err(|_| AppError::backup_failed())
+}
+
+/// Persist the derived master key only after the operator confirms that the one-time code
+/// has been stored outside this computer.
+#[tauri::command]
+pub async fn confirm_automatic_backup_setup(
+    startup: State<'_, AppStartupState>,
+    setup: State<'_, crate::backup_recovery::RecoverySetupState>,
+    token: String,
+    acknowledged_saved_offline: bool,
+) -> Result<AutomaticBackupSetupStatus, AppError> {
+    if !acknowledged_saved_offline {
+        return Err(AppError::invalid_input());
+    }
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::validate_session(operation.connection(), &token)
+        .await
+        .map_err(AppError::from_auth)?;
+    if !session.user.is_super_admin && !session.permissions.iter().any(|p| p == "backup.manage") {
+        return Err(AppError::permission_denied());
+    }
+    if crate::key_manager::load_automatic_backup_master(database.database_path())
+        .map_err(|_| AppError::backup_failed())?
+        .is_some()
+    {
+        return Err(AppError::setup_already_completed());
+    }
+    let pending = setup.take().map_err(|_| AppError::backup_failed())?
+        .ok_or_else(AppError::invalid_input)?;
+    crate::key_manager::store_automatic_backup_master(
+        database.database_path(),
+        &pending.salt,
+        &pending.master_key,
+    )
+    .map_err(|_| AppError::backup_failed())?;
+    Ok(AutomaticBackupSetupStatus { configured: true })
+}
+
 /// Creates a password-protected, independently encrypted backup.
 /// The recovery password is never persisted or logged.
 #[tauri::command]
