@@ -1128,6 +1128,187 @@ mod customer_command_tests {
             }
         });
     }
+
+    #[test]
+    fn device_and_repair_commands_enforce_ownership_versioning_and_status_history() {
+        run(async {
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .expect("isolated in-memory database should open");
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let database = DatabaseState::from_test_pool(pool);
+            let app = tauri::test::mock_app();
+            assert!(app.manage(AppStartupState::ready(database)));
+            let startup = app.state::<AppStartupState>();
+            let session = bootstrap_super_admin(
+                startup.clone(),
+                "device-repair-admin".to_owned(),
+                "Device Repair Admin".to_owned(),
+                "test-only-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("test administrator should be created");
+
+            let customer = create_customer(
+                startup.clone(),
+                session.token.clone(),
+                CreateCustomerInput {
+                    customer_number: "C-DR-001".to_owned(),
+                    full_name: "Device Repair Customer".to_owned(),
+                    phone: "0550000101".to_owned(),
+                    email: None,
+                    address: None,
+                    notes: None,
+                },
+            )
+            .await
+            .expect("customer should be created");
+
+            let device = create_device(
+                startup.clone(),
+                session.token.clone(),
+                DeviceInput {
+                    customer_id: customer.id.clone(),
+                    device_type: "phone".to_owned(),
+                    brand: "Samsung".to_owned(),
+                    model: "Galaxy S".to_owned(),
+                    serial_number: Some("SERIAL-DR-001".to_owned()),
+                    imei: Some("12345678901234".to_owned()),
+                    color: Some("Black".to_owned()),
+                    notes: None,
+                },
+            )
+            .await
+            .expect("device should be created for its customer");
+            assert_eq!(device.version, 1);
+
+            let listed_devices = list_devices(
+                startup.clone(),
+                session.token.clone(),
+                Some(customer.id.clone()),
+                50,
+                0,
+            )
+            .await
+            .expect("customer devices should be listed");
+            assert_eq!(listed_devices.len(), 1);
+            assert_eq!(listed_devices[0].id, device.id);
+
+            let updated_device = update_device(
+                startup.clone(),
+                session.token.clone(),
+                UpdateDeviceInput {
+                    device_id: device.id.clone(),
+                    expected_version: device.version,
+                    customer_id: customer.id.clone(),
+                    device_type: "phone".to_owned(),
+                    brand: "Samsung".to_owned(),
+                    model: "Galaxy S Updated".to_owned(),
+                    serial_number: device.serial_number.clone(),
+                    imei: device.imei.clone(),
+                    color: device.color.clone(),
+                    notes: Some("Updated in isolated test".to_owned()),
+                },
+            )
+            .await
+            .expect("device update should accept the current version");
+            assert_eq!(updated_device.version, 2);
+
+            let repair = create_repair_order(
+                startup.clone(),
+                session.token.clone(),
+                CreateRepairOrderInput {
+                    job_number: "R-DR-001".to_owned(),
+                    customer_id: customer.id.clone(),
+                    device_id: device.id.clone(),
+                    problem_description: "Charging port does not work".to_owned(),
+                    promised_at_utc: None,
+                    estimated_cost_minor: Some(250000),
+                },
+            )
+            .await
+            .expect("repair order should be created for the device owner");
+            assert_eq!(repair.status, "received");
+            assert_eq!(repair.version, 1);
+
+            let repairs = list_repair_orders(
+                startup.clone(),
+                session.token.clone(),
+                Some("received".to_owned()),
+                Some(customer.id.clone()),
+                50,
+                0,
+            )
+            .await
+            .expect("repair orders should be filterable by status and customer");
+            assert_eq!(repairs.len(), 1);
+            assert_eq!(repairs[0].id, repair.id);
+
+            let details = update_repair_details(
+                startup.clone(),
+                session.token.clone(),
+                UpdateRepairDetailsInput {
+                    repair_order_id: repair.id.clone(),
+                    expected_version: repair.version,
+                    diagnosis: Some("Charging connector damaged".to_owned()),
+                    repair_notes: Some("Inspect connector and board".to_owned()),
+                    estimated_cost_minor: Some(250000),
+                    final_cost_minor: None,
+                },
+            )
+            .await
+            .expect("repair details should update with the current version");
+            assert_eq!(details.version, 2);
+            assert_eq!(details.diagnosis.as_deref(), Some("Charging connector damaged"));
+
+            let diagnosing = transition_repair_status(
+                startup.clone(),
+                session.token.clone(),
+                repair.id.clone(),
+                details.version,
+                "diagnosing".to_owned(),
+                Some("Initial inspection".to_owned()),
+            )
+            .await
+            .expect("received repair should transition to diagnosing");
+            assert_eq!(diagnosing.status, "diagnosing");
+            assert_eq!(diagnosing.version, 3);
+
+            let stale_transition = transition_repair_status(
+                startup.clone(),
+                session.token.clone(),
+                repair.id.clone(),
+                details.version,
+                "waiting_approval".to_owned(),
+                None,
+            )
+            .await
+            .expect_err("stale repair status transitions must be rejected");
+            assert_eq!(stale_transition.code, AppErrorCode::InvalidInput);
+
+            let history_count: i64 = {
+                let database = startup.database().expect("test database should be ready");
+                let mut operation = database.acquire_operation().await
+                    .expect("test database should allow history verification");
+                sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM repair_order_status_history WHERE repair_order_id = ?",
+                )
+                .bind(&repair.id)
+                .fetch_one(operation.connection())
+                .await
+                .expect("repair history should be queryable")
+            };
+            assert_eq!(history_count, 2, "creation and transition must both be recorded");
+
+            if let Some(database) = startup.database() {
+                database.shutdown().await;
+            }
+        });
+    }
+
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
