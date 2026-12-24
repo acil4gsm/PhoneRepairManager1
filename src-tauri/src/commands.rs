@@ -1248,7 +1248,7 @@ pub async fn create_device(
     let token = Zeroizing::new(token);
     let database = startup.database().ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    auth_service::require_permission(operation.connection(), &token, "devices.write")
+    let session = auth_service::require_permission(operation.connection(), &token, "devices.write")
         .await.map_err(AppError::from_auth)?;
     let id = new_customer_id()?;
     let mut tx = operation.connection().begin().await?;
@@ -1260,7 +1260,7 @@ pub async fn create_device(
         .bind(input.color.as_deref().map(str::trim).filter(|v| !v.is_empty()))
         .bind(input.notes.as_deref().map(str::trim).filter(|v| !v.is_empty()))
         .execute(&mut *tx).await?;
-    auth_service::insert_audit(&mut tx, None, None, "device.create", "device", Some(&id), "success", None).await?;
+    auth_service::insert_audit(&mut tx, Some(&session.user.id), None, "device.create", "device", Some(&id), "success", None).await?;
     let row = sqlx::query(&format!("{DEVICE_SELECT} WHERE id = ?")).bind(&id).fetch_one(&mut *tx).await?;
     let device = device_from_row(row)?;
     tx.commit().await?;
