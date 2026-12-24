@@ -461,7 +461,7 @@ async fn fetch_permissions(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn insert_audit(
+pub(crate) async fn insert_audit(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     actor_user_id: Option<&str>,
     client_instance_id: Option<&str>,
