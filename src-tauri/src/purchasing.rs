@@ -24,7 +24,7 @@ fn new_id() -> Result<String, AppError> {
 }
 
 fn valid_text(value: &str, max: usize) -> bool {
-    !value.trim().is_empty() && value.trim().len() <= max
+    !value.trim().is_empty() && value.trim().chars().count() <= max
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -85,10 +85,10 @@ pub struct UpdateSupplierInput {
 fn validate_supplier(input: &CreateSupplierInput) -> Result<(), AppError> {
     if !valid_text(&input.supplier_code, 64)
         || !valid_text(&input.name, 160)
-        || input.phone.as_deref().is_some_and(|v| v.trim().len() > 40)
-        || input.email.as_deref().is_some_and(|v| v.trim().len() > 254 || (!v.trim().is_empty() && !v.contains('@')))
-        || input.address.as_deref().is_some_and(|v| v.trim().len() > 500)
-        || input.notes.as_deref().is_some_and(|v| v.len() > 2000)
+        || input.phone.as_deref().is_some_and(|v| v.trim().chars().count() > 40)
+        || input.email.as_deref().is_some_and(|v| v.trim().chars().count() > 254 || (!v.trim().is_empty() && !v.contains('@')))
+        || input.address.as_deref().is_some_and(|v| v.trim().chars().count() > 500)
+        || input.notes.as_deref().is_some_and(|v| v.chars().count() > 2000)
     {
         return Err(AppError::invalid_input());
     }
@@ -376,7 +376,7 @@ pub async fn post_purchase_receipt(startup:State<'_,AppStartupState>,token:Strin
  let outstanding:i64=sqlx::query_scalar("SELECT COUNT(*) FROM purchase_order_lines WHERE purchase_order_id=? AND received_quantity<ordered_quantity").bind(&order_id).fetch_one(&mut *tx).await?;
  let total:i64=sqlx::query_scalar("SELECT COUNT(*) FROM purchase_order_lines WHERE purchase_order_id=?").bind(&order_id).fetch_one(&mut *tx).await?;
  let next_status=if outstanding==0{"received"}else if total>0{"partially_received"}else{"ordered"};
- sqlx::query("UPDATE purchase_orders SET status=?,updated_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'),version=version+1 WHERE id=? AND status IN ('ordered','partially_received')").bind(next_status).bind(&order_id).execute(&mut *tx).await?;
+ sqlx::query("UPDATE purchase_orders SET status=?,updated_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'),version=version+1 WHERE id=? AND status IN ('draft','ordered','partially_received')").bind(next_status).bind(&order_id).execute(&mut *tx).await?;
  auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.receipt.post","purchase_receipt",Some(&receipt_id),"success",None).await?;
  auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.order.receive","purchase_order",Some(&order_id),"success",None).await?;
  let record=load_receipt(&mut *tx,&receipt_id).await?;tx.commit().await?;Ok(record)
@@ -426,7 +426,7 @@ pub async fn update_purchase_receipt(
         || input.expected_version < 1
         || input.lines.is_empty()
         || input.lines.len() > 200
-        || input.notes.as_deref().is_some_and(|value| value.len() > 2000)
+        || input.notes.as_deref().is_some_and(|value| value.chars().count() > 2000)
     {
         return Err(AppError::invalid_input());
     }
@@ -453,12 +453,16 @@ pub async fn update_purchase_receipt(
         tx.rollback().await?;
         return Err(AppError::invalid_input());
     }
-    sqlx::query("UPDATE purchase_receipts SET notes = ?, version = version + 1 WHERE id = ? AND status = 'draft' AND version = ?")
+    let updated = sqlx::query("UPDATE purchase_receipts SET notes = ?, version = version + 1 WHERE id = ? AND status = 'draft' AND version = ?")
         .bind(input.notes.as_deref())
         .bind(&input.receipt_id)
         .bind(input.expected_version)
         .execute(&mut *tx)
         .await?;
+    if updated.rows_affected() != 1 {
+        tx.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
     sqlx::query("DELETE FROM purchase_receipt_lines WHERE receipt_id = ?")
         .bind(&input.receipt_id)
         .execute(&mut *tx)
