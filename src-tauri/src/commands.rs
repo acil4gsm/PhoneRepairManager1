@@ -1211,7 +1211,8 @@ fn validate_device_fields(input: &DeviceInput) -> Result<(), AppError> {
     Ok(())
 }
 
-const DEVICE_SELECT: &str = "SELECT id, customer_id, device_type, brand, model, serial_number, imei, color, notes, created_at_utc, updated_at_utc, version FROM devices";
+const DEVICE_SELECT_BY_ID: &str = "SELECT id, customer_id, device_type, brand, model, serial_number, imei, color, notes, created_at_utc, updated_at_utc, version FROM devices WHERE id = ?";
+const DEVICE_LIST_QUERY: &str = "SELECT id, customer_id, device_type, brand, model, serial_number, imei, color, notes, created_at_utc, updated_at_utc, version FROM devices WHERE (? IS NULL OR customer_id = ?) ORDER BY created_at_utc DESC LIMIT ? OFFSET ?";
 
 #[tauri::command]
 pub async fn list_devices(
@@ -1235,10 +1236,7 @@ pub async fn list_devices(
     auth_service::require_permission(operation.connection(), &token, "devices.read")
         .await
         .map_err(AppError::from_auth)?;
-    let query = format!(
-        "{DEVICE_SELECT} WHERE (? IS NULL OR customer_id = ?) ORDER BY created_at_utc DESC LIMIT ? OFFSET ?"
-    );
-    let rows = sqlx::query(&query)
+    let rows = sqlx::query(DEVICE_LIST_QUERY)
         .bind(customer_id.as_deref())
         .bind(customer_id.as_deref())
         .bind(limit)
@@ -1287,7 +1285,7 @@ pub async fn create_device(
         None,
     )
     .await?;
-    let row = sqlx::query(&format!("{DEVICE_SELECT} WHERE id = ?"))
+    let row = sqlx::query(DEVICE_SELECT_BY_ID)
         .bind(&id)
         .fetch_one(&mut *tx)
         .await?;
@@ -1347,7 +1345,7 @@ pub async fn update_device(
         None,
     )
     .await?;
-    let row = sqlx::query(&format!("{DEVICE_SELECT} WHERE id = ?"))
+    let row = sqlx::query(DEVICE_SELECT_BY_ID)
         .bind(&input.device_id)
         .fetch_one(&mut *tx)
         .await?;
@@ -1423,7 +1421,8 @@ fn repair_from_row(row: sqlx::sqlite::SqliteRow) -> Result<RepairOrderRecord, sq
     })
 }
 
-const REPAIR_SELECT: &str = "SELECT r.id, r.job_number, r.customer_id, r.device_id, c.full_name AS customer_name, d.brand || ' ' || d.model AS device_label, r.problem_description, r.diagnosis, r.repair_notes, r.status, r.estimated_cost_minor, r.final_cost_minor, r.received_at_utc, r.promised_at_utc, r.completed_at_utc, r.delivered_at_utc, r.created_at_utc, r.updated_at_utc, r.version FROM repair_orders r JOIN customers c ON c.id = r.customer_id JOIN devices d ON d.id = r.device_id";
+const REPAIR_SELECT_BY_ID: &str = "SELECT r.id, r.job_number, r.customer_id, r.device_id, c.full_name AS customer_name, d.brand || ' ' || d.model AS device_label, r.problem_description, r.diagnosis, r.repair_notes, r.status, r.estimated_cost_minor, r.final_cost_minor, r.received_at_utc, r.promised_at_utc, r.completed_at_utc, r.delivered_at_utc, r.created_at_utc, r.updated_at_utc, r.version FROM repair_orders r JOIN customers c ON c.id = r.customer_id JOIN devices d ON d.id = r.device_id WHERE r.id = ?";
+const REPAIR_LIST_QUERY: &str = "SELECT r.id, r.job_number, r.customer_id, r.device_id, c.full_name AS customer_name, d.brand || ' ' || d.model AS device_label, r.problem_description, r.diagnosis, r.repair_notes, r.status, r.estimated_cost_minor, r.final_cost_minor, r.received_at_utc, r.promised_at_utc, r.completed_at_utc, r.delivered_at_utc, r.created_at_utc, r.updated_at_utc, r.version FROM repair_orders r JOIN customers c ON c.id = r.customer_id JOIN devices d ON d.id = r.device_id WHERE (? IS NULL OR r.status = ?) AND (? IS NULL OR r.customer_id = ?) ORDER BY r.received_at_utc DESC LIMIT ? OFFSET ?";
 
 #[tauri::command]
 pub async fn list_repair_orders(
@@ -1449,10 +1448,7 @@ pub async fn list_repair_orders(
     auth_service::require_permission(operation.connection(), &token, "repairs.read")
         .await
         .map_err(AppError::from_auth)?;
-    let query = format!(
-        "{REPAIR_SELECT} WHERE (? IS NULL OR r.status = ?) AND (? IS NULL OR r.customer_id = ?) ORDER BY r.received_at_utc DESC LIMIT ? OFFSET ?"
-    );
-    let rows = sqlx::query(&query)
+    let rows = sqlx::query(REPAIR_LIST_QUERY)
         .bind(status.as_deref())
         .bind(status.as_deref())
         .bind(customer_id.as_deref())
@@ -1511,7 +1507,7 @@ pub async fn create_repair_order(
         None,
     )
     .await?;
-    let row = sqlx::query(&format!("{REPAIR_SELECT} WHERE r.id = ?"))
+    let row = sqlx::query(REPAIR_SELECT_BY_ID)
         .bind(&id)
         .fetch_one(&mut *tx)
         .await?;
@@ -1568,7 +1564,7 @@ pub async fn update_repair_details(
         None,
     )
     .await?;
-    let row = sqlx::query(&format!("{REPAIR_SELECT} WHERE r.id = ?"))
+    let row = sqlx::query(REPAIR_SELECT_BY_ID)
         .bind(&input.repair_order_id)
         .fetch_one(&mut *tx)
         .await?;
@@ -1666,7 +1662,7 @@ pub async fn transition_repair_status(
         None,
     )
     .await?;
-    let row = sqlx::query(&format!("{REPAIR_SELECT} WHERE r.id = ?"))
+    let row = sqlx::query(REPAIR_SELECT_BY_ID)
         .bind(&repair_order_id)
         .fetch_one(&mut *tx)
         .await?;
