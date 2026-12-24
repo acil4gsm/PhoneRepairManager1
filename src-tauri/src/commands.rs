@@ -383,15 +383,24 @@ pub async fn set_automatic_backup_external_directory(
     external_directory: Option<String>,
 ) -> Result<Option<String>, AppError> {
     let token = Zeroizing::new(token);
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
     let session = auth_service::validate_session(operation.connection(), &token)
         .await
         .map_err(AppError::from_auth)?;
-    if !session.user.is_super_admin && !session.permissions.iter().any(|permission| permission == "backup.manage") {
+    if !session.user.is_super_admin
+        && !session
+            .permissions
+            .iter()
+            .any(|permission| permission == "backup.manage")
+    {
         return Err(AppError::permission_denied());
     }
-    let app_data_dir = database.database_path().parent()
+    let app_data_dir = database
+        .database_path()
+        .parent()
         .ok_or_else(AppError::backup_failed)?;
     let requested = external_directory
         .filter(|value| !value.trim().is_empty())
