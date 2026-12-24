@@ -991,6 +991,9 @@ fn inventory_item_from_row(
     })
 }
 
+// This validator mirrors the persisted inventory item fields; keep the explicit arguments
+// visible so validation remains independent of command payload serialization.
+#[allow(clippy::too_many_arguments)]
 fn validate_inventory_fields(
     sku: &str,
     barcode: Option<&str>,
@@ -1022,6 +1025,8 @@ fn validate_inventory_fields(
 }
 
 /// Inventory reads are permission-checked and bounded to a maximum of 100 rows.
+// Tauri exposes these filters as individual command arguments for stable frontend invocation.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn list_inventory_items(
     startup: State<'_, AppStartupState>,
