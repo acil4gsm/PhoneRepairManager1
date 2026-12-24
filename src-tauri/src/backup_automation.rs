@@ -551,7 +551,7 @@ async fn run_daily_backup(
             let mut operation = database
                 .acquire_maintenance_operation()
                 .await
-                .map_err(|error| error.to_string())?;
+                .map_err(|_| "database maintenance operation unavailable".to_owned())?;
             backup::create_automatic_backup(operation.connection(), &database_path, &archive)
                 .await
                 .map_err(|error| error.to_string())?;
