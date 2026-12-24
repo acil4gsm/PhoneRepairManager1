@@ -131,7 +131,7 @@ pub async fn create_supplier(startup: State<'_, AppStartupState>, token: String,
         .bind(input.notes.as_deref().map(str::trim).filter(|v| !v.is_empty()))
         .execute(&mut *tx).await?;
     auth_service::insert_audit(&mut tx, Some(&session.user.id), None, "purchasing.supplier.create", "supplier", Some(&id), "success", None).await?;
-    let row = sqlx::query(&format!("{SUPPLIER_SELECT} WHERE id = ?")).bind(&id).fetch_one(&mut *tx).await?;
+    let row = sqlx::query(&format!("{} WHERE id = ?", SUPPLIER_SELECT)).bind(&id).fetch_one(&mut *tx).await?;
     let record = supplier_from_row(row)?;
     tx.commit().await?;
     Ok(record)
