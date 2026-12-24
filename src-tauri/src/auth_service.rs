@@ -19,6 +19,7 @@ pub(crate) enum AuthServiceError {
     SetupAlreadyCompleted,
     InvalidCredentials,
     InvalidSession,
+    PermissionDenied,
     RandomSourceUnavailable,
     PasswordPolicy,
     PasswordHashFailure,
@@ -430,6 +431,22 @@ pub(crate) async fn validate_session(
         permissions,
         expires_at_utc,
     })
+}
+
+
+/// Validate a bearer session and enforce a named permission in one shared policy path.
+/// Super Admin bypass is explicit and limited to the protected account flag.
+pub(crate) async fn require_permission(
+    connection: &mut SqliteConnection,
+    token: &str,
+    permission: &str,
+) -> Result<SessionContext, AuthServiceError> {
+    let session = validate_session(connection, token).await?;
+    if session.user.is_super_admin || session.permissions.iter().any(|value| value == permission) {
+        Ok(session)
+    } else {
+        Err(AuthServiceError::PermissionDenied)
+    }
 }
 
 async fn fetch_permissions(
