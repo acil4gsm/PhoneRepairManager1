@@ -899,3 +899,252 @@ mod tests {
         assert!(value.get("encryption_key").is_none());
     }
 }
+
+
+#[cfg(test)]
+mod customer_command_tests {
+    use super::*;
+    use crate::{app_error::AppErrorCode, database::DatabaseState};
+    use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
+    use tauri::Manager;
+
+    static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+    fn run<F>(future: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime should initialize")
+            .block_on(future);
+    }
+
+    #[test]
+    fn customer_commands_use_isolated_database_and_enforce_lifecycle() {
+        run(async {
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .expect("isolated in-memory database should open");
+            MIGRATOR
+                .run(&pool)
+                .await
+                .expect("all migrations should apply");
+
+            let database = DatabaseState::from_test_pool(pool);
+            let app = tauri::test::mock_app();
+            assert!(app.manage(AppStartupState::ready(database)));
+            let startup = app.state::<AppStartupState>();
+
+            let session = bootstrap_super_admin(
+                startup.clone(),
+                "command-test-admin".to_owned(),
+                "Command Test Admin".to_owned(),
+                "test-only-password-with-sufficient-length".to_owned(),
+                Some("customer-command-test"),
+            )
+            .await
+            .expect("first-run bootstrap should create the test administrator");
+            assert!(session.user.is_super_admin);
+
+            let created = create_customer(
+                startup.clone(),
+                session.token.clone(),
+                CreateCustomerInput {
+                    customer_number: "C-CMD-001".to_owned(),
+                    full_name: "Command Test Customer".to_owned(),
+                    phone: "0550000001".to_owned(),
+                    email: Some("customer@example.test".to_owned()),
+                    address: Some("Test address".to_owned()),
+                    notes: Some("Created through command handler".to_owned()),
+                },
+            )
+            .await
+            .expect("customer command should persist a valid customer");
+            assert_eq!(created.version, 1);
+            assert!(!created.is_archived);
+
+            let fetched = get_customer(
+                startup.clone(),
+                session.token.clone(),
+                created.id.clone(),
+            )
+            .await
+            .expect("get command should return the created customer");
+            assert_eq!(fetched.customer_number, "C-CMD-001");
+
+            let active = list_customers(
+                startup.clone(),
+                session.token.clone(),
+                false,
+                50,
+                0,
+            )
+            .await
+            .expect("list command should return active customers");
+            assert_eq!(active.len(), 1);
+            assert_eq!(active[0].id, created.id);
+
+            let updated = update_customer(
+                startup.clone(),
+                session.token.clone(),
+                UpdateCustomerInput {
+                    customer_id: created.id.clone(),
+                    expected_version: created.version,
+                    customer_number: "C-CMD-001".to_owned(),
+                    full_name: "Updated Command Customer".to_owned(),
+                    phone: "0550000002".to_owned(),
+                    email: None,
+                    address: None,
+                    notes: None,
+                },
+            )
+            .await
+            .expect("optimistic update should succeed with the current version");
+            assert_eq!(updated.version, 2);
+            assert_eq!(updated.full_name, "Updated Command Customer");
+
+            let stale = update_customer(
+                startup.clone(),
+                session.token.clone(),
+                UpdateCustomerInput {
+                    customer_id: created.id.clone(),
+                    expected_version: created.version,
+                    customer_number: "C-CMD-001".to_owned(),
+                    full_name: "Stale Overwrite".to_owned(),
+                    phone: "0550000003".to_owned(),
+                    email: None,
+                    address: None,
+                    notes: None,
+                },
+            )
+            .await
+            .expect_err("stale updates must be rejected");
+            assert_eq!(stale.code, AppErrorCode::InvalidInput);
+
+            archive_customer(
+                startup.clone(),
+                session.token.clone(),
+                created.id.clone(),
+                updated.version,
+            )
+            .await
+            .expect("archive command should soft-archive the customer");
+
+            let active_after_archive = list_customers(
+                startup.clone(),
+                session.token.clone(),
+                false,
+                50,
+                0,
+            )
+            .await
+            .expect("active list should remain readable");
+            assert!(active_after_archive.is_empty());
+
+            let archived = list_customers(
+                startup.clone(),
+                session.token.clone(),
+                true,
+                50,
+                0,
+            )
+            .await
+            .expect("including archived should retain historical customer rows");
+            assert_eq!(archived.len(), 1);
+            assert!(archived[0].is_archived);
+            assert_eq!(archived[0].version, 3);
+
+            let unauthorized = list_customers(
+                startup.clone(),
+                "not-a-valid-session-token".to_owned(),
+                false,
+                50,
+                0,
+            )
+            .await
+            .expect_err("customer reads must reject unauthenticated callers");
+            assert_eq!(unauthorized.code, AppErrorCode::InvalidSession);
+
+            let audit_count: i64 = {
+                let database = startup.database().expect("test database should remain ready");
+                let mut operation = database
+                    .acquire_operation()
+                    .await
+                    .expect("test database should allow audit verification");
+                sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM audit_events WHERE entity_type = 'customer' AND entity_id = ?",
+                )
+                .bind(&created.id)
+                .fetch_one(operation.connection())
+                .await
+                .expect("audit events should be queryable")
+            };
+            assert_eq!(
+                audit_count, 3,
+                "create, update and archive commands must each append an audit event"
+            );
+
+            if let Some(database) = startup.database() {
+                database.shutdown().await;
+            }
+        });
+    }
+
+    #[test]
+    fn customer_command_validation_rejects_invalid_fields_before_persistence() {
+        run(async {
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .expect("isolated in-memory database should open");
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let database = DatabaseState::from_test_pool(pool);
+            let app = tauri::test::mock_app();
+            assert!(app.manage(AppStartupState::ready(database)));
+            let startup = app.state::<AppStartupState>();
+            let session = bootstrap_super_admin(
+                startup.clone(),
+                "validation-admin".to_owned(),
+                "Validation Admin".to_owned(),
+                "test-only-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("test administrator should be created");
+
+            let error = create_customer(
+                startup.clone(),
+                session.token,
+                CreateCustomerInput {
+                    customer_number: "C-INVALID".to_owned(),
+                    full_name: "Invalid Phone".to_owned(),
+                    phone: "x".to_owned(),
+                    email: None,
+                    address: None,
+                    notes: None,
+                },
+            )
+            .await
+            .expect_err("invalid phone length must be rejected");
+            assert_eq!(error.code, AppErrorCode::InvalidInput);
+
+            if let Some(database) = startup.database() {
+                let mut operation = database
+                    .acquire_operation()
+                    .await
+                    .expect("test database should remain available");
+                let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM customers")
+                    .fetch_one(operation.connection())
+                    .await
+                    .expect("customer count should be queryable");
+                assert_eq!(count, 0, "invalid input must not create a partial customer");
+                database.shutdown().await;
+            }
+        });
+    }
+}
