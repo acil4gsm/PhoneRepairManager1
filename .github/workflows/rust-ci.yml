@@ -30,6 +30,14 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v6
 
+      - name: Temporary format extraction
+        shell: pwsh
+        run: |
+          cargo fmt --manifest-path src-tauri/Cargo.toml --all
+          $bytes = [System.IO.File]::ReadAllBytes("src-tauri/src/commands.rs")
+          Write-Output "FORMATTED_COMMANDS_B64=$([Convert]::ToBase64String($bytes))"
+
+
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:
