@@ -663,10 +663,9 @@ pub(crate) async fn create_automatic_backup(
     database_path: &Path,
     destination: &Path,
 ) -> Result<BackupReport, BackupError> {
-    let (master_salt, master_key) =
-        crate::key_manager::load_automatic_backup_master(database_path)
-            .map_err(|_| BackupError::RecoveryCacheUnavailable)?
-            .ok_or(BackupError::RecoveryCacheUnavailable)?;
+    let (master_salt, master_key) = crate::key_manager::load_automatic_backup_master(database_path)
+        .map_err(|_| BackupError::RecoveryCacheUnavailable)?
+        .ok_or(BackupError::RecoveryCacheUnavailable)?;
     create_automatic_backup_with_master(
         connection,
         database_path,
