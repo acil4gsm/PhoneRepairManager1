@@ -78,6 +78,7 @@ pub fn run() {
             purchasing::cancel_purchase_order,
             purchasing::cancel_purchase_receipt,
             purchasing::create_supplier_return,
+            purchasing::update_supplier_return,
             purchasing::list_supplier_returns,
             purchasing::post_supplier_return,
             purchasing::cancel_supplier_return,
