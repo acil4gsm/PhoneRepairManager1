@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { Archive, Pencil, Plus, RefreshCw, Search, Users, X } from 'lucide-react'
 
-import type { Language, TranslationKey } from '../../app/i18n'
+import { languageMetadata, type Language, type TranslationKey } from '../../app/i18n'
 import type { ThemeConfig, ThemeColors } from '../../app/config/theme'
 
 interface CustomerRecord {
@@ -100,7 +100,8 @@ export default function Customers({
   }, [loadCustomers])
 
   const filteredCustomers = useMemo(() => {
-    const normalized = query.trim().toLocaleLowerCase()
+    const locale = languageMetadata[language].locale
+    const normalized = query.trim().toLocaleLowerCase(locale)
     if (!normalized) return customers
     return customers.filter(customer =>
       [
@@ -109,7 +110,7 @@ export default function Customers({
         customer.phone,
         customer.email ?? '',
         customer.address ?? '',
-      ].some(value => value.toLocaleLowerCase().includes(normalized)),
+      ].some(value => value.toLocaleLowerCase(locale).includes(normalized)),
     )
   }, [customers, query])
 
