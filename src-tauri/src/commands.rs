@@ -2556,7 +2556,10 @@ mod inventory_command_tests {
             .expect("inventory search should work");
             assert_eq!(listed.len(), 1);
             assert_eq!(listed[0].quantity_on_hand, 5);
-            assert!(listed[0].has_opening_movement, "opening baseline remains recorded independently of current stock");
+            assert!(
+                listed[0].has_opening_movement,
+                "opening baseline remains recorded independently of current stock"
+            );
 
             let invalid_decrease = record_inventory_movement(
                 startup.clone(),
