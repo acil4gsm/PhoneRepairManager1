@@ -42,36 +42,29 @@ Use short transactions and re-check availability at posting. Two terminals compe
 ## Acceptance tests
 Partial receipt, over-receipt policy, duplicate receipt retry, serial uniqueness, concurrent last-unit sale, repair/sale competition, return-to-quarantine, transfer rollback, count variance approval, negative-stock rejection and ledger reconciliation.
 
-## Proposed V1.0 purchasing data model — design only
+## Implemented V1.0 purchasing schema and lifecycle
 
-This section is a design proposal. It does not create or authorize a database migration.
+The following additive migrations are implemented on this feature branch:
+- `20261224000100_purchasing.sql`: suppliers, purchase orders and lines, goods receipts and lines, immutable-source uniqueness, and initial lifecycle guards.
+- `20261224000200_purchasing_receipt_guard.sql`: permits receipt posting to advance received quantities while locking submitted commercial terms.
+- `20261224000300_supplier_returns.sql`: supplier return documents and immutable lifecycle guards.
+- `20261224000400_purchase_order_quantity_adjustment.sql`: permits safe quantity changes on open orders without altering product or cost snapshots.
+- `20261224000500_purchasing_state_guards.sql`: database-enforced status transitions and submitted-order header locking.
+- `20261224000600_purchase_receipt_trigger_fix.sql`: qualifies the purchase-order status in the receipt-line guard to avoid an ambiguous SQL column reference.
 
-### Core records
-- `suppliers`: stable UUID, unique normalized supplier code, display name, optional phone/email/address/tax reference/notes, active flag, created/updated timestamps and optimistic version. Deactivation is preferred to deletion once referenced by a purchase.
-- `purchase_orders`: stable UUID and unique shop-readable PO number, required supplier, status (`draft`, `ordered`, `partially_received`, `received`, `cancelled`), order date, optional expected date and supplier reference, currency fixed to DZD for V1.0, notes, actor/timestamps and version.
-- `purchase_order_lines`: PO reference, inventory item reference, ordered integer quantity, unit cost in DZD minor units, optional line note and stable line ordering. Snapshot the agreed unit cost on the line; later edits to the catalog cost must not rewrite an existing order.
-- `goods_receipts`: stable UUID and unique receipt number, PO reference, status (`draft`, `posted`, `cancelled`), received timestamp, actor, notes and version.
-- `goods_receipt_lines`: receipt reference, PO-line reference, received positive integer quantity, unit-cost snapshot and optional discrepancy note. A receipt may include only lines from its own PO.
+All changes are forward-only and additive. Existing migrations are not rewritten. Tests run against disposable in-memory SQLite; no production database or encryption key is used by CI.
 
-### Posting and lifecycle invariants
-- Draft orders and receipts are editable with optimistic version checks; posted receipt contents are immutable. Once any quantity has been received for a PO line, its product and unit-cost snapshot cannot be changed; its ordered quantity may only be increased or reduced to a value not below the already received total.
-- Receiving is separate from ordering. A PO may have multiple receipts. The default V1.0 policy rejects quantities that would exceed the outstanding ordered quantity; no silent over-receipt. Cancelling a PO after partial receipt closes only the outstanding balance and preserves all posted receipts; a fully received PO cannot be cancelled.
-- A receipt may contain at most one line per PO line; separate receipts represent later partial deliveries. Posting a receipt is one transaction: validate the PO/receipt state and outstanding quantities, append one `purchase` inventory movement per receipt line, set each movement's `unit_cost_minor` to the receipt-line cost and reference it to that receipt line, write audit evidence, and update the PO's received/partially-received status. A posted receipt is final; cancellation is allowed only while draft. Corrections after posting require compensating movements and an auditable correction record.
-- Enforce uniqueness for normalized supplier codes and PO/receipt numbers, one receipt line per PO line within a receipt, and a unique stock-movement source reference for each posted receipt line. These database constraints (or an equivalent database-enforced idempotency key) prevent a retry from adding stock twice. A failed post leaves no movements, audit success event or partial quantity changes.
-- Receipt posting never updates or deletes prior movement rows. Corrections use a separately permission-checked reversal/adjustment workflow with an explicit reason and audit event.
-- Supplier, PO, receipt and stock operations use `purchasing.read`, `purchasing.manage` and `inventory.read`/ `inventory.manage` checks at the backend command boundary; hiding controls in the UI is not authorization.
-- Foreign keys use restrictive deletion for referenced suppliers, products, orders and receipts. Historical purchasing documents remain readable after a supplier is deactivated.
-- All money is stored as non-negative integer minor units; quantities are integers; timestamps are UTC; identifiers are UUIDs. No floating-point money.
+### Implemented command and UI behavior
+- Suppliers: create, search/list, edit with optimistic version checks, activate/deactivate; duplicate supplier codes are rejected case-insensitively.
+- Purchase orders: create/edit drafts, place, list/filter, cancel draft or open orders, adjust outstanding quantity without dropping below received quantity.
+- Goods receipts: create/edit/cancel drafts, multiple partial receipts, post once; posting atomically writes stock movements, updates received quantities and order/receipt status, and appends audit events.
+- Supplier returns: create/edit/cancel drafts and post; posting atomically creates negative inventory movements and audit events, with database stock constraints preventing negative on-hand quantities.
+- Referenced suppliers, products, purchase orders, receipts and returns are retained; posted source documents and stock movements are not rewritten.
+- Backend permission checks are authoritative. UI controls are additionally gated by `purchasing.read`, `purchasing.manage`, `inventory.read` and `inventory.manage`.
+- Arabic, English and French labels are included in the purchasing workspace.
 
-### Acceptance tests before enabling the feature
-- Create/edit/deactivate supplier; reject duplicate normalized supplier codes.
-- Create a PO with multiple items; validate positive quantities and non-negative costs.
-- Record two partial receipts and verify PO state and stock after each.
-- Reject over-receipt, wrong-PO receipt lines, inactive/unknown products and stale versions.
-- Post the same receipt twice (including retry after simulated interruption) and prove stock and audit evidence are not duplicated.
-- Force a failure midway through posting and prove the entire transaction rolls back.
-- Verify immutable posted receipt lines and append-only stock movements.
-- Verify a read-only user can inspect permitted records but cannot create, edit, cancel or post.
-- Verify all UI labels, validation errors and status transitions in Arabic, English and French, including RTL.
+### Explicit V1.0 exclusions
+Reservations, transfers, serialised stock, stock-count approval, weighted-average valuation, tax/freight/discount allocation, and sale/repair consumption remain outside this implementation. POS sale and repair consumption movements must be integrated atomically with their respective workflows before being enabled. Supplier returns currently use a single inventory item line per document in the UI; the backend schema supports multiple lines, but the UI should not be represented as a multi-line return editor.
 
-Implementation remains blocked on separate approval for a new forward-only migration. The existing schema and real databases must remain untouched until that approval is explicit.
+### Verification still required
+A green frontend job alone is not sufficient for phase acceptance. Rust migration/integration tests, Clippy, and the Windows x64 desktop compile must all complete successfully on the current PR head. Then review the resulting test evidence and the final PR diff. This branch is not a production release and must not be merged to `main` without the user's separate approval.
