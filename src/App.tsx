@@ -302,6 +302,8 @@ function App() {
             t={t}
             authToken={authSession?.token ?? null}
             canManageBackup={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('backup.manage'))}
+            canReadCustomers={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('customers.read'))}
+            canWriteCustomers={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('customers.write'))}
           />
 
           <footer
