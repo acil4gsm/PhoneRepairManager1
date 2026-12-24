@@ -412,6 +412,10 @@ fn file_sha256(path: &Path) -> Result<[u8; 32], io::Error> {
     Ok(digest.finalize().into())
 }
 
+fn existing_archive_matches(source: &Path, destination: &Path) -> Result<bool, io::Error> {
+    Ok(file_sha256(source)? == file_sha256(destination)?)
+}
+
 fn copy_archive_atomically(source: &Path, destination: &Path) -> Result<bool, io::Error> {
     if destination.exists() {
         if file_sha256(source)? == file_sha256(destination)? {
@@ -472,7 +476,21 @@ async fn mirror_pending(
         };
         let destination = external.join(name);
         if destination.exists() {
-            continue;
+            match existing_archive_matches(&source, &destination) {
+                Ok(true) => continue,
+                Ok(false) => {
+                    log::error!(
+                        "external automatic backup conflicts with the internal archive; the existing file was preserved"
+                    );
+                    continue;
+                }
+                Err(error) => {
+                    log::warn!(
+                        "existing external automatic backup could not be compared and was preserved: {error}"
+                    );
+                    continue;
+                }
+            }
         }
         match backup::validate_backup(&source, database_path, "").await {
             Ok(report) if report.integrity_verified && report.foreign_keys_verified => {}
@@ -663,6 +681,23 @@ mod tests {
         };
         let later = LocalDateTime { hour: 23, ..first };
         assert_eq!(first.archive_name(), later.archive_name());
+    }
+
+    #[test]
+    fn existing_external_archive_is_checked_for_exact_content() {
+        let root = std::env::temp_dir().join(format!("prm-auto-existing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("source.prmbak");
+        let matching = root.join("matching.prmbak");
+        let conflicting = root.join("conflicting.prmbak");
+        fs::write(&source, b"verified archive").unwrap();
+        fs::write(&matching, b"verified archive").unwrap();
+        fs::write(&conflicting, b"different archive").unwrap();
+
+        assert!(existing_archive_matches(&source, &matching).unwrap());
+        assert!(!existing_archive_matches(&source, &conflicting).unwrap());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
