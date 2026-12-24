@@ -475,6 +475,19 @@ async fn mirror_pending(
             continue;
         };
         let destination = external.join(name);
+        match backup::validate_backup(&source, database_path, "").await {
+            Ok(report) if report.integrity_verified && report.foreign_keys_verified => {}
+            Ok(_) => {
+                log::warn!("unverified internal automatic backup was not copied externally");
+                continue;
+            }
+            Err(error) => {
+                log::warn!(
+                    "internal automatic backup could not be verified for mirroring: {error}"
+                );
+                continue;
+            }
+        }
         if destination.exists() {
             match existing_archive_matches(&source, &destination) {
                 Ok(true) => continue,
@@ -490,19 +503,6 @@ async fn mirror_pending(
                     );
                     continue;
                 }
-            }
-        }
-        match backup::validate_backup(&source, database_path, "").await {
-            Ok(report) if report.integrity_verified && report.foreign_keys_verified => {}
-            Ok(_) => {
-                log::warn!("unverified internal automatic backup was not copied externally");
-                continue;
-            }
-            Err(error) => {
-                log::warn!(
-                    "internal automatic backup could not be verified for mirroring: {error}"
-                );
-                continue;
             }
         }
         match copy_archive_atomically(&source, &destination) {
