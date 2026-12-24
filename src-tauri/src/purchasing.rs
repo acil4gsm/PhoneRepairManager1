@@ -1,0 +1,411 @@
+//! Supplier and purchasing commands. Every posting is atomic with stock and audit updates.
+use serde::{Deserialize, Serialize};
+use sqlx::{Connection, Row};
+use std::sync::atomic::{AtomicU64, Ordering};
+use tauri::State;
+use zeroize::Zeroizing;
+
+use crate::{
+    app_error::AppError,
+    auth_service,
+    startup::AppStartupState,
+};
+
+static ID_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn new_id() -> Result<String, AppError> {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| AppError::internal())?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let _ = ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+    Ok(format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+    ))
+}
+
+fn valid_text(value: &str, max: usize) -> bool {
+    !value.trim().is_empty() && value.trim().len() <= max
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SupplierRecord {
+    pub id: String,
+    pub supplier_code: String,
+    pub name: String,
+    pub phone: Option<String>,
+    pub email: Option<String>,
+    pub address: Option<String>,
+    pub notes: Option<String>,
+    pub is_active: bool,
+    pub created_at_utc: String,
+    pub updated_at_utc: String,
+    pub version: i64,
+}
+
+fn supplier_from_row(row: sqlx::sqlite::SqliteRow) -> Result<SupplierRecord, sqlx::Error> {
+    Ok(SupplierRecord {
+        id: row.try_get("id")?,
+        supplier_code: row.try_get("supplier_code")?,
+        name: row.try_get("name")?,
+        phone: row.try_get("phone")?,
+        email: row.try_get("email")?,
+        address: row.try_get("address")?,
+        notes: row.try_get("notes")?,
+        is_active: row.try_get::<i64, _>("is_active")? == 1,
+        created_at_utc: row.try_get("created_at_utc")?,
+        updated_at_utc: row.try_get("updated_at_utc")?,
+        version: row.try_get("version")?,
+    })
+}
+
+const SUPPLIER_SELECT: &str = "SELECT id, supplier_code, name, phone, email, address, notes, is_active, created_at_utc, updated_at_utc, version FROM suppliers";
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateSupplierInput {
+    pub supplier_code: String,
+    pub name: String,
+    pub phone: Option<String>,
+    pub email: Option<String>,
+    pub address: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateSupplierInput {
+    pub supplier_id: String,
+    pub expected_version: i64,
+    pub supplier_code: String,
+    pub name: String,
+    pub phone: Option<String>,
+    pub email: Option<String>,
+    pub address: Option<String>,
+    pub notes: Option<String>,
+}
+
+fn validate_supplier(input: &CreateSupplierInput) -> Result<(), AppError> {
+    if !valid_text(&input.supplier_code, 64)
+        || !valid_text(&input.name, 160)
+        || input.phone.as_deref().is_some_and(|v| v.trim().len() > 40)
+        || input.email.as_deref().is_some_and(|v| v.trim().len() > 254 || (!v.trim().is_empty() && !v.contains('@')))
+        || input.address.as_deref().is_some_and(|v| v.trim().len() > 500)
+        || input.notes.as_deref().is_some_and(|v| v.len() > 2000)
+    {
+        return Err(AppError::invalid_input());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_suppliers(
+    startup: State<'_, AppStartupState>, token: String, search: Option<String>,
+    include_inactive: bool, limit: i64, offset: i64,
+) -> Result<Vec<SupplierRecord>, AppError> {
+    let token = Zeroizing::new(token);
+    if !(1..=100).contains(&limit) || offset < 0 || search.as_ref().is_some_and(|v| v.len() > 120) {
+        return Err(AppError::invalid_input());
+    }
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    auth_service::require_permission(operation.connection(), &token, "purchasing.read").await.map_err(AppError::from_auth)?;
+    let pattern = search.as_deref().map(|v| format!("%{}%", v.trim())).filter(|v| v != "%%");
+    let rows = sqlx::query(&format!("{SUPPLIER_SELECT} WHERE (? IS NULL OR supplier_code LIKE ? COLLATE NOCASE OR name LIKE ? COLLATE NOCASE OR phone LIKE ?) AND (? = 1 OR is_active = 1) ORDER BY name COLLATE NOCASE, supplier_code LIMIT ? OFFSET ?"))
+        .bind(pattern.as_deref()).bind(pattern.as_deref()).bind(pattern.as_deref()).bind(pattern.as_deref())
+        .bind(i64::from(include_inactive)).bind(limit).bind(offset).fetch_all(operation.connection()).await?;
+    rows.into_iter().map(supplier_from_row).collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+}
+
+#[tauri::command]
+pub async fn create_supplier(startup: State<'_, AppStartupState>, token: String, input: CreateSupplierInput) -> Result<SupplierRecord, AppError> {
+    validate_supplier(&input)?;
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::require_permission(operation.connection(), &token, "purchasing.manage").await.map_err(AppError::from_auth)?;
+    let id = new_id()?;
+    let mut tx = operation.connection().begin().await?;
+    sqlx::query("INSERT INTO suppliers (id, supplier_code, name, phone, email, address, notes) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(&id).bind(input.supplier_code.trim()).bind(input.name.trim())
+        .bind(input.phone.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(input.email.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(input.address.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(input.notes.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .execute(&mut *tx).await?;
+    auth_service::insert_audit(&mut tx, Some(&session.user.id), None, "purchasing.supplier.create", "supplier", Some(&id), "success", None).await?;
+    let row = sqlx::query(&format!("{SUPPLIER_SELECT} WHERE id = ?")).bind(&id).fetch_one(&mut *tx).await?;
+    let record = supplier_from_row(row)?;
+    tx.commit().await?;
+    Ok(record)
+}
+
+#[tauri::command]
+pub async fn update_supplier(startup: State<'_, AppStartupState>, token: String, input: UpdateSupplierInput) -> Result<SupplierRecord, AppError> {
+    if input.supplier_id.len() != 36 || input.expected_version < 1 { return Err(AppError::invalid_input()); }
+    let candidate = CreateSupplierInput { supplier_code: input.supplier_code.clone(), name: input.name.clone(), phone: input.phone.clone(), email: input.email.clone(), address: input.address.clone(), notes: input.notes.clone() };
+    validate_supplier(&candidate)?;
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::require_permission(operation.connection(), &token, "purchasing.manage").await.map_err(AppError::from_auth)?;
+    let mut tx = operation.connection().begin().await?;
+    let result = sqlx::query("UPDATE suppliers SET supplier_code = ?, name = ?, phone = ?, email = ?, address = ?, notes = ?, updated_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ','now'), version = version + 1 WHERE id = ? AND version = ?")
+        .bind(input.supplier_code.trim()).bind(input.name.trim())
+        .bind(input.phone.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(input.email.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(input.address.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(input.notes.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(&input.supplier_id).bind(input.expected_version).execute(&mut *tx).await?;
+    if result.rows_affected() != 1 { tx.rollback().await?; return Err(AppError::invalid_input()); }
+    auth_service::insert_audit(&mut tx, Some(&session.user.id), None, "purchasing.supplier.update", "supplier", Some(&input.supplier_id), "success", None).await?;
+    let row = sqlx::query(&format!("{SUPPLIER_SELECT} WHERE id = ?")).bind(&input.supplier_id).fetch_one(&mut *tx).await?;
+    let record = supplier_from_row(row)?;
+    tx.commit().await?;
+    Ok(record)
+}
+
+#[tauri::command]
+pub async fn set_supplier_active(startup: State<'_, AppStartupState>, token: String, supplier_id: String, expected_version: i64, active: bool) -> Result<SupplierRecord, AppError> {
+    if supplier_id.len() != 36 || expected_version < 1 { return Err(AppError::invalid_input()); }
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::require_permission(operation.connection(), &token, "purchasing.manage").await.map_err(AppError::from_auth)?;
+    let mut tx = operation.connection().begin().await?;
+    let result = sqlx::query("UPDATE suppliers SET is_active = ?, updated_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ','now'), version = version + 1 WHERE id = ? AND version = ?")
+        .bind(i64::from(active)).bind(&supplier_id).bind(expected_version).execute(&mut *tx).await?;
+    if result.rows_affected() != 1 { tx.rollback().await?; return Err(AppError::invalid_input()); }
+    auth_service::insert_audit(&mut tx, Some(&session.user.id), None, if active { "purchasing.supplier.activate" } else { "purchasing.supplier.deactivate" }, "supplier", Some(&supplier_id), "success", None).await?;
+    let row = sqlx::query(&format!("{SUPPLIER_SELECT} WHERE id = ?")).bind(&supplier_id).fetch_one(&mut *tx).await?;
+    let record = supplier_from_row(row)?;
+    tx.commit().await?;
+    Ok(record)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PurchaseOrderLineInput {
+    pub inventory_item_id: String,
+    pub ordered_quantity: i64,
+    pub unit_cost_minor: i64,
+}
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreatePurchaseOrderInput {
+    pub po_number: String,
+    pub supplier_id: String,
+    pub notes: Option<String>,
+    pub lines: Vec<PurchaseOrderLineInput>,
+}
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdatePurchaseOrderInput {
+    pub purchase_order_id: String,
+    pub expected_version: i64,
+    pub po_number: String,
+    pub supplier_id: String,
+    pub notes: Option<String>,
+    pub lines: Vec<PurchaseOrderLineInput>,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct PurchaseOrderLineRecord {
+    pub id: String, pub inventory_item_id: String, pub sku_snapshot: String, pub name_snapshot: String,
+    pub ordered_quantity: i64, pub received_quantity: i64, pub unit_cost_minor: i64, pub version: i64,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct PurchaseOrderRecord {
+    pub id: String, pub po_number: String, pub supplier_id: String, pub supplier_name: String,
+    pub status: String, pub notes: Option<String>, pub created_at_utc: String, pub updated_at_utc: String,
+    pub version: i64, pub lines: Vec<PurchaseOrderLineRecord>,
+}
+
+async fn insert_order_lines(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, order_id: &str, lines: &[PurchaseOrderLineInput]) -> Result<(), AppError> {
+    for line in lines {
+        if line.inventory_item_id.len() != 36 || line.ordered_quantity < 1 || line.unit_cost_minor < 0 { return Err(AppError::invalid_input()); }
+        let item = sqlx::query("SELECT sku, name, is_active FROM inventory_items WHERE id = ?").bind(&line.inventory_item_id).fetch_optional(&mut **tx).await?.ok_or_else(AppError::invalid_input)?;
+        if item.try_get::<i64,_>("is_active")? != 1 { return Err(AppError::invalid_input()); }
+        let id = new_id()?;
+        sqlx::query("INSERT INTO purchase_order_lines (id, purchase_order_id, inventory_item_id, sku_snapshot, name_snapshot, unit_cost_minor, ordered_quantity) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            .bind(id).bind(order_id).bind(&line.inventory_item_id).bind(item.try_get::<String,_>("sku")?)
+            .bind(item.try_get::<String,_>("name")?).bind(line.unit_cost_minor).bind(line.ordered_quantity).execute(&mut **tx).await?;
+    }
+    Ok(())
+}
+
+async fn load_purchase_order(connection: &mut sqlx::SqliteConnection, order_id: &str) -> Result<PurchaseOrderRecord, AppError> {
+    let row = sqlx::query("SELECT po.id, po.po_number, po.supplier_id, s.name AS supplier_name, po.status, po.notes, po.created_at_utc, po.updated_at_utc, po.version FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id WHERE po.id = ?")
+        .bind(order_id).fetch_one(&mut *connection).await?;
+    let lines = sqlx::query("SELECT id, inventory_item_id, sku_snapshot, name_snapshot, ordered_quantity, received_quantity, unit_cost_minor, version FROM purchase_order_lines WHERE purchase_order_id = ? ORDER BY id")
+        .bind(order_id).fetch_all(&mut *connection).await?.into_iter().map(|r| Ok(PurchaseOrderLineRecord {
+            id:r.try_get("id")?, inventory_item_id:r.try_get("inventory_item_id")?, sku_snapshot:r.try_get("sku_snapshot")?,
+            name_snapshot:r.try_get("name_snapshot")?, ordered_quantity:r.try_get("ordered_quantity")?,
+            received_quantity:r.try_get("received_quantity")?, unit_cost_minor:r.try_get("unit_cost_minor")?, version:r.try_get("version")?
+        })).collect::<Result<Vec<_>,sqlx::Error>>()?;
+    Ok(PurchaseOrderRecord {
+        id:row.try_get("id")?, po_number:row.try_get("po_number")?, supplier_id:row.try_get("supplier_id")?,
+        supplier_name:row.try_get("supplier_name")?, status:row.try_get("status")?, notes:row.try_get("notes")?,
+        created_at_utc:row.try_get("created_at_utc")?, updated_at_utc:row.try_get("updated_at_utc")?,
+        version:row.try_get("version")?, lines
+    })
+}
+
+#[tauri::command]
+pub async fn create_purchase_order(startup: State<'_, AppStartupState>, token: String, input: CreatePurchaseOrderInput) -> Result<PurchaseOrderRecord, AppError> {
+    if !valid_text(&input.po_number,40) || input.supplier_id.len()!=36 || input.lines.is_empty() || input.lines.len()>200 || input.notes.as_deref().is_some_and(|v|v.len()>2000) { return Err(AppError::invalid_input()); }
+    let token=Zeroizing::new(token);
+    let database=startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation=database.acquire_operation().await?;
+    let session=auth_service::require_permission(operation.connection(),&token,"purchasing.manage").await.map_err(AppError::from_auth)?;
+    let id=new_id()?;
+    let mut tx=operation.connection().begin().await?;
+    let supplier_active: i64=sqlx::query_scalar("SELECT is_active FROM suppliers WHERE id=?").bind(&input.supplier_id).fetch_one(&mut *tx).await?;
+    if supplier_active!=1 { tx.rollback().await?; return Err(AppError::invalid_input()); }
+    sqlx::query("INSERT INTO purchase_orders (id,po_number,supplier_id,notes,created_by_user_id) VALUES (?,?,?,?,?)")
+        .bind(&id).bind(input.po_number.trim()).bind(&input.supplier_id).bind(input.notes.as_deref()).bind(&session.user.id).execute(&mut *tx).await?;
+    insert_order_lines(&mut tx,&id,&input.lines).await?;
+    auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.order.create","purchase_order",Some(&id),"success",None).await?;
+    let record=load_purchase_order(&mut *tx,&id).await?;
+    tx.commit().await?;
+    Ok(record)
+}
+
+#[tauri::command]
+pub async fn update_purchase_order(startup: State<'_, AppStartupState>, token: String, input: UpdatePurchaseOrderInput) -> Result<PurchaseOrderRecord, AppError> {
+    if input.purchase_order_id.len()!=36 || input.expected_version<1 || !valid_text(&input.po_number,40) || input.supplier_id.len()!=36 || input.lines.is_empty() || input.lines.len()>200 || input.notes.as_deref().is_some_and(|v|v.len()>2000) { return Err(AppError::invalid_input()); }
+    let token=Zeroizing::new(token);
+    let database=startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation=database.acquire_operation().await?;
+    let session=auth_service::require_permission(operation.connection(),&token,"purchasing.manage").await.map_err(AppError::from_auth)?;
+    let mut tx=operation.connection().begin().await?;
+    let supplier_active: i64=sqlx::query_scalar("SELECT is_active FROM suppliers WHERE id=?").bind(&input.supplier_id).fetch_one(&mut *tx).await?;
+    if supplier_active!=1 { tx.rollback().await?; return Err(AppError::invalid_input()); }
+    let result=sqlx::query("UPDATE purchase_orders SET po_number=?,supplier_id=?,notes=?,updated_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'),version=version+1 WHERE id=? AND version=? AND status='draft'")
+        .bind(input.po_number.trim()).bind(&input.supplier_id).bind(input.notes.as_deref()).bind(&input.purchase_order_id).bind(input.expected_version).execute(&mut *tx).await?;
+    if result.rows_affected()!=1 { tx.rollback().await?; return Err(AppError::invalid_input()); }
+    sqlx::query("DELETE FROM purchase_order_lines WHERE purchase_order_id=?").bind(&input.purchase_order_id).execute(&mut *tx).await?;
+    insert_order_lines(&mut tx,&input.purchase_order_id,&input.lines).await?;
+    auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.order.update","purchase_order",Some(&input.purchase_order_id),"success",None).await?;
+    let record=load_purchase_order(&mut *tx,&input.purchase_order_id).await?;
+    tx.commit().await?;
+    Ok(record)
+}
+
+#[tauri::command]
+pub async fn list_purchase_orders(startup: State<'_, AppStartupState>, token: String, status: Option<String>, limit: i64, offset: i64) -> Result<Vec<PurchaseOrderRecord>, AppError> {
+    if !(1..=100).contains(&limit)||offset<0||status.as_deref().is_some_and(|v|!matches!(v,"draft"|"ordered"|"partially_received"|"received"|"cancelled")) { return Err(AppError::invalid_input()); }
+    let token=Zeroizing::new(token);
+    let database=startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation=database.acquire_operation().await?;
+    auth_service::require_permission(operation.connection(),&token,"purchasing.read").await.map_err(AppError::from_auth)?;
+    let ids=sqlx::query_scalar::<_,String>("SELECT id FROM purchase_orders WHERE (? IS NULL OR status=?) ORDER BY created_at_utc DESC,id DESC LIMIT ? OFFSET ?")
+        .bind(status.as_deref()).bind(status.as_deref()).bind(limit).bind(offset).fetch_all(operation.connection()).await?;
+    let mut records=Vec::with_capacity(ids.len());
+    for id in ids { records.push(load_purchase_order(operation.connection(),&id).await?); }
+    Ok(records)
+}
+
+#[tauri::command]
+pub async fn place_purchase_order(startup: State<'_, AppStartupState>, token: String, purchase_order_id: String, expected_version: i64) -> Result<PurchaseOrderRecord, AppError> {
+    if purchase_order_id.len()!=36||expected_version<1 { return Err(AppError::invalid_input()); }
+    let token=Zeroizing::new(token);
+    let database=startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation=database.acquire_operation().await?;
+    let session=auth_service::require_permission(operation.connection(),&token,"purchasing.manage").await.map_err(AppError::from_auth)?;
+    let mut tx=operation.connection().begin().await?;
+    let line_count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM purchase_order_lines WHERE purchase_order_id=?").bind(&purchase_order_id).fetch_one(&mut *tx).await?;
+    if line_count==0 { tx.rollback().await?; return Err(AppError::invalid_input()); }
+    let result=sqlx::query("UPDATE purchase_orders SET status='ordered',ordered_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'),version=version+1 WHERE id=? AND version=? AND status='draft'")
+        .bind(&purchase_order_id).bind(expected_version).execute(&mut *tx).await?;
+    if result.rows_affected()!=1 { tx.rollback().await?; return Err(AppError::invalid_input()); }
+    auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.order.place","purchase_order",Some(&purchase_order_id),"success",None).await?;
+    let record=load_purchase_order(&mut *tx,&purchase_order_id).await?;
+    tx.commit().await?;
+    Ok(record)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PurchaseReceiptLineInput { pub purchase_order_line_id:String, pub received_quantity:i64, pub unit_cost_minor:i64 }
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreatePurchaseReceiptInput { pub receipt_number:String, pub purchase_order_id:String, pub notes:Option<String>, pub lines:Vec<PurchaseReceiptLineInput> }
+#[derive(Debug, Clone, Serialize)]
+pub struct PurchaseReceiptLineRecord { pub id:String, pub purchase_order_line_id:String, pub sku_snapshot:String, pub name_snapshot:String, pub received_quantity:i64, pub unit_cost_minor:i64 }
+#[derive(Debug, Clone, Serialize)]
+pub struct PurchaseReceiptRecord { pub id:String, pub receipt_number:String, pub purchase_order_id:String, pub status:String, pub received_at_utc:Option<String>, pub notes:Option<String>, pub version:i64, pub lines:Vec<PurchaseReceiptLineRecord> }
+
+async fn load_receipt(connection:&mut sqlx::SqliteConnection,id:&str)->Result<PurchaseReceiptRecord,AppError>{
+ let row=sqlx::query("SELECT id,receipt_number,purchase_order_id,status,received_at_utc,notes,version FROM purchase_receipts WHERE id=?").bind(id).fetch_one(&mut *connection).await?;
+ let lines=sqlx::query("SELECT prl.id,prl.purchase_order_line_id,pol.sku_snapshot,pol.name_snapshot,prl.received_quantity,prl.unit_cost_minor FROM purchase_receipt_lines prl JOIN purchase_order_lines pol ON pol.id=prl.purchase_order_line_id WHERE prl.receipt_id=? ORDER BY prl.id").bind(id).fetch_all(&mut *connection).await?.into_iter().map(|r|Ok(PurchaseReceiptLineRecord{id:r.try_get("id")?,purchase_order_line_id:r.try_get("purchase_order_line_id")?,sku_snapshot:r.try_get("sku_snapshot")?,name_snapshot:r.try_get("name_snapshot")?,received_quantity:r.try_get("received_quantity")?,unit_cost_minor:r.try_get("unit_cost_minor")?})).collect::<Result<Vec<_>,sqlx::Error>>()?;
+ Ok(PurchaseReceiptRecord{id:row.try_get("id")?,receipt_number:row.try_get("receipt_number")?,purchase_order_id:row.try_get("purchase_order_id")?,status:row.try_get("status")?,received_at_utc:row.try_get("received_at_utc")?,notes:row.try_get("notes")?,version:row.try_get("version")?,lines})
+}
+
+#[tauri::command]
+pub async fn create_purchase_receipt(startup:State<'_,AppStartupState>,token:String,input:CreatePurchaseReceiptInput)->Result<PurchaseReceiptRecord,AppError>{
+ if !valid_text(&input.receipt_number,40)||input.purchase_order_id.len()!=36||input.lines.is_empty()||input.lines.len()>200||input.notes.as_deref().is_some_and(|v|v.len()>2000){return Err(AppError::invalid_input());}
+ let token=Zeroizing::new(token);let database=startup.database().ok_or_else(AppError::database_unavailable)?;let mut operation=database.acquire_operation().await?;
+ let session=auth_service::require_permission(operation.connection(),&token,"purchasing.manage").await.map_err(AppError::from_auth)?;
+ let id=new_id()?;let mut tx=operation.connection().begin().await?;
+ let po_status:String=sqlx::query_scalar("SELECT status FROM purchase_orders WHERE id=?").bind(&input.purchase_order_id).fetch_one(&mut *tx).await?;
+ if !matches!(po_status.as_str(),"ordered"|"partially_received"){tx.rollback().await?;return Err(AppError::invalid_input());}
+ sqlx::query("INSERT INTO purchase_receipts(id,receipt_number,purchase_order_id,notes,created_by_user_id) VALUES(?,?,?,?,?)").bind(&id).bind(input.receipt_number.trim()).bind(&input.purchase_order_id).bind(input.notes.as_deref()).bind(&session.user.id).execute(&mut *tx).await?;
+ for line in &input.lines {
+  if line.purchase_order_line_id.len()!=36||line.received_quantity<1||line.unit_cost_minor<0{tx.rollback().await?;return Err(AppError::invalid_input());}
+  let line_id=new_id()?;
+  sqlx::query("INSERT INTO purchase_receipt_lines(id,receipt_id,purchase_order_line_id,received_quantity,unit_cost_minor) VALUES(?,?,?,?,?)").bind(line_id).bind(&id).bind(&line.purchase_order_line_id).bind(line.received_quantity).bind(line.unit_cost_minor).execute(&mut *tx).await?;
+ }
+ auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.receipt.create","purchase_receipt",Some(&id),"success",None).await?;
+ let record=load_receipt(&mut *tx,&id).await?;tx.commit().await?;Ok(record)
+}
+
+#[tauri::command]
+pub async fn post_purchase_receipt(startup:State<'_,AppStartupState>,token:String,receipt_id:String,expected_version:i64)->Result<PurchaseReceiptRecord,AppError>{
+ if receipt_id.len()!=36||expected_version<1{return Err(AppError::invalid_input());}
+ let token=Zeroizing::new(token);let database=startup.database().ok_or_else(AppError::database_unavailable)?;let mut operation=database.acquire_operation().await?;
+ let session=auth_service::require_permission(operation.connection(),&token,"purchasing.manage").await.map_err(AppError::from_auth)?;
+ let mut tx=operation.connection().begin().await?;
+ let receipt=sqlx::query("SELECT purchase_order_id,status,version FROM purchase_receipts WHERE id=?").bind(&receipt_id).fetch_one(&mut *tx).await?;
+ let order_id:String=receipt.try_get("purchase_order_id")?;let status:String=receipt.try_get("status")?;let version:i64=receipt.try_get("version")?;
+ if status!="draft"||version!=expected_version{tx.rollback().await?;return Err(AppError::invalid_input());}
+ let lines=sqlx::query("SELECT prl.id,prl.purchase_order_line_id,prl.received_quantity,prl.unit_cost_minor,pol.inventory_item_id FROM purchase_receipt_lines prl JOIN purchase_order_lines pol ON pol.id=prl.purchase_order_line_id WHERE prl.receipt_id=?").bind(&receipt_id).fetch_all(&mut *tx).await?;
+ if lines.is_empty(){tx.rollback().await?;return Err(AppError::invalid_input());}
+ for line in lines{
+  let line_id:String=line.try_get("id")?;let po_line_id:String=line.try_get("purchase_order_line_id")?;let qty:i64=line.try_get("received_quantity")?;let cost:i64=line.try_get("unit_cost_minor")?;let item_id:String=line.try_get("inventory_item_id")?;
+  let updated=sqlx::query("UPDATE purchase_order_lines SET received_quantity=received_quantity+?,version=version+1 WHERE id=? AND received_quantity+?<=ordered_quantity").bind(qty).bind(&po_line_id).bind(qty).execute(&mut *tx).await?;
+  if updated.rows_affected()!=1{tx.rollback().await?;return Err(AppError::invalid_input());}
+  let movement_id=new_id()?;
+  sqlx::query("INSERT INTO inventory_movements(id,inventory_item_id,quantity_delta,movement_type,reference_type,reference_id,unit_cost_minor,note,created_by_user_id) VALUES(?,?,?,'purchase','purchase_receipt_line',?,?,?,?)")
+   .bind(movement_id).bind(item_id).bind(qty).bind(&line_id).bind(cost).bind(format!("Purchase receipt {}",receipt_id)).bind(&session.user.id).execute(&mut *tx).await?;
+ }
+ let updated=sqlx::query("UPDATE purchase_receipts SET status='posted',received_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'),posted_by_user_id=?,version=version+1 WHERE id=? AND status='draft' AND version=?")
+  .bind(&session.user.id).bind(&receipt_id).bind(expected_version).execute(&mut *tx).await?;
+ if updated.rows_affected()!=1{tx.rollback().await?;return Err(AppError::invalid_input());}
+ let outstanding:i64=sqlx::query_scalar("SELECT COUNT(*) FROM purchase_order_lines WHERE purchase_order_id=? AND received_quantity<ordered_quantity").bind(&order_id).fetch_one(&mut *tx).await?;
+ let total:i64=sqlx::query_scalar("SELECT COUNT(*) FROM purchase_order_lines WHERE purchase_order_id=?").bind(&order_id).fetch_one(&mut *tx).await?;
+ let next_status=if outstanding==0{"received"}else if total>0{"partially_received"}else{"ordered"};
+ sqlx::query("UPDATE purchase_orders SET status=?,updated_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'),version=version+1 WHERE id=? AND status IN ('ordered','partially_received')").bind(next_status).bind(&order_id).execute(&mut *tx).await?;
+ auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.receipt.post","purchase_receipt",Some(&receipt_id),"success",None).await?;
+ auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.order.receive","purchase_order",Some(&order_id),"success",None).await?;
+ let record=load_receipt(&mut *tx,&receipt_id).await?;tx.commit().await?;Ok(record)
+}
+
+#[tauri::command]
+pub async fn cancel_purchase_order(startup:State<'_,AppStartupState>,token:String,purchase_order_id:String,expected_version:i64)->Result<PurchaseOrderRecord,AppError>{
+ if purchase_order_id.len()!=36||expected_version<1{return Err(AppError::invalid_input());}
+ let token=Zeroizing::new(token);let database=startup.database().ok_or_else(AppError::database_unavailable)?;let mut operation=database.acquire_operation().await?;
+ let session=auth_service::require_permission(operation.connection(),&token,"purchasing.manage").await.map_err(AppError::from_auth)?;
+ let mut tx=operation.connection().begin().await?;
+ let result=sqlx::query("UPDATE purchase_orders SET status='cancelled',updated_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'),version=version+1 WHERE id=? AND version=? AND status IN ('ordered','partially_received')")
+  .bind(&purchase_order_id).bind(expected_version).execute(&mut *tx).await?;
+ if result.rows_affected()!=1{tx.rollback().await?;return Err(AppError::invalid_input());}
+ auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.order.cancel","purchase_order",Some(&purchase_order_id),"success",None).await?;
+ let record=load_purchase_order(&mut *tx,&purchase_order_id).await?;tx.commit().await?;Ok(record)
+}
+
+#[tauri::command]
+pub async fn cancel_purchase_receipt(startup:State<'_,AppStartupState>,token:String,receipt_id:String,expected_version:i64)->Result<PurchaseReceiptRecord,AppError>{
+ if receipt_id.len()!=36||expected_version<1{return Err(AppError::invalid_input());}
+ let token=Zeroizing::new(token);let database=startup.database().ok_or_else(AppError::database_unavailable)?;let mut operation=database.acquire_operation().await?;
+ let session=auth_service::require_permission(operation.connection(),&token,"purchasing.manage").await.map_err(AppError::from_auth)?;
+ let mut tx=operation.connection().begin().await?;
+ let result=sqlx::query("UPDATE purchase_receipts SET status='cancelled',version=version+1 WHERE id=? AND version=? AND status='draft'").bind(&receipt_id).bind(expected_version).execute(&mut *tx).await?;
+ if result.rows_affected()!=1{tx.rollback().await?;return Err(AppError::invalid_input());}
+ auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.receipt.cancel","purchase_receipt",Some(&receipt_id),"success",None).await?;
+ let record=load_receipt(&mut *tx,&receipt_id).await?;tx.commit().await?;Ok(record)
+}
