@@ -914,6 +914,7 @@ pub struct InventoryItemRecord {
     pub cost_minor: i64,
     pub sale_price_minor: i64,
     pub is_active: bool,
+    pub has_opening_movement: bool,
     pub created_at_utc: String,
     pub updated_at_utc: String,
     pub version: i64,
@@ -985,6 +986,7 @@ fn inventory_item_from_row(
         cost_minor: row.try_get("cost_minor")?,
         sale_price_minor: row.try_get("sale_price_minor")?,
         is_active: row.try_get::<i64, _>("is_active")? == 1,
+        has_opening_movement: row.try_get::<i64, _>("has_opening_movement")? == 1,
         created_at_utc: row.try_get("created_at_utc")?,
         updated_at_utc: row.try_get("updated_at_utc")?,
         version: row.try_get("version")?,
@@ -1058,7 +1060,7 @@ pub async fn list_inventory_items(
         .map(|v| format!("%{}%", v.trim()))
         .filter(|v| v != "%%");
     let rows = sqlx::query(
-        "SELECT id, sku, barcode, name, category, brand, compatible_models, quantity_on_hand, reorder_level, cost_minor, sale_price_minor, is_active, created_at_utc, updated_at_utc, version FROM inventory_items WHERE (? IS NULL OR sku LIKE ? COLLATE NOCASE OR barcode LIKE ? OR name LIKE ? COLLATE NOCASE OR brand LIKE ? COLLATE NOCASE) AND (? IS NULL OR category = ?) AND (? = 1 OR is_active = 1) AND (? = 0 OR quantity_on_hand <= reorder_level) ORDER BY name COLLATE NOCASE, sku LIMIT ? OFFSET ?"
+        "SELECT id, sku, barcode, name, category, brand, compatible_models, quantity_on_hand, reorder_level, cost_minor, sale_price_minor, is_active, EXISTS(SELECT 1 FROM inventory_movements WHERE inventory_item_id = inventory_items.id AND movement_type = 'opening') AS has_opening_movement, created_at_utc, updated_at_utc, version FROM inventory_items WHERE (? IS NULL OR sku LIKE ? COLLATE NOCASE OR barcode LIKE ? OR name LIKE ? COLLATE NOCASE OR brand LIKE ? COLLATE NOCASE) AND (? IS NULL OR category = ?) AND (? = 1 OR is_active = 1) AND (? = 0 OR quantity_on_hand <= reorder_level) ORDER BY name COLLATE NOCASE, sku LIMIT ? OFFSET ?"
     )
         .bind(pattern.as_deref())
         .bind(pattern.as_deref())
@@ -1127,7 +1129,7 @@ pub async fn create_inventory_item(
     )
     .await?;
     let row = sqlx::query(
-        "SELECT id, sku, barcode, name, category, brand, compatible_models, quantity_on_hand, reorder_level, cost_minor, sale_price_minor, is_active, created_at_utc, updated_at_utc, version FROM inventory_items WHERE id = ?"
+        "SELECT id, sku, barcode, name, category, brand, compatible_models, quantity_on_hand, reorder_level, cost_minor, sale_price_minor, is_active, EXISTS(SELECT 1 FROM inventory_movements WHERE inventory_item_id = inventory_items.id AND movement_type = 'opening') AS has_opening_movement, created_at_utc, updated_at_utc, version FROM inventory_items WHERE id = ?"
     )
     .bind(&id)
     .fetch_one(&mut *tx)
@@ -1190,7 +1192,7 @@ pub async fn update_inventory_item(
     )
     .await?;
     let row = sqlx::query(
-        "SELECT id, sku, barcode, name, category, brand, compatible_models, quantity_on_hand, reorder_level, cost_minor, sale_price_minor, is_active, created_at_utc, updated_at_utc, version FROM inventory_items WHERE id = ?"
+        "SELECT id, sku, barcode, name, category, brand, compatible_models, quantity_on_hand, reorder_level, cost_minor, sale_price_minor, is_active, EXISTS(SELECT 1 FROM inventory_movements WHERE inventory_item_id = inventory_items.id AND movement_type = 'opening') AS has_opening_movement, created_at_utc, updated_at_utc, version FROM inventory_items WHERE id = ?"
     )
     .bind(&input.item_id)
     .fetch_one(&mut *tx)
@@ -1243,7 +1245,7 @@ pub async fn set_inventory_item_active(
     )
     .await?;
     let row = sqlx::query(
-        "SELECT id, sku, barcode, name, category, brand, compatible_models, quantity_on_hand, reorder_level, cost_minor, sale_price_minor, is_active, created_at_utc, updated_at_utc, version FROM inventory_items WHERE id = ?"
+        "SELECT id, sku, barcode, name, category, brand, compatible_models, quantity_on_hand, reorder_level, cost_minor, sale_price_minor, is_active, EXISTS(SELECT 1 FROM inventory_movements WHERE inventory_item_id = inventory_items.id AND movement_type = 'opening') AS has_opening_movement, created_at_utc, updated_at_utc, version FROM inventory_items WHERE id = ?"
     )
     .bind(&item_id)
     .fetch_one(&mut *tx)
@@ -2554,6 +2556,7 @@ mod inventory_command_tests {
             .expect("inventory search should work");
             assert_eq!(listed.len(), 1);
             assert_eq!(listed[0].quantity_on_hand, 5);
+            assert!(listed[0].has_opening_movement, "opening baseline remains recorded independently of current stock");
 
             let invalid_decrease = record_inventory_movement(
                 startup.clone(),
