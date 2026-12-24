@@ -48,10 +48,15 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null)
   const [recoveryCodeAcknowledged, setRecoveryCodeAcknowledged] = useState(false)
   const [setupBusy, setSetupBusy] = useState(false)
+  const [externalDirectory, setExternalDirectory] = useState('')
+  const [externalBusy, setExternalBusy] = useState(false)
 
   useEffect(() => {
     let active = true
     if (!token || !allowed || !isTauri()) return
+    void invoke<string | null>('get_automatic_backup_external_directory', { token })
+      .then(result => { if (active) setExternalDirectory(result ?? '') })
+      .catch(() => { if (active) setError(t('settings.backup.externalDirectoryLoadFailed')) })
     void invoke<AutomaticBackupSetupStatus>('get_automatic_backup_setup_status', { token })
       .then(result => {
         if (active) {
@@ -79,6 +84,23 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
       setAutomaticSetupLoadFailed(true)
     } finally {
       setSetupBusy(false)
+    }
+  }
+
+  async function saveExternalDirectory() {
+    if (!token || !allowed || !isTauri() || externalBusy) return
+    setExternalBusy(true)
+    setError(null)
+    try {
+      const result = await invoke<string | null>('set_automatic_backup_external_directory', {
+        token,
+        externalDirectory: externalDirectory.trim() || null,
+      })
+      setExternalDirectory(result ?? '')
+    } catch {
+      setError(t('settings.backup.externalDirectorySaveFailed'))
+    } finally {
+      setExternalBusy(false)
     }
   }
 
@@ -268,7 +290,25 @@ export default function BackupPanel({ token, allowed, colors, t }: BackupPanelPr
           </div>
         )}
         {automaticSetup?.configured ? (
-          <p role="status" className="mt-3 text-sm font-semibold">{t('settings.backup.automaticConfigured')}</p>
+          <>
+            <p role="status" className="mt-3 text-sm font-semibold">{t('settings.backup.automaticConfigured')}</p>
+            <p className="mt-2 text-xs" style={{ color: colors.muted }}>{t('settings.backup.dailySchedule')}</p>
+            <div className="mt-3 grid gap-2">
+              <label className="grid gap-1 text-xs font-semibold">
+                {t('settings.backup.externalDirectory')}
+                <input value={externalDirectory} onChange={event => setExternalDirectory(event.target.value)}
+                  disabled={externalBusy || !allowed} placeholder={t('settings.backup.externalDirectoryHint')}
+                  className="rounded-xl border bg-transparent px-3 py-2 text-sm font-normal outline-none"
+                  style={{ borderColor: colors.border, color: colors.text }} />
+              </label>
+              <p className="text-xs" style={{ color: colors.muted }}>{t('settings.backup.externalDirectoryDescription')}</p>
+              <button type="button" onClick={() => void saveExternalDirectory()} disabled={externalBusy || !allowed}
+                className="w-fit rounded-xl border px-4 py-2 text-sm font-semibold disabled:opacity-50"
+                style={{ borderColor: colors.border, color: colors.text }}>
+                {externalBusy ? t('common.loading') : t('settings.backup.saveExternalDirectory')}
+              </button>
+            </div>
+          </>
         ) : recoveryCode ? (
           <div className="mt-3 grid gap-3">
             <p className="text-xs" style={{ color: colors.muted }}>{t('settings.backup.recoveryCodeWarning')}</p>
