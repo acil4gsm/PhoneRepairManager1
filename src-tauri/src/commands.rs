@@ -1297,6 +1297,17 @@ pub async fn record_inventory_movement(
         tx.rollback().await?;
         return Err(AppError::invalid_input());
     }
+    // Give operators a stable validation error before the database-level CHECK constraint.
+    // The constraint remains authoritative if concurrent stock changes race this check.
+    let current_quantity: i64 =
+        sqlx::query_scalar("SELECT quantity_on_hand FROM inventory_items WHERE id = ?")
+            .bind(&input.inventory_item_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if current_quantity.checked_add(input.quantity_delta).is_none_or(|next| next < 0) {
+        tx.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
     // Opening stock is a one-time baseline, not a repeatable way to increase stock.
     if input.movement_type == "opening" {
         let already_initialized: bool = sqlx::query_scalar(
@@ -2553,8 +2564,8 @@ mod inventory_command_tests {
                 },
             )
             .await
-            .expect_err("negative stock must be rejected by the database constraint");
-            assert_eq!(invalid_decrease.code, AppErrorCode::DatabaseUnavailable);
+            .expect_err("negative stock must be rejected as invalid business input");
+            assert_eq!(invalid_decrease.code, AppErrorCode::InvalidInput);
 
             let current = list_inventory_items(
                 startup.clone(),
