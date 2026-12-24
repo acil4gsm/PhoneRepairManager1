@@ -592,3 +592,29 @@ pub async fn list_bank_reconciliations(startup:State<'_,AppStartupState>,token:S
  let rows=sqlx::query("SELECT id,reconciliation_number,period_start_utc,period_end_utc,statement_opening_minor,statement_closing_minor,book_movement_minor,status FROM bank_reconciliations ORDER BY period_end_utc DESC LIMIT ? OFFSET ?").bind(limit).bind(offset).fetch_all(op.connection()).await?;
  rows.into_iter().map(|r|Ok(BankReconciliationRecord{id:r.try_get("id")?,reconciliation_number:r.try_get("reconciliation_number")?,period_start_utc:r.try_get("period_start_utc")?,period_end_utc:r.try_get("period_end_utc")?,statement_opening_minor:r.try_get("statement_opening_minor")?,statement_closing_minor:r.try_get("statement_closing_minor")?,book_movement_minor:r.try_get("book_movement_minor")?,status:r.try_get("status")?})).collect::<Result<Vec<_>,sqlx::Error>>().map_err(AppError::from)
 }
+
+#[derive(Debug,Clone,Deserialize)]
+pub struct FinanceReportInput{pub from_utc:String,pub to_utc:String}
+#[derive(Debug,Clone,Serialize)]
+pub struct FinanceReportRecord{
+ pub sales_base_minor:i64,pub credit_notes_base_minor:i64,pub net_sales_base_minor:i64,
+ pub cogs_base_minor:i64,pub gross_profit_base_minor:i64,pub payments_base_minor:i64,
+ pub refunds_base_minor:i64,pub expenses_base_minor:i64,pub supplier_payments_base_minor:i64,
+ pub net_cash_flow_base_minor:i64,pub receivables_base_minor:i64,pub payables_base_minor:i64
+}
+#[tauri::command]
+pub async fn get_finance_report(startup:State<'_,AppStartupState>,token:String,input:FinanceReportInput)->Result<FinanceReportRecord,AppError>{
+ let token=Zeroizing::new(token);if input.from_utc.len()<20||input.to_utc.len()<20||input.from_utc>=input.to_utc{return Err(AppError::invalid_input());}
+ let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;auth_service::require_permission(op.connection(),&token,"reports.read").await.map_err(AppError::from_auth)?;
+ let sales:i64=sqlx::query_scalar("SELECT COALESCE(SUM(base_total_minor),0) FROM sales WHERE status='posted' AND created_at_utc>=? AND created_at_utc<?").bind(&input.from_utc).bind(&input.to_utc).fetch_one(op.connection()).await?;
+ let credits:i64=sqlx::query_scalar("SELECT COALESCE(SUM(base_amount_minor),0) FROM credit_notes WHERE status='posted' AND created_at_utc>=? AND created_at_utc<?").bind(&input.from_utc).bind(&input.to_utc).fetch_one(op.connection()).await?;
+ let cogs:i64=sqlx::query_scalar("SELECT COALESCE(SUM(l.debit_minor),0) FROM journal_lines l JOIN journal_entries j ON j.id=l.journal_entry_id JOIN financial_accounts a ON a.id=l.account_id WHERE j.status='posted' AND j.source_type='sale' AND a.code='5000' AND j.posted_at_utc>=? AND j.posted_at_utc<?").bind(&input.from_utc).bind(&input.to_utc).fetch_one(op.connection()).await?;
+ let payments:i64=sqlx::query_scalar("SELECT COALESCE(SUM(base_amount_minor),0) FROM payments WHERE status='posted' AND created_at_utc>=? AND created_at_utc<?").bind(&input.from_utc).bind(&input.to_utc).fetch_one(op.connection()).await?;
+ let refunds:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM payment_refunds WHERE created_at_utc>=? AND created_at_utc<?").bind(&input.from_utc).bind(&input.to_utc).fetch_one(op.connection()).await?;
+ let expenses:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_minor),0) FROM expenses WHERE created_at_utc>=? AND created_at_utc<?").bind(&input.from_utc).bind(&input.to_utc).fetch_one(op.connection()).await?;
+ let supplier_payments:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM supplier_payments WHERE created_at_utc>=? AND created_at_utc<?").bind(&input.from_utc).bind(&input.to_utc).fetch_one(op.connection()).await?;
+ let receivables:i64=sqlx::query_scalar("SELECT COALESCE(SUM(i.base_total_minor-COALESCE(p.paid,0)-COALESCE(c.credited,0)),0) FROM invoices i LEFT JOIN (SELECT invoice_id,SUM(amount_base_minor) paid FROM payment_allocations GROUP BY invoice_id) p ON p.invoice_id=i.id LEFT JOIN (SELECT invoice_id,SUM(base_amount_minor) credited FROM credit_notes WHERE status='posted' GROUP BY invoice_id) c ON c.invoice_id=i.id WHERE i.status IN ('issued','credited')").fetch_one(op.connection()).await?;
+ let payables:i64=sqlx::query_scalar("SELECT COALESCE(SUM(b.base_total_minor-COALESCE(p.paid,0)),0) FROM supplier_bills b LEFT JOIN (SELECT supplier_bill_id,SUM(amount_base_minor) paid FROM supplier_payment_allocations GROUP BY supplier_bill_id) p ON p.supplier_bill_id=b.id WHERE b.status<>'cancelled'").fetch_one(op.connection()).await?;
+ let net_sales=sales.saturating_sub(credits);let gross=net_sales.saturating_sub(cogs);let net_cash=payments.saturating_sub(refunds).saturating_sub(supplier_payments).saturating_sub(expenses);
+ Ok(FinanceReportRecord{sales_base_minor:sales,credit_notes_base_minor:credits,net_sales_base_minor:net_sales,cogs_base_minor:cogs,gross_profit_base_minor:gross,payments_base_minor:payments,refunds_base_minor:refunds,expenses_base_minor:expenses,supplier_payments_base_minor:supplier_payments,net_cash_flow_base_minor:net_cash,receivables_base_minor:receivables,payables_base_minor:payables})
+}

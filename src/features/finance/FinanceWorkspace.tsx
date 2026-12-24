@@ -16,6 +16,7 @@ interface FxRate { id: string; currency_code: string; rate_micros: number; effec
 interface Supplier { id: string; supplier_code: string; name: string }
 interface SupplierBill { id: string; bill_number: string; supplier_id: string; supplier_name: string; base_total_minor: number; paid_base_minor: number; balance_base_minor: number; status: string; due_at_utc: string | null }
 interface Summary { sales_base_minor: number; payments_base_minor: number; receivables_base_minor: number; payables_base_minor: number; expenses_minor: number; refunds_base_minor: number }
+interface FinanceReport { sales_base_minor: number; credit_notes_base_minor: number; net_sales_base_minor: number; cogs_base_minor: number; gross_profit_base_minor: number; payments_base_minor: number; refunds_base_minor: number; expenses_base_minor: number; supplier_payments_base_minor: number; net_cash_flow_base_minor: number; receivables_base_minor: number; payables_base_minor: number }
 
 const localeFor: Record<Language, string> = { en: 'en-DZ', ar: 'ar-DZ', fr: 'fr-DZ' }
 const money = (amount: number, language: Language) => formatCurrencyMinorUnits(amount, localeFor[language], 'DZD')
@@ -31,6 +32,9 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [bills, setBills] = useState<SupplierBill[]>([])
   const [summary, setSummary] = useState<Summary | null>(null)
+  const [financeReport, setFinanceReport] = useState<FinanceReport | null>(null)
+  const [reportFromDate, setReportFromDate] = useState('')
+  const [reportToDate, setReportToDate] = useState('')
   const [cart, setCart] = useState<Array<{ itemId: string; quantity: number }>>([])
   const [discount, setDiscount] = useState('0')
   const [selectedInvoice, setSelectedInvoice] = useState('')
@@ -192,6 +196,18 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
     finally { setBusy(false) }
   }
 
+  async function submitReport(event: FormEvent) {
+    event.preventDefault()
+    if (!token || !reportFromDate || !reportToDate) { setError(t('finance.invalidAmount')); return }
+    const start = new Date(`${reportFromDate}T00:00:00`)
+    const end = new Date(`${reportToDate}T00:00:00`); end.setDate(end.getDate() + 1)
+    if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start >= end) { setError(t('finance.invalidAmount')); return }
+    setBusy(true); setError('')
+    try { setFinanceReport(await invoke<FinanceReport>('get_finance_report', { token, input: { from_utc: start.toISOString(), to_utc: end.toISOString() } })) }
+    catch { setError(t('finance.reportFailed')) }
+    finally { setBusy(false) }
+  }
+
   async function closeDay() {
     if (!token) return
     const now = new Date()
@@ -297,6 +313,14 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {([[t('finance.totalSales'),summary.sales_base_minor],[t('finance.paymentsReceived'),summary.payments_base_minor],[t('finance.receivables'),summary.receivables_base_minor],[t('finance.payables'),summary.payables_base_minor],[t('finance.expensesTotal'),summary.expenses_minor],[t('finance.refundsTotal'),summary.refunds_base_minor]] as Array<[string,number]>).map(([label,value])=><article key={label} className="rounded-2xl border p-5" style={cardStyle}><p className="text-sm" style={{color:colors.muted}}>{label}</p><p className="mt-2 text-2xl font-bold">{format(value)}</p></article>)}
           </div>
+          <form onSubmit={submitReport} className="rounded-2xl border p-4 flex flex-wrap items-end gap-3" style={cardStyle}>
+            <label className="text-sm">{t('finance.reportFrom')}<input required type="date" value={reportFromDate} onChange={e=>setReportFromDate(e.target.value)} className="mt-1 block rounded-lg border px-3 py-2" style={cardStyle}/></label>
+            <label className="text-sm">{t('finance.reportTo')}<input required type="date" value={reportToDate} onChange={e=>setReportToDate(e.target.value)} className="mt-1 block rounded-lg border px-3 py-2" style={cardStyle}/></label>
+            <button disabled={busy} className="rounded-xl px-4 py-2 text-sm" style={buttonStyle}>{t('finance.runReport')}</button>
+          </form>
+          {financeReport && <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {([[t('finance.netSales'),financeReport.net_sales_base_minor],[t('finance.creditNotesTotal'),financeReport.credit_notes_base_minor],[t('finance.cogs'),financeReport.cogs_base_minor],[t('finance.grossProfit'),financeReport.gross_profit_base_minor],[t('finance.periodPayments'),financeReport.payments_base_minor],[t('finance.periodRefunds'),financeReport.refunds_base_minor],[t('finance.periodExpenses'),financeReport.expenses_base_minor],[t('finance.periodSupplierPayments'),financeReport.supplier_payments_base_minor],[t('finance.netCashFlow'),financeReport.net_cash_flow_base_minor],[t('finance.receivables'),financeReport.receivables_base_minor],[t('finance.payables'),financeReport.payables_base_minor]] as Array<[string,number]>).map(([label,value])=><article key={label} className="rounded-2xl border p-4" style={cardStyle}><p className="text-sm" style={{color:colors.muted}}>{label}</p><p className="mt-2 text-xl font-semibold">{format(value)}</p></article>)}
+          </div>}
           {canManageCash && <button onClick={()=>void closeDay()} disabled={busy} className="rounded-xl px-4 py-2 text-sm" style={buttonStyle}>{t('finance.closeDay')}</button>}
         </div> : <p className="rounded-xl border p-4 text-sm" style={cardStyle}>{t('finance.noReportAccess')}</p>
       )}

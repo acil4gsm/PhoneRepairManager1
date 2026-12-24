@@ -847,12 +847,11 @@ fn phase_six_bank_reconciliation_matches_statement_and_locks_cleared_transaction
             .await
             .unwrap();
 
-        let immutable = sqlx::query(
-            "DELETE FROM bank_reconciliation_items WHERE bank_transaction_id=?",
-        )
-        .bind(incoming)
-        .execute(&pool)
-        .await;
+        let immutable =
+            sqlx::query("DELETE FROM bank_reconciliation_items WHERE bank_transaction_id=?")
+                .bind(incoming)
+                .execute(&pool)
+                .await;
         assert!(
             immutable.is_err(),
             "cleared bank statement items must be immutable"

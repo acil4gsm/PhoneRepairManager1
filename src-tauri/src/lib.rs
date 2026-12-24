@@ -106,7 +106,8 @@ pub fn run() {
             finance::list_fx_rates,
             finance::list_unreconciled_bank_transactions,
             finance::create_bank_reconciliation,
-            finance::list_bank_reconciliations
+            finance::list_bank_reconciliations,
+            finance::get_finance_report
         ])
         .setup(|app| {
             // Always register a startup state so initialization failures can be
