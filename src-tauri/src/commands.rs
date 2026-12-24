@@ -158,7 +158,7 @@ pub async fn get_automatic_backup_setup_status(
         .database()
         .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(operation.connection(), &token, "backup.manage")
+    auth_service::require_permission(operation.connection(), &token, "backup.manage")
         .await
         .map_err(AppError::from_auth)?;
     let configured = crate::key_manager::load_automatic_backup_master(database.database_path())
@@ -180,7 +180,7 @@ pub async fn begin_automatic_backup_setup(
         .database()
         .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(operation.connection(), &token, "backup.manage")
+    auth_service::require_permission(operation.connection(), &token, "backup.manage")
         .await
         .map_err(AppError::from_auth)?;
     if crate::key_manager::load_automatic_backup_master(database.database_path())
@@ -209,7 +209,7 @@ pub async fn confirm_automatic_backup_setup(
         .database()
         .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(operation.connection(), &token, "backup.manage")
+    auth_service::require_permission(operation.connection(), &token, "backup.manage")
         .await
         .map_err(AppError::from_auth)?;
     if crate::key_manager::load_automatic_backup_master(database.database_path())
@@ -337,7 +337,7 @@ pub async fn get_automatic_backup_external_directory(
         .database()
         .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(operation.connection(), &token, "backup.manage")
+    auth_service::require_permission(operation.connection(), &token, "backup.manage")
         .await
         .map_err(AppError::from_auth)?;
     let app_data_dir = database
