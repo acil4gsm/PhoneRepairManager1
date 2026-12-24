@@ -389,18 +389,6 @@ const ar: Record<keyof typeof en, string> = {
   'finance.periodExpenses': "المصروفات خلال الفترة",
   'finance.periodSupplierPayments': "مدفوعات الموردين خلال الفترة",
   'finance.netCashFlow': "صافي التدفق النقدي",
-  'finance.bankReconciliation': "مطابقة كشف الحساب البنكي",
-  'finance.reconciliationNumber': "رقم المطابقة",
-  'finance.periodStart': "بداية فترة الكشف",
-  'finance.periodEnd': "نهاية فترة الكشف",
-  'finance.statementOpening': "رصيد بداية كشف الحساب (دج)",
-  'finance.statementClosing': "رصيد نهاية كشف الحساب (دج)",
-  'finance.bankTransactions': "حركات بنكية غير مطابقة",
-  'finance.noBankTransactions': "لا توجد حركات بنكية غير مطابقة.",
-  'finance.reconcile': "مطابقة الحركات المحددة",
-  'finance.reconciliationPosted': "تم ترحيل مطابقة الحساب وقفلها.",
-  'finance.reconciliationFailed': "فشلت المطابقة. تحقق من الفترة والحركات والفرق بين رصيدي الكشف.",
-  'finance.reconciliationHistory': "سجل المطابقات",
 }
 
 export default ar

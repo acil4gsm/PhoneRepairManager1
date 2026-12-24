@@ -387,18 +387,6 @@ const en = {
   'finance.periodExpenses': "Expenses (period)",
   'finance.periodSupplierPayments': "Supplier payments (period)",
   'finance.netCashFlow': "Net cash flow",
-  'finance.bankReconciliation': "Bank reconciliation",
-  'finance.reconciliationNumber': "Reconciliation number",
-  'finance.periodStart': "Statement period start",
-  'finance.periodEnd': "Statement period end",
-  'finance.statementOpening': "Statement opening balance (DZD)",
-  'finance.statementClosing': "Statement closing balance (DZD)",
-  'finance.bankTransactions': "Unreconciled bank transactions",
-  'finance.noBankTransactions': "No unreconciled bank transactions.",
-  'finance.reconcile': "Reconcile selected transactions",
-  'finance.reconciliationPosted': "Bank reconciliation posted and locked.",
-  'finance.reconciliationFailed': "Reconciliation failed. Check the period, selected transactions and statement movement.",
-  'finance.reconciliationHistory': "Reconciliation history",
 } as const
 
 export default en

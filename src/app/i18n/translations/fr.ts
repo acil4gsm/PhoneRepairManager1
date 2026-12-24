@@ -389,18 +389,6 @@ const fr: Record<keyof typeof en, string> = {
   'finance.periodExpenses': "Dépenses (période)",
   'finance.periodSupplierPayments': "Paiements fournisseurs (période)",
   'finance.netCashFlow': "Flux de trésorerie net",
-  'finance.bankReconciliation': "Rapprochement bancaire",
-  'finance.reconciliationNumber': "Numéro de rapprochement",
-  'finance.periodStart': "Début de période du relevé",
-  'finance.periodEnd': "Fin de période du relevé",
-  'finance.statementOpening': "Solde initial du relevé (DZD)",
-  'finance.statementClosing': "Solde final du relevé (DZD)",
-  'finance.bankTransactions': "Opérations bancaires non rapprochées",
-  'finance.noBankTransactions': "Aucune opération bancaire non rapprochée.",
-  'finance.reconcile': "Rapprocher les opérations sélectionnées",
-  'finance.reconciliationPosted': "Rapprochement bancaire validé et verrouillé.",
-  'finance.reconciliationFailed': "Échec du rapprochement. Vérifiez la période, les opérations et le mouvement du relevé.",
-  'finance.reconciliationHistory': "Historique des rapprochements",
 }
 
 export default fr
