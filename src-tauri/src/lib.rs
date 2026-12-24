@@ -42,6 +42,7 @@ pub fn run() {
             commands::create_employee,
             commands::set_employee_active,
             commands::reset_employee_password,
+            commands::set_employee_roles,
             commands::create_backup,
             commands::create_automatic_backup,
             commands::get_automatic_backup_external_directory,
