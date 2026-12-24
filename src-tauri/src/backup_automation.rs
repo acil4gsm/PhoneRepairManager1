@@ -421,17 +421,23 @@ fn copy_archive_atomically(source: &Path, destination: &Path) -> Result<bool, io
             "external archive differs from verified internal archive",
         ));
     }
-    let parent = destination
-        .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing destination directory"))?;
+    let parent = destination.parent().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "missing destination directory")
+    })?;
     if !parent.is_dir() {
-        return Err(io::Error::new(io::ErrorKind::NotFound, "external backup directory is unavailable"));
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "external backup directory is unavailable",
+        ));
     }
     let id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
     let temporary = parent.join(format!(".prm-copy-{}-{id}.partial", std::process::id()));
     let result = (|| {
         let mut input = File::open(source)?;
-        let mut output = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
         io::copy(&mut input, &mut output)?;
         output.sync_all()?;
         drop(output);
@@ -717,7 +723,12 @@ mod tests {
         let after = LocalDateTime { hour: 2, ..before };
         assert_eq!(
             due_backup_date(after, Some((2026, 12, 22))),
-            Some(LocalDateTime { year: 2026, month: 12, day: 23, hour: 2 })
+            Some(LocalDateTime {
+                year: 2026,
+                month: 12,
+                day: 23,
+                hour: 2
+            })
         );
         assert_eq!(due_backup_date(after, Some((2026, 12, 23))), Some(after));
     }
