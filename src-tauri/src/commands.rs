@@ -1217,6 +1217,53 @@ mod customer_command_tests {
             .expect("device update should accept the current version");
             assert_eq!(updated_device.version, 2);
 
+            let other_customer = create_customer(
+                startup.clone(),
+                session.token.clone(),
+                CreateCustomerInput {
+                    customer_number: "C-DR-002".to_owned(),
+                    full_name: "Other Device Owner".to_owned(),
+                    phone: "0550000102".to_owned(),
+                    email: None,
+                    address: None,
+                    notes: None,
+                },
+            )
+            .await
+            .expect("second customer should be created");
+            let other_device = create_device(
+                startup.clone(),
+                session.token.clone(),
+                DeviceInput {
+                    customer_id: other_customer.id.clone(),
+                    device_type: "phone".to_owned(),
+                    brand: "Apple".to_owned(),
+                    model: "iPhone Test".to_owned(),
+                    serial_number: None,
+                    imei: None,
+                    color: None,
+                    notes: None,
+                },
+            )
+            .await
+            .expect("second customer's device should be created");
+
+            let mismatched_owner = create_repair_order(
+                startup.clone(),
+                session.token.clone(),
+                CreateRepairOrderInput {
+                    job_number: "R-DR-BAD".to_owned(),
+                    customer_id: customer.id.clone(),
+                    device_id: other_device.id.clone(),
+                    problem_description: "Must reject mismatched ownership".to_owned(),
+                    promised_at_utc: None,
+                    estimated_cost_minor: None,
+                },
+            )
+            .await
+            .expect_err("repair order must reject a device owned by another customer");
+            assert_eq!(mismatched_owner.code, AppErrorCode::InvalidInput);
+
             let repair = create_repair_order(
                 startup.clone(),
                 session.token.clone(),
@@ -1675,8 +1722,18 @@ pub async fn create_repair_order(
         auth_service::require_permission(operation.connection(), &token, "repairs.manage")
             .await
             .map_err(AppError::from_auth)?;
-    let id = new_customer_id()?;
     let mut tx = operation.connection().begin().await?;
+    let device_customer_id: Option<String> = sqlx::query_scalar(
+        "SELECT customer_id FROM devices WHERE id = ?",
+    )
+    .bind(&input.device_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if device_customer_id.as_deref() != Some(input.customer_id.as_str()) {
+        tx.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
+    let id = new_customer_id()?;
     sqlx::query("INSERT INTO repair_orders (id, job_number, customer_id, device_id, problem_description, estimated_cost_minor, promised_at_utc, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(&id).bind(input.job_number.trim()).bind(&input.customer_id).bind(&input.device_id)
         .bind(input.problem_description.trim()).bind(input.estimated_cost_minor)
