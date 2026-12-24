@@ -302,7 +302,7 @@ fn retention_plan(names: &[String]) -> BTreeSet<String> {
     let monthly_cutoff = weekly_values
         .iter()
         .take(8)
-        .last()
+        .next_back()
         .map(|item| item.1)
         .unwrap_or(daily_cutoff);
 
@@ -316,10 +316,10 @@ fn retention_plan(names: &[String]) -> BTreeSet<String> {
         keep.insert(name);
     }
     // Never allow retention to remove every recoverable archive.
-    if keep.is_empty() {
-        if let Some((name, _, _, _)) = dated.first() {
-            keep.insert(name.clone());
-        }
+    if keep.is_empty()
+        && let Some((name, _, _, _)) = dated.first()
+    {
+        keep.insert(name.clone());
     }
     keep
 }
