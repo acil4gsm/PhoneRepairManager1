@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { Archive, Pencil, Plus, RefreshCw, Search, Users, X } from 'lucide-react'
 
@@ -383,7 +383,7 @@ export default function Customers({
   )
 }
 
-function MessagePanel({ colors, icon, message }: { colors: ThemeColors; icon: React.ReactNode; message: string }) {
+function MessagePanel({ colors, icon, message }: { colors: ThemeColors; icon: ReactNode; message: string }) {
   return (
     <section className="flex min-h-[320px] flex-col items-center justify-center rounded-2xl border p-8 text-center"
       style={{ background: colors.surface, borderColor: colors.border, color: colors.muted }}>
