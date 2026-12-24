@@ -433,7 +433,6 @@ pub(crate) async fn validate_session(
     })
 }
 
-
 /// Validate a bearer session and enforce a named permission in one shared policy path.
 /// Super Admin bypass is explicit and limited to the protected account flag.
 pub(crate) async fn require_permission(
