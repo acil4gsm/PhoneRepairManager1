@@ -304,6 +304,10 @@ function App() {
             canManageBackup={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('backup.manage'))}
             canReadCustomers={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('customers.read'))}
             canWriteCustomers={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('customers.write'))}
+            canReadDevices={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('devices.read'))}
+            canWriteDevices={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('devices.write'))}
+            canReadRepairs={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('repairs.read'))}
+            canManageRepairs={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('repairs.manage'))}
           />
 
           <footer
