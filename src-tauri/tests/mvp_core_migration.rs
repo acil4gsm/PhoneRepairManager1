@@ -58,7 +58,7 @@ fn core_mvp_tables_are_created_by_additive_migrations() {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(schema_version, 5);
+        assert_eq!(schema_version, 6);
         pool.close().await;
     });
 }
@@ -539,6 +539,74 @@ fn purchasing_receipts_reject_over_receipt_and_posted_edits() {
         .await;
         assert!(rewrite_snapshot.is_err());
 
+        pool.close().await;
+    });
+}
+
+
+#[test]
+fn supplier_return_documents_are_immutable_and_cannot_overdraw_stock() {
+    run(async {
+        let pool = migrated_pool().await;
+        sqlx::query("INSERT INTO suppliers (id, supplier_code, name) VALUES (?, ?, ?)")
+            .bind("00000000-0000-4000-8000-000000000701")
+            .bind("SUP-RET")
+            .bind("Return Supplier")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO inventory_items (id, sku, name, category) VALUES (?, ?, ?, ?)")
+            .bind("00000000-0000-4000-8000-000000000702")
+            .bind("RET-ITEM")
+            .bind("Return Test Item")
+            .bind("Accessories")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO inventory_movements (id, inventory_item_id, quantity_delta, movement_type) VALUES (?, ?, ?, 'opening')")
+            .bind("00000000-0000-4000-8000-000000000703")
+            .bind("00000000-0000-4000-8000-000000000702")
+            .bind(3_i64)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO supplier_returns (id, return_number, supplier_id) VALUES (?, ?, ?)")
+            .bind("00000000-0000-4000-8000-000000000704")
+            .bind("SR-1")
+            .bind("00000000-0000-4000-8000-000000000701")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO supplier_return_lines (id, supplier_return_id, inventory_item_id, sku_snapshot, name_snapshot, returned_quantity, unit_cost_minor) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            .bind("00000000-0000-4000-8000-000000000705")
+            .bind("00000000-0000-4000-8000-000000000704")
+            .bind("00000000-0000-4000-8000-000000000702")
+            .bind("RET-ITEM")
+            .bind("Return Test Item")
+            .bind(2_i64)
+            .bind(100_i64)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE supplier_returns SET status = 'posted' WHERE id = ?")
+            .bind("00000000-0000-4000-8000-000000000704")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let edit = sqlx::query("UPDATE supplier_return_lines SET returned_quantity = 1 WHERE id = ?")
+            .bind("00000000-0000-4000-8000-000000000705")
+            .execute(&pool)
+            .await;
+        assert!(edit.is_err());
+
+        let overdraw = sqlx::query("INSERT INTO inventory_movements (id, inventory_item_id, quantity_delta, movement_type) VALUES (?, ?, ?, 'adjustment')")
+            .bind("00000000-0000-4000-8000-000000000706")
+            .bind("00000000-0000-4000-8000-000000000702")
+            .bind(-4_i64)
+            .execute(&pool)
+            .await;
+        assert!(overdraw.is_err(), "supplier returns must never allow negative stock");
         pool.close().await;
     });
 }
