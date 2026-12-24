@@ -1297,6 +1297,19 @@ pub async fn record_inventory_movement(
         tx.rollback().await?;
         return Err(AppError::invalid_input());
     }
+    // Opening stock is a one-time baseline, not a repeatable way to increase stock.
+    if input.movement_type == "opening" {
+        let already_initialized: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM inventory_movements WHERE inventory_item_id = ?)",
+        )
+        .bind(&input.inventory_item_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if already_initialized {
+            tx.rollback().await?;
+            return Err(AppError::invalid_input());
+        }
+    }
     let movement_id = new_customer_id()?;
     // The schema trigger projects the delta onto quantity_on_hand. Its CHECK constraint
     // rejects any movement that would make stock negative, including concurrent requests.
@@ -2464,6 +2477,21 @@ mod inventory_command_tests {
             .await
             .expect("opening stock should be posted");
             assert_eq!(opened.quantity_delta, 5);
+
+            let duplicate_opening = record_inventory_movement(
+                startup.clone(),
+                session.token.clone(),
+                RecordInventoryMovementInput {
+                    inventory_item_id: item.id.clone(),
+                    quantity_delta: 10,
+                    movement_type: "opening".to_owned(),
+                    unit_cost_minor: Some(15000),
+                    note: Some("Duplicate baseline must be rejected".to_owned()),
+                },
+            )
+            .await
+            .expect_err("opening stock can only initialize an item once");
+            assert_eq!(duplicate_opening.code, AppErrorCode::InvalidInput);
 
             let updated = update_inventory_item(
                 startup.clone(),
