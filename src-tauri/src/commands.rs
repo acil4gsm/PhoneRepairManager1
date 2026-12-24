@@ -1129,3 +1129,382 @@ mod customer_command_tests {
         });
     }
 }
+
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DeviceRecord {
+    pub id: String,
+    pub customer_id: String,
+    pub device_type: String,
+    pub brand: String,
+    pub model: String,
+    pub serial_number: Option<String>,
+    pub imei: Option<String>,
+    pub color: Option<String>,
+    pub notes: Option<String>,
+    pub created_at_utc: String,
+    pub updated_at_utc: String,
+    pub version: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DeviceInput {
+    pub customer_id: String,
+    pub device_type: String,
+    pub brand: String,
+    pub model: String,
+    pub serial_number: Option<String>,
+    pub imei: Option<String>,
+    pub color: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct UpdateDeviceInput {
+    pub device_id: String,
+    pub expected_version: i64,
+    pub customer_id: String,
+    pub device_type: String,
+    pub brand: String,
+    pub model: String,
+    pub serial_number: Option<String>,
+    pub imei: Option<String>,
+    pub color: Option<String>,
+    pub notes: Option<String>,
+}
+
+fn device_from_row(row: sqlx::sqlite::SqliteRow) -> Result<DeviceRecord, sqlx::Error> {
+    Ok(DeviceRecord {
+        id: row.try_get("id")?,
+        customer_id: row.try_get("customer_id")?,
+        device_type: row.try_get("device_type")?,
+        brand: row.try_get("brand")?,
+        model: row.try_get("model")?,
+        serial_number: row.try_get("serial_number")?,
+        imei: row.try_get("imei")?,
+        color: row.try_get("color")?,
+        notes: row.try_get("notes")?,
+        created_at_utc: row.try_get("created_at_utc")?,
+        updated_at_utc: row.try_get("updated_at_utc")?,
+        version: row.try_get("version")?,
+    })
+}
+
+fn validate_device_fields(input: &DeviceInput) -> Result<(), AppError> {
+    let optional_valid = |value: Option<&str>, max: usize| {
+        value.is_none_or(|item| item.trim().is_empty() || item.len() <= max)
+    };
+    if input.customer_id.len() != 36
+        || !matches!(input.device_type.as_str(), "phone" | "tablet" | "other")
+        || !(1..=80).contains(&input.brand.trim().len())
+        || !(1..=120).contains(&input.model.trim().len())
+        || !optional_valid(input.serial_number.as_deref(), 120)
+        || !optional_valid(input.imei.as_deref(), 16)
+        || input.imei.as_deref().is_some_and(|v| {
+            !v.trim().is_empty() && !(14..=16).contains(&v.trim().len())
+        })
+        || !optional_valid(input.color.as_deref(), 40)
+        || !optional_valid(input.notes.as_deref(), 2000)
+    {
+        return Err(AppError::invalid_input());
+    }
+    Ok(())
+}
+
+const DEVICE_SELECT: &str = "SELECT id, customer_id, device_type, brand, model, serial_number, imei, color, notes, created_at_utc, updated_at_utc, version FROM devices";
+
+#[tauri::command]
+pub async fn list_devices(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    customer_id: Option<String>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<DeviceRecord>, AppError> {
+    let token = Zeroizing::new(token);
+    if !(1..=100).contains(&limit) || offset < 0
+        || customer_id.as_ref().is_some_and(|id| id.len() != 36)
+    {
+        return Err(AppError::invalid_input());
+    }
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    auth_service::require_permission(operation.connection(), &token, "devices.read")
+        .await.map_err(AppError::from_auth)?;
+    let query = format!("{DEVICE_SELECT} WHERE (? IS NULL OR customer_id = ?) ORDER BY created_at_utc DESC LIMIT ? OFFSET ?");
+    let rows = sqlx::query(&query)
+        .bind(customer_id.as_deref()).bind(customer_id.as_deref())
+        .bind(limit).bind(offset).fetch_all(operation.connection()).await?;
+    rows.into_iter().map(device_from_row).collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+}
+
+#[tauri::command]
+pub async fn create_device(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    input: DeviceInput,
+) -> Result<DeviceRecord, AppError> {
+    validate_device_fields(&input)?;
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    auth_service::require_permission(operation.connection(), &token, "devices.write")
+        .await.map_err(AppError::from_auth)?;
+    let id = new_customer_id()?;
+    let mut tx = operation.connection().begin().await?;
+    sqlx::query("INSERT INTO devices (id, customer_id, device_type, brand, model, serial_number, imei, color, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(&id).bind(&input.customer_id).bind(&input.device_type)
+        .bind(input.brand.trim()).bind(input.model.trim())
+        .bind(input.serial_number.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(input.imei.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(input.color.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(input.notes.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .execute(&mut *tx).await?;
+    auth_service::insert_audit(&mut tx, None, None, "device.create", "device", Some(&id), "success", None).await?;
+    let row = sqlx::query(&format!("{DEVICE_SELECT} WHERE id = ?")).bind(&id).fetch_one(&mut *tx).await?;
+    let device = device_from_row(row)?;
+    tx.commit().await?;
+    Ok(device)
+}
+
+#[tauri::command]
+pub async fn update_device(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    input: UpdateDeviceInput,
+) -> Result<DeviceRecord, AppError> {
+    if input.device_id.len() != 36 || input.expected_version < 1 {
+        return Err(AppError::invalid_input());
+    }
+    let fields = DeviceInput {
+        customer_id: input.customer_id.clone(), device_type: input.device_type.clone(),
+        brand: input.brand.clone(), model: input.model.clone(),
+        serial_number: input.serial_number.clone(), imei: input.imei.clone(),
+        color: input.color.clone(), notes: input.notes.clone(),
+    };
+    validate_device_fields(&fields)?;
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::require_permission(operation.connection(), &token, "devices.write")
+        .await.map_err(AppError::from_auth)?;
+    let mut tx = operation.connection().begin().await?;
+    let result = sqlx::query("UPDATE devices SET customer_id = ?, device_type = ?, brand = ?, model = ?, serial_number = ?, imei = ?, color = ?, notes = ?, updated_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), version = version + 1 WHERE id = ? AND version = ?")
+        .bind(&fields.customer_id).bind(&fields.device_type).bind(fields.brand.trim()).bind(fields.model.trim())
+        .bind(fields.serial_number.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(fields.imei.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(fields.color.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(fields.notes.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(&input.device_id).bind(input.expected_version).execute(&mut *tx).await?;
+    if result.rows_affected() != 1 { tx.rollback().await?; return Err(AppError::invalid_input()); }
+    auth_service::insert_audit(&mut tx, Some(&session.user.id), None, "device.update", "device", Some(&input.device_id), "success", None).await?;
+    let row = sqlx::query(&format!("{DEVICE_SELECT} WHERE id = ?")).bind(&input.device_id).fetch_one(&mut *tx).await?;
+    let device = device_from_row(row)?;
+    tx.commit().await?;
+    Ok(device)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RepairOrderRecord {
+    pub id: String,
+    pub job_number: String,
+    pub customer_id: String,
+    pub device_id: String,
+    pub customer_name: String,
+    pub device_label: String,
+    pub problem_description: String,
+    pub diagnosis: Option<String>,
+    pub repair_notes: Option<String>,
+    pub status: String,
+    pub estimated_cost_minor: Option<i64>,
+    pub final_cost_minor: Option<i64>,
+    pub received_at_utc: String,
+    pub promised_at_utc: Option<String>,
+    pub completed_at_utc: Option<String>,
+    pub delivered_at_utc: Option<String>,
+    pub created_at_utc: String,
+    pub updated_at_utc: String,
+    pub version: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CreateRepairOrderInput {
+    pub job_number: String,
+    pub customer_id: String,
+    pub device_id: String,
+    pub problem_description: String,
+    pub promised_at_utc: Option<String>,
+    pub estimated_cost_minor: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct UpdateRepairDetailsInput {
+    pub repair_order_id: String,
+    pub expected_version: i64,
+    pub diagnosis: Option<String>,
+    pub repair_notes: Option<String>,
+    pub estimated_cost_minor: Option<i64>,
+    pub final_cost_minor: Option<i64>,
+}
+
+fn repair_from_row(row: sqlx::sqlite::SqliteRow) -> Result<RepairOrderRecord, sqlx::Error> {
+    Ok(RepairOrderRecord {
+        id: row.try_get("id")?, job_number: row.try_get("job_number")?,
+        customer_id: row.try_get("customer_id")?, device_id: row.try_get("device_id")?,
+        customer_name: row.try_get("customer_name")?, device_label: row.try_get("device_label")?,
+        problem_description: row.try_get("problem_description")?, diagnosis: row.try_get("diagnosis")?,
+        repair_notes: row.try_get("repair_notes")?, status: row.try_get("status")?,
+        estimated_cost_minor: row.try_get("estimated_cost_minor")?, final_cost_minor: row.try_get("final_cost_minor")?,
+        received_at_utc: row.try_get("received_at_utc")?, promised_at_utc: row.try_get("promised_at_utc")?,
+        completed_at_utc: row.try_get("completed_at_utc")?, delivered_at_utc: row.try_get("delivered_at_utc")?,
+        created_at_utc: row.try_get("created_at_utc")?, updated_at_utc: row.try_get("updated_at_utc")?,
+        version: row.try_get("version")?,
+    })
+}
+
+const REPAIR_SELECT: &str = "SELECT r.id, r.job_number, r.customer_id, r.device_id, c.full_name AS customer_name, d.brand || ' ' || d.model AS device_label, r.problem_description, r.diagnosis, r.repair_notes, r.status, r.estimated_cost_minor, r.final_cost_minor, r.received_at_utc, r.promised_at_utc, r.completed_at_utc, r.delivered_at_utc, r.created_at_utc, r.updated_at_utc, r.version FROM repair_orders r JOIN customers c ON c.id = r.customer_id JOIN devices d ON d.id = r.device_id";
+
+#[tauri::command]
+pub async fn list_repair_orders(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    status: Option<String>,
+    customer_id: Option<String>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<RepairOrderRecord>, AppError> {
+    let token = Zeroizing::new(token);
+    if !(1..=100).contains(&limit) || offset < 0
+        || status.as_ref().is_some_and(|s| !valid_repair_status(s))
+        || customer_id.as_ref().is_some_and(|id| id.len() != 36)
+    { return Err(AppError::invalid_input()); }
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    auth_service::require_permission(operation.connection(), &token, "repairs.read")
+        .await.map_err(AppError::from_auth)?;
+    let query = format!("{REPAIR_SELECT} WHERE (? IS NULL OR r.status = ?) AND (? IS NULL OR r.customer_id = ?) ORDER BY r.received_at_utc DESC LIMIT ? OFFSET ?");
+    let rows = sqlx::query(&query).bind(status.as_deref()).bind(status.as_deref())
+        .bind(customer_id.as_deref()).bind(customer_id.as_deref()).bind(limit).bind(offset)
+        .fetch_all(operation.connection()).await?;
+    rows.into_iter().map(repair_from_row).collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+}
+
+#[tauri::command]
+pub async fn create_repair_order(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    input: CreateRepairOrderInput,
+) -> Result<RepairOrderRecord, AppError> {
+    if input.job_number.trim().is_empty() || input.job_number.trim().len() > 32
+        || input.customer_id.len() != 36 || input.device_id.len() != 36
+        || !(1..=4000).contains(&input.problem_description.trim().len())
+        || input.estimated_cost_minor.is_some_and(|v| v < 0)
+    { return Err(AppError::invalid_input()); }
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::require_permission(operation.connection(), &token, "repairs.manage")
+        .await.map_err(AppError::from_auth)?;
+    let id = new_customer_id()?;
+    let mut tx = operation.connection().begin().await?;
+    sqlx::query("INSERT INTO repair_orders (id, job_number, customer_id, device_id, problem_description, estimated_cost_minor, promised_at_utc, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(&id).bind(input.job_number.trim()).bind(&input.customer_id).bind(&input.device_id)
+        .bind(input.problem_description.trim()).bind(input.estimated_cost_minor)
+        .bind(input.promised_at_utc.as_deref()).bind(&session.user.id).execute(&mut *tx).await?;
+    let history_id = new_customer_id()?;
+    sqlx::query("INSERT INTO repair_order_status_history (id, repair_order_id, previous_status, new_status, changed_by_user_id, note) VALUES (?, ?, NULL, 'received', ?, 'Repair order created')")
+        .bind(history_id).bind(&id).bind(&session.user.id).execute(&mut *tx).await?;
+    auth_service::insert_audit(&mut tx, Some(&session.user.id), None, "repair.create", "repair_order", Some(&id), "success", None).await?;
+    let row = sqlx::query(&format!("{REPAIR_SELECT} WHERE r.id = ?")).bind(&id).fetch_one(&mut *tx).await?;
+    let repair = repair_from_row(row)?;
+    tx.commit().await?;
+    Ok(repair)
+}
+
+#[tauri::command]
+pub async fn update_repair_details(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    input: UpdateRepairDetailsInput,
+) -> Result<RepairOrderRecord, AppError> {
+    if input.repair_order_id.len() != 36 || input.expected_version < 1
+        || input.diagnosis.as_deref().is_some_and(|v| v.len() > 4000)
+        || input.repair_notes.as_deref().is_some_and(|v| v.len() > 4000)
+        || input.estimated_cost_minor.is_some_and(|v| v < 0)
+        || input.final_cost_minor.is_some_and(|v| v < 0)
+    { return Err(AppError::invalid_input()); }
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::require_permission(operation.connection(), &token, "repairs.manage")
+        .await.map_err(AppError::from_auth)?;
+    let mut tx = operation.connection().begin().await?;
+    let result = sqlx::query("UPDATE repair_orders SET diagnosis = ?, repair_notes = ?, estimated_cost_minor = ?, final_cost_minor = ?, updated_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), version = version + 1 WHERE id = ? AND version = ? AND status NOT IN ('delivered', 'cancelled')")
+        .bind(input.diagnosis.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(input.repair_notes.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(input.estimated_cost_minor).bind(input.final_cost_minor)
+        .bind(&input.repair_order_id).bind(input.expected_version).execute(&mut *tx).await?;
+    if result.rows_affected() != 1 { tx.rollback().await?; return Err(AppError::invalid_input()); }
+    auth_service::insert_audit(&mut tx, Some(&session.user.id), None, "repair.details.update", "repair_order", Some(&input.repair_order_id), "success", None).await?;
+    let row = sqlx::query(&format!("{REPAIR_SELECT} WHERE r.id = ?")).bind(&input.repair_order_id).fetch_one(&mut *tx).await?;
+    let repair = repair_from_row(row)?;
+    tx.commit().await?;
+    Ok(repair)
+}
+
+fn valid_repair_status(status: &str) -> bool {
+    matches!(status, "received" | "diagnosing" | "waiting_approval" | "waiting_parts" | "in_repair" | "ready" | "delivered" | "cancelled")
+}
+
+fn allowed_repair_transition(previous: &str, next: &str) -> bool {
+    match previous {
+        "received" => matches!(next, "diagnosing" | "waiting_approval" | "cancelled"),
+        "diagnosing" => matches!(next, "waiting_approval" | "waiting_parts" | "in_repair" | "cancelled"),
+        "waiting_approval" => matches!(next, "waiting_parts" | "in_repair" | "cancelled"),
+        "waiting_parts" => matches!(next, "in_repair" | "cancelled"),
+        "in_repair" => matches!(next, "waiting_parts" | "ready" | "cancelled"),
+        "ready" => matches!(next, "in_repair" | "delivered"),
+        _ => false,
+    }
+}
+
+#[tauri::command]
+pub async fn transition_repair_status(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    repair_order_id: String,
+    expected_version: i64,
+    new_status: String,
+    note: Option<String>,
+) -> Result<RepairOrderRecord, AppError> {
+    if repair_order_id.len() != 36 || expected_version < 1 || !valid_repair_status(&new_status)
+        || note.as_deref().is_some_and(|v| v.len() > 1000)
+    { return Err(AppError::invalid_input()); }
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::require_permission(operation.connection(), &token, "repairs.manage")
+        .await.map_err(AppError::from_auth)?;
+    let mut tx = operation.connection().begin().await?;
+    let current: String = sqlx::query_scalar("SELECT status FROM repair_orders WHERE id = ? AND version = ?")
+        .bind(&repair_order_id).bind(expected_version).fetch_optional(&mut *tx).await?
+        .ok_or_else(AppError::invalid_input)?;
+    if !allowed_repair_transition(&current, &new_status) {
+        tx.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
+    let result = sqlx::query("UPDATE repair_orders SET status = ?, completed_at_utc = CASE WHEN ? = 'ready' THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHEN ? = 'in_repair' THEN NULL ELSE completed_at_utc END, delivered_at_utc = CASE WHEN ? = 'delivered' THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE delivered_at_utc END, updated_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), version = version + 1 WHERE id = ? AND version = ?")
+        .bind(&new_status).bind(&new_status).bind(&new_status).bind(&new_status)
+        .bind(&repair_order_id).bind(expected_version).execute(&mut *tx).await?;
+    if result.rows_affected() != 1 { tx.rollback().await?; return Err(AppError::invalid_input()); }
+    let history_id = new_customer_id()?;
+    sqlx::query("INSERT INTO repair_order_status_history (id, repair_order_id, previous_status, new_status, note, changed_by_user_id) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(history_id).bind(&repair_order_id).bind(&current).bind(&new_status)
+        .bind(note.as_deref().map(str::trim).filter(|v| !v.is_empty())).bind(&session.user.id)
+        .execute(&mut *tx).await?;
+    auth_service::insert_audit(&mut tx, Some(&session.user.id), None, "repair.status.transition", "repair_order", Some(&repair_order_id), "success", None).await?;
+    let row = sqlx::query(&format!("{REPAIR_SELECT} WHERE r.id = ?")).bind(&repair_order_id).fetch_one(&mut *tx).await?;
+    let repair = repair_from_row(row)?;
+    tx.commit().await?;
+    Ok(repair)
+}
