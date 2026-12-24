@@ -428,20 +428,20 @@ fn purchasing_receipts_reject_over_receipt_and_posted_edits() {
     run(async {
         let pool = migrated_pool().await;
         sqlx::query("INSERT INTO suppliers (id, supplier_code, name) VALUES (?, ?, ?)")
-        .bind("00000000-0000-4000-8000-000000000601")
-        .bind("SUP-1")
-        .bind("Test Supplier")
-        .execute(&pool)
-        .await
-        .unwrap();
+            .bind("00000000-0000-4000-8000-000000000601")
+            .bind("SUP-1")
+            .bind("Test Supplier")
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::query("INSERT INTO inventory_items (id, sku, name, category) VALUES (?, ?, ?, ?)")
-        .bind("00000000-0000-4000-8000-000000000602")
-        .bind("SKU-1")
-        .bind("Test Cable")
-        .bind("Cables")
-        .execute(&pool)
-        .await
-        .unwrap();
+            .bind("00000000-0000-4000-8000-000000000602")
+            .bind("SKU-1")
+            .bind("Test Cable")
+            .bind("Cables")
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::query(
             "INSERT INTO purchase_orders (id, po_number, supplier_id, status) VALUES (?, ?, ?, 'ordered')",
         )
