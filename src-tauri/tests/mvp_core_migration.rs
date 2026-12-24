@@ -420,3 +420,125 @@ fn customer_versioning_archival_and_audit_are_transactional() {
         pool.close().await;
     });
 }
+
+
+#[test]
+fn purchasing_receipts_reject_over_receipt_and_posted_edits() {
+    run(async {
+        let pool = migrated_pool().await;
+        sqlx::query(
+            "INSERT INTO suppliers (id, supplier_code, name) VALUES (?, ?, ?)",
+        )
+        .bind("00000000-0000-4000-8000-000000000601")
+        .bind("SUP-1")
+        .bind("Test Supplier")
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO inventory_items (id, sku, name, category) VALUES (?, ?, ?, ?)",
+        )
+        .bind("00000000-0000-4000-8000-000000000602")
+        .bind("SKU-1")
+        .bind("Test Cable")
+        .bind("Cables")
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO purchase_orders (id, po_number, supplier_id, status) VALUES (?, ?, ?, 'ordered')",
+        )
+        .bind("00000000-0000-4000-8000-000000000603")
+        .bind("PO-1")
+        .bind("00000000-0000-4000-8000-000000000601")
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO purchase_order_lines (id, purchase_order_id, inventory_item_id, sku_snapshot, name_snapshot, unit_cost_minor, ordered_quantity) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind("00000000-0000-4000-8000-000000000604")
+        .bind("00000000-0000-4000-8000-000000000603")
+        .bind("00000000-0000-4000-8000-000000000602")
+        .bind("SKU-1")
+        .bind("Test Cable")
+        .bind(100_i64)
+        .bind(10_i64)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO purchase_receipts (id, receipt_number, purchase_order_id) VALUES (?, ?, ?)",
+        )
+        .bind("00000000-0000-4000-8000-000000000605")
+        .bind("GRN-1")
+        .bind("00000000-0000-4000-8000-000000000603")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let over_receipt = sqlx::query(
+            "INSERT INTO purchase_receipt_lines (id, receipt_id, purchase_order_line_id, received_quantity, unit_cost_minor) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind("00000000-0000-4000-8000-000000000606")
+        .bind("00000000-0000-4000-8000-000000000605")
+        .bind("00000000-0000-4000-8000-000000000604")
+        .bind(11_i64)
+        .bind(100_i64)
+        .execute(&pool)
+        .await;
+        assert!(over_receipt.is_err());
+
+        sqlx::query(
+            "INSERT INTO purchase_receipt_lines (id, receipt_id, purchase_order_line_id, received_quantity, unit_cost_minor) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind("00000000-0000-4000-8000-000000000607")
+        .bind("00000000-0000-4000-8000-000000000605")
+        .bind("00000000-0000-4000-8000-000000000604")
+        .bind(4_i64)
+        .bind(100_i64)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE purchase_receipts SET status = 'posted' WHERE id = ?")
+            .bind("00000000-0000-4000-8000-000000000605")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let edit_line = sqlx::query(
+            "UPDATE purchase_receipt_lines SET received_quantity = 3 WHERE id = ?",
+        )
+        .bind("00000000-0000-4000-8000-000000000607")
+        .execute(&pool)
+        .await;
+        assert!(edit_line.is_err());
+        let edit_header = sqlx::query(
+            "UPDATE purchase_receipts SET notes = 'rewritten' WHERE id = ?",
+        )
+        .bind("00000000-0000-4000-8000-000000000605")
+        .execute(&pool)
+        .await;
+        assert!(edit_header.is_err());
+
+        let advance_received = sqlx::query(
+            "UPDATE purchase_order_lines SET received_quantity = 4 WHERE id = ?",
+        )
+        .bind("00000000-0000-4000-8000-000000000604")
+        .execute(&pool)
+        .await;
+        assert!(
+            advance_received.is_ok(),
+            "receipt posting must be allowed to advance the received quantity"
+        );
+        let rewrite_snapshot = sqlx::query(
+            "UPDATE purchase_order_lines SET unit_cost_minor = 125 WHERE id = ?",
+        )
+        .bind("00000000-0000-4000-8000-000000000604")
+        .execute(&pool)
+        .await;
+        assert!(rewrite_snapshot.is_err());
+
+        pool.close().await;
+    });
+}
