@@ -341,7 +341,6 @@ pub async fn create_automatic_backup(
     }
 }
 
-
 /// Returns the configured external automatic-backup directory for an authorized user.
 #[tauri::command]
 pub async fn get_automatic_backup_external_directory(
@@ -349,15 +348,24 @@ pub async fn get_automatic_backup_external_directory(
     token: String,
 ) -> Result<Option<String>, AppError> {
     let token = Zeroizing::new(token);
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
     let session = auth_service::validate_session(operation.connection(), &token)
         .await
         .map_err(AppError::from_auth)?;
-    if !session.user.is_super_admin && !session.permissions.iter().any(|permission| permission == "backup.manage") {
+    if !session.user.is_super_admin
+        && !session
+            .permissions
+            .iter()
+            .any(|permission| permission == "backup.manage")
+    {
         return Err(AppError::permission_denied());
     }
-    let app_data_dir = database.database_path().parent()
+    let app_data_dir = database
+        .database_path()
+        .parent()
         .ok_or_else(AppError::backup_failed)?;
     backup_automation::external_directory(app_data_dir)
         .map(|path| path.map(|value| value.to_string_lossy().into_owned()))
@@ -395,7 +403,8 @@ pub async fn set_automatic_backup_external_directory(
                 &session.user.id,
                 "backup.automatic.external_directory.configure",
                 "success",
-            ).await?;
+            )
+            .await?;
             Ok(path.map(|value| value.to_string_lossy().into_owned()))
         }
         Err(error) => {
@@ -405,7 +414,8 @@ pub async fn set_automatic_backup_external_directory(
                 &session.user.id,
                 "backup.automatic.external_directory.configure",
                 "failure",
-            ).await;
+            )
+            .await;
             Err(AppError::backup_failed())
         }
     }
