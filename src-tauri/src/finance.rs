@@ -302,7 +302,10 @@ pub async fn get_open_cash_register(startup:State<'_,AppStartupState>,token:Stri
  let token=Zeroizing::new(token);let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;
  auth_service::require_permission(op.connection(),&token,"cash.read").await.map_err(AppError::from_auth)?;
  let row=sqlx::query("SELECT s.id,s.opened_at_utc,s.opening_cash_minor,s.status,s.version,s.opening_cash_minor+COALESCE(SUM(CASE WHEN t.transaction_type='cash_in' THEN t.amount_minor WHEN t.transaction_type='cash_out' THEN -t.amount_minor ELSE 0 END),0) AS expected FROM cash_register_sessions s LEFT JOIN cash_register_transactions t ON t.session_id=s.id WHERE s.register_code='main' AND s.status='open' GROUP BY s.id").fetch_optional(op.connection()).await?;
- row.map(|r|Ok(CashSessionRecord{id:r.try_get("id")?,opened_at_utc:r.try_get("opened_at_utc")?,opening_cash_minor:r.try_get("opening_cash_minor")?,expected_cash_minor:r.try_get("expected")?,version:r.try_get("version")?,status:r.try_get("status")?})).transpose().map_err(AppError::from)
+ match row {
+  Some(r) => Ok(Some(CashSessionRecord{id:r.try_get("id")?,opened_at_utc:r.try_get("opened_at_utc")?,opening_cash_minor:r.try_get("opening_cash_minor")?,expected_cash_minor:r.try_get("expected")?,version:r.try_get("version")?,status:r.try_get("status")?})),
+  None => Ok(None),
+ }
 }
 #[tauri::command]
 pub async fn close_cash_register(startup:State<'_,AppStartupState>,token:String,session_id:String,expected_version:i64,actual_cash_minor:i64)->Result<i64,AppError>{
