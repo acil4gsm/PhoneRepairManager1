@@ -706,7 +706,8 @@ mod tests {
 
     #[test]
     fn unavailable_external_destination_does_not_remove_internal_archive() {
-        let root = std::env::temp_dir().join(format!("prm-auto-unavailable-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("prm-auto-unavailable-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let source = root.join("source.prmbak");
