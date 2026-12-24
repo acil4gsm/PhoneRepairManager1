@@ -250,6 +250,8 @@ const fr: Record<keyof typeof en, string> = {
   'purchasing.postReturn': 'Valider le retour',
   'purchasing.noReturns': 'Aucun retour fournisseur pour le moment.',
   'purchasing.editOrder': 'Modifier le brouillon de commande',
+  'purchasing.postDraft': 'Valider le brouillon',
+  'purchasing.cancelDraft': 'Annuler le brouillon',
 }
 
 export default fr
