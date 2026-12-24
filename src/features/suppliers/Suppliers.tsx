@@ -52,6 +52,7 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
   const [supplierPhone, setSupplierPhone] = useState('')
   const [supplierEmail, setSupplierEmail] = useState('')
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null)
+  const [editingOrder, setEditingOrder] = useState<PurchaseOrder | null>(null)
   const [poNumber, setPoNumber] = useState('')
   const [poSupplierId, setPoSupplierId] = useState('')
   const [poLines, setPoLines] = useState<DraftLine[]>([{ inventory_item_id: '', ordered_quantity: '1', unit_cost: '' }])
@@ -136,11 +137,28 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
     }
     setBusy(true); setError(null)
     try {
-      await invoke('create_purchase_order', { token, input: { po_number: poNumber.trim(), supplier_id: poSupplierId, notes: null, lines } })
-      setPoNumber(''); setPoLines([{ inventory_item_id: '', ordered_quantity: '1', unit_cost: '' }])
+      const input = { po_number: poNumber.trim(), supplier_id: poSupplierId, notes: editingOrder?.notes ?? null, lines }
+      if (editingOrder) {
+        await invoke('update_purchase_order', { token, input: { purchase_order_id: editingOrder.id, expected_version: editingOrder.version, ...input } })
+      } else {
+        await invoke('create_purchase_order', { token, input })
+      }
+      setEditingOrder(null); setPoNumber(''); setPoSupplierId('')
+      setPoLines([{ inventory_item_id: '', ordered_quantity: '1', unit_cost: '' }])
       await refresh()
     } catch { setError(t('purchasing.error')) }
     finally { setBusy(false) }
+  }
+
+  function editOrder(order: PurchaseOrder) {
+    setEditingOrder(order)
+    setPoNumber(order.po_number)
+    setPoSupplierId(order.supplier_id)
+    setPoLines(order.lines.map(line => ({
+      inventory_item_id: line.inventory_item_id,
+      ordered_quantity: String(line.ordered_quantity),
+      unit_cost: formatMinorUnits(line.unit_cost_minor),
+    })))
   }
 
   async function placeOrder(order: PurchaseOrder) {
@@ -252,7 +270,7 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
         </section>
 
         <section className="rounded-2xl border p-4 sm:p-5" style={{ background: colors.surface, borderColor: colors.border }}>
-          <h3 className="mb-4 font-bold">{t('purchasing.newOrder')}</h3>
+          <h3 className="mb-4 font-bold">{t(editingOrder ? 'purchasing.editOrder' : 'purchasing.newOrder')}</h3>
           {canManage ? <form onSubmit={createOrder} className="grid gap-3">
             <input required maxLength={40} value={poNumber} onChange={e => setPoNumber(e.target.value)} placeholder={t('purchasing.poNumber')} className="rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }} />
             <select required value={poSupplierId} onChange={e => setPoSupplierId(e.target.value)} className="rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }}>
@@ -266,7 +284,7 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
               <input required inputMode="decimal" value={line.unit_cost} onChange={e => setPoLines(rows => rows.map((row,i) => i === index ? { ...row, unit_cost: e.target.value } : row))} placeholder={t('purchasing.unitCost')} className="min-w-0 rounded-lg border bg-transparent px-2 py-2 text-sm" style={{ borderColor: colors.border }} />
               {poLines.length > 1 && <button type="button" onClick={() => setPoLines(rows => rows.filter((_,i) => i !== index))} aria-label={t('purchasing.removeLine')} className="rounded-lg border p-2" style={{ borderColor: colors.border }}><X size={15} /></button>}
             </div>)}
-            <div className="flex flex-wrap gap-2"><button type="button" onClick={addOrderLine} className="inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm" style={{ borderColor: colors.border }}><Plus size={15} />{t('purchasing.addLine')}</button><button disabled={busy || suppliers.length === 0 || items.length === 0} className="rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" style={{ background: theme.primary }}>{t('purchasing.createOrder')}</button></div>
+            <div className="flex flex-wrap gap-2"><button type="button" onClick={addOrderLine} className="inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm" style={{ borderColor: colors.border }}><Plus size={15} />{t('purchasing.addLine')}</button><button disabled={busy || suppliers.length === 0 || items.length === 0} className="rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" style={{ background: theme.primary }}>{t(editingOrder ? 'purchasing.save' : 'purchasing.createOrder')}</button></div>
           </form> : <p className="text-sm" style={{ color: colors.muted }}>{t('purchasing.managePermissionRequired')}</p>}
         </section>
       </div>
@@ -287,7 +305,7 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
         {orders.length === 0 && <p className="py-4 text-sm" style={{ color: colors.muted }}>{t('purchasing.noOrders')}</p>}
         <div className="space-y-3">{orders.map(order => <article key={order.id} className="rounded-xl border p-4" style={{ borderColor: colors.border }}>
           <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-bold">{order.po_number} · {order.supplier_name}</p><p className="mt-1 text-xs" style={{ color: colors.muted }}>{statusLabel(order.status)}</p></div>
-            <div className="flex flex-wrap gap-2">{canManage && order.status === 'draft' && <button type="button" onClick={() => void placeOrder(order)} disabled={busy} className="rounded-lg border px-3 py-1.5 text-xs" style={{ borderColor: colors.border }}>{t('purchasing.placeOrder')}</button>}
+            <div className="flex flex-wrap gap-2">{canManage && order.status === 'draft' && <><button type="button" onClick={() => editOrder(order)} disabled={busy} className="rounded-lg border px-3 py-1.5 text-xs" style={{ borderColor: colors.border }}>{t('purchasing.edit')}</button><button type="button" onClick={() => void placeOrder(order)} disabled={busy} className="rounded-lg border px-3 py-1.5 text-xs" style={{ borderColor: colors.border }}>{t('purchasing.placeOrder')}</button><button type="button" onClick={() => void cancelOrder(order)} disabled={busy} className="rounded-lg border px-3 py-1.5 text-xs" style={{ borderColor: colors.border }}>{t('purchasing.cancelOrder')}</button></>}
               {canManage && ['ordered','partially_received'].includes(order.status) && <><button type="button" onClick={() => void openReceiving(order)} disabled={busy} className="rounded-lg px-3 py-1.5 text-xs font-semibold text-white" style={{ background: theme.primary }}>{t('purchasing.receive')}</button><button type="button" onClick={() => void cancelOrder(order)} disabled={busy} className="rounded-lg border px-3 py-1.5 text-xs" style={{ borderColor: colors.border }}>{t('purchasing.cancelOrder')}</button></>}</div>
           </div>
           <div className="mt-3 divide-y" style={{ borderColor: colors.border }}>{order.lines.map(line => <div key={line.id} className="flex flex-wrap justify-between gap-2 py-2 text-sm"><span>{line.sku_snapshot} · {line.name_snapshot}</span><span>{line.received_quantity} / {line.ordered_quantity}</span></div>)}</div>
