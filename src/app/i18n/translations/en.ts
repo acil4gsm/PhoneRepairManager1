@@ -204,6 +204,7 @@ const en = {
   'common.cancel': 'Cancel',
   'common.close': 'Close',
   'purchasing.description': 'Manage suppliers, purchase orders and partial stock receipts.',
+  'purchasing.searchSuppliers': 'Search suppliers by name, code or phone.',
   'purchasing.suppliers': 'Suppliers',
   'purchasing.supplierCode': 'Supplier code',
   'purchasing.supplierName': 'Supplier name',
