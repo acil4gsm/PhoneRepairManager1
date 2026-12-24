@@ -406,3 +406,133 @@ pub async fn cancel_purchase_receipt(startup:State<'_,AppStartupState>,token:Str
  auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.receipt.cancel","purchase_receipt",Some(&receipt_id),"success",None).await?;
  let record=load_receipt(&mut *tx,&receipt_id).await?;tx.commit().await?;Ok(record)
 }
+
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdatePurchaseReceiptInput {
+    pub receipt_id: String,
+    pub expected_version: i64,
+    pub notes: Option<String>,
+    pub lines: Vec<PurchaseReceiptLineInput>,
+}
+
+#[tauri::command]
+pub async fn update_purchase_receipt(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    input: UpdatePurchaseReceiptInput,
+) -> Result<PurchaseReceiptRecord, AppError> {
+    if input.receipt_id.len() != 36
+        || input.expected_version < 1
+        || input.lines.is_empty()
+        || input.lines.len() > 200
+        || input.notes.as_deref().is_some_and(|value| value.len() > 2000)
+    {
+        return Err(AppError::invalid_input());
+    }
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::require_permission(
+        operation.connection(),
+        &token,
+        "purchasing.manage",
+    )
+    .await
+    .map_err(AppError::from_auth)?;
+    let mut tx = operation.connection().begin().await?;
+    let current = sqlx::query(
+        "SELECT status, version FROM purchase_receipts WHERE id = ?",
+    )
+    .bind(&input.receipt_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let status: String = current.try_get("status")?;
+    let version: i64 = current.try_get("version")?;
+    if status != "draft" || version != input.expected_version {
+        tx.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
+    sqlx::query("UPDATE purchase_receipts SET notes = ?, version = version + 1 WHERE id = ? AND status = 'draft' AND version = ?")
+        .bind(input.notes.as_deref())
+        .bind(&input.receipt_id)
+        .bind(input.expected_version)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM purchase_receipt_lines WHERE receipt_id = ?")
+        .bind(&input.receipt_id)
+        .execute(&mut *tx)
+        .await?;
+    for line in &input.lines {
+        if line.purchase_order_line_id.len() != 36
+            || line.received_quantity < 1
+            || line.unit_cost_minor < 0
+        {
+            tx.rollback().await?;
+            return Err(AppError::invalid_input());
+        }
+        let id = new_id()?;
+        sqlx::query("INSERT INTO purchase_receipt_lines (id, receipt_id, purchase_order_line_id, received_quantity, unit_cost_minor) VALUES (?, ?, ?, ?, ?)")
+            .bind(id)
+            .bind(&input.receipt_id)
+            .bind(&line.purchase_order_line_id)
+            .bind(line.received_quantity)
+            .bind(line.unit_cost_minor)
+            .execute(&mut *tx)
+            .await?;
+    }
+    auth_service::insert_audit(
+        &mut tx,
+        Some(&session.user.id),
+        None,
+        "purchasing.receipt.update",
+        "purchase_receipt",
+        Some(&input.receipt_id),
+        "success",
+        None,
+    )
+    .await?;
+    let record = load_receipt(&mut *tx, &input.receipt_id).await?;
+    tx.commit().await?;
+    Ok(record)
+}
+
+#[tauri::command]
+pub async fn list_purchase_receipts(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    purchase_order_id: Option<String>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<PurchaseReceiptRecord>, AppError> {
+    if !(1..=100).contains(&limit)
+        || offset < 0
+        || purchase_order_id.as_ref().is_some_and(|value| value.len() != 36)
+    {
+        return Err(AppError::invalid_input());
+    }
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    auth_service::require_permission(
+        operation.connection(),
+        &token,
+        "purchasing.read",
+    )
+    .await
+    .map_err(AppError::from_auth)?;
+    let ids = sqlx::query_scalar::<_, String>(
+        "SELECT id FROM purchase_receipts WHERE (? IS NULL OR purchase_order_id = ?) ORDER BY created_at_utc DESC, id DESC LIMIT ? OFFSET ?",
+    )
+    .bind(purchase_order_id.as_deref())
+    .bind(purchase_order_id.as_deref())
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(operation.connection())
+    .await?;
+    let mut records = Vec::with_capacity(ids.len());
+    for id in ids {
+        records.push(load_receipt(operation.connection(), &id).await?);
+    }
+    Ok(records)
+}
