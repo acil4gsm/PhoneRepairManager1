@@ -49,7 +49,18 @@ export default function Employees({ token, canRead, canManage, canManageRoles, c
     }
   }, [token, t])
 
-  useEffect(() => { void refresh() }, [refresh, t])
+  useEffect(() => {
+    if (!token || !isTauri()) return
+    let active = true
+    void invoke<Employee[]>('list_employees', { token, limit: 100, offset: 0 })
+      .then(result => {
+        if (active) setEmployees(result)
+      })
+      .catch(() => {
+        if (active) setError(t('employees.error'))
+      })
+    return () => { active = false }
+  }, [token, t])
 
   async function handleRefresh() {
     setLoading(true)
