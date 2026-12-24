@@ -523,7 +523,7 @@ mod tests {
         let destination = root.join("destination.prmbak");
         fs::write(&source, b"verified-source").unwrap();
         fs::write(&destination, b"existing-good-copy").unwrap();
-        assert!(!copy_archive_atomically(&source, &destination).unwrap());
+        assert!(copy_archive_atomically(&source, &destination).is_err());
         assert_eq!(fs::read(destination).unwrap(), b"existing-good-copy");
         let _ = fs::remove_dir_all(root);
     }
@@ -545,21 +545,23 @@ mod tests {
     #[test]
     fn external_directory_configuration_is_persisted_and_clearable() {
         let root = std::env::temp_dir().join(format!("prm-auto-config-{}", std::process::id()));
+        let app_data = root.join("app-data");
         let external = root.join("external");
         let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&app_data).unwrap();
         fs::create_dir_all(&external).unwrap();
-        let saved = set_external_directory(&root, Some(&external)).unwrap();
+        let saved = set_external_directory(&app_data, Some(&external)).unwrap();
         assert_eq!(saved, Some(fs::canonicalize(&external).unwrap()));
-        assert_eq!(external_directory(&root).unwrap(), saved);
-        assert_eq!(set_external_directory(&root, None).unwrap(), None);
-        assert_eq!(external_directory(&root).unwrap(), None);
+        assert_eq!(external_directory(&app_data).unwrap(), saved);
+        assert_eq!(set_external_directory(&app_data, None).unwrap(), None);
+        assert_eq!(external_directory(&app_data).unwrap(), None);
         let _ = fs::remove_dir_all(root);
     }
 
     #[test]
     fn catch_up_gate_waits_until_local_two_am() {
-        let before = LocalDateTime { year: 2026, month: 12, day: 24, hour: 1, minute: 59, second: 59 };
-        let after = LocalDateTime { hour: 2, minute: 0, second: 0, ..before };
+        let before = LocalDateTime { year: 2026, month: 12, day: 24, hour: 1 };
+        let after = LocalDateTime { hour: 2, ..before };
         assert!(before.hour < SCHEDULE_HOUR);
         assert!(after.hour >= SCHEDULE_HOUR);
     }
