@@ -1,5 +1,5 @@
 use serde::Serialize;
-use sqlx::Row;
+use sqlx::{Connection, Row};
 use std::path::PathBuf;
 use tauri::State;
 use zeroize::Zeroizing;
@@ -140,6 +140,234 @@ pub async fn get_current_session(
     auth_service::validate_session(operation.connection(), &token)
         .await
         .map_err(AppError::from_auth)
+}
+
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CustomerRecord {
+    pub id: String,
+    pub customer_number: String,
+    pub full_name: String,
+    pub phone: String,
+    pub email: Option<String>,
+    pub address: Option<String>,
+    pub notes: Option<String>,
+    pub is_archived: bool,
+    pub created_at_utc: String,
+    pub updated_at_utc: String,
+    pub version: i64,
+}
+
+fn customer_from_row(row: sqlx::sqlite::SqliteRow) -> Result<CustomerRecord, sqlx::Error> {
+    Ok(CustomerRecord {
+        id: row.try_get("id")?,
+        customer_number: row.try_get("customer_number")?,
+        full_name: row.try_get("full_name")?,
+        phone: row.try_get("phone")?,
+        email: row.try_get("email")?,
+        address: row.try_get("address")?,
+        notes: row.try_get("notes")?,
+        is_archived: row.try_get::<i64, _>("is_archived")? == 1,
+        created_at_utc: row.try_get("created_at_utc")?,
+        updated_at_utc: row.try_get("updated_at_utc")?,
+        version: row.try_get("version")?,
+    })
+}
+
+fn validate_customer_fields(
+    customer_number: &str,
+    full_name: &str,
+    phone: &str,
+    email: Option<&str>,
+    address: Option<&str>,
+    notes: Option<&str>,
+) -> Result<(), AppError> {
+    let optional_valid = |value: Option<&str>, max: usize| {
+        value.is_none_or(|item| item.trim().is_empty() || item.len() <= max)
+    };
+    if !(1..=32).contains(&customer_number.trim().len())
+        || !(1..=160).contains(&full_name.trim().len())
+        || !(3..=40).contains(&phone.trim().len())
+        || !optional_valid(email, 254)
+        || !optional_valid(address, 500)
+        || !optional_valid(notes, 2000)
+        || email.is_some_and(|value| !value.trim().is_empty() && !value.contains('@'))
+    {
+        return Err(AppError::invalid_input());
+    }
+    Ok(())
+}
+
+fn new_customer_id() -> Result<String, AppError> {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| AppError::internal())?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Ok(format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+    ))
+}
+
+/// List customers. Archived records are excluded unless explicitly requested.
+#[tauri::command]
+pub async fn list_customers(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    include_archived: bool,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<CustomerRecord>, AppError> {
+    let token = Zeroizing::new(token);
+    if !(1..=100).contains(&limit) || offset < 0 {
+        return Err(AppError::invalid_input());
+    }
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    auth_service::require_permission(operation.connection(), &token, "customers.read")
+        .await.map_err(AppError::from_auth)?;
+    let rows = sqlx::query(
+        "SELECT id, customer_number, full_name, phone, email, address, notes, is_archived, created_at_utc, updated_at_utc, version FROM customers WHERE (? = 1 OR is_archived = 0) ORDER BY full_name COLLATE NOCASE, customer_number LIMIT ? OFFSET ?",
+    )
+    .bind(if include_archived { 1_i64 } else { 0_i64 })
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(operation.connection()).await?;
+    rows.into_iter().map(customer_from_row).collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+}
+
+/// Retrieve one customer by its stable ID.
+#[tauri::command]
+pub async fn get_customer(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    customer_id: String,
+) -> Result<CustomerRecord, AppError> {
+    let token = Zeroizing::new(token);
+    if customer_id.len() != 36 { return Err(AppError::invalid_input()); }
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    auth_service::require_permission(operation.connection(), &token, "customers.read")
+        .await.map_err(AppError::from_auth)?;
+    let row = sqlx::query(
+        "SELECT id, customer_number, full_name, phone, email, address, notes, is_archived, created_at_utc, updated_at_utc, version FROM customers WHERE id = ?",
+    )
+    .bind(&customer_id).fetch_optional(operation.connection()).await?
+    .ok_or_else(AppError::invalid_input)?;
+    customer_from_row(row).map_err(AppError::from)
+}
+
+/// Create a customer and its audit event atomically.
+#[tauri::command]
+pub async fn create_customer(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    customer_number: String,
+    full_name: String,
+    phone: String,
+    email: Option<String>,
+    address: Option<String>,
+    notes: Option<String>,
+) -> Result<CustomerRecord, AppError> {
+    let token = Zeroizing::new(token);
+    validate_customer_fields(&customer_number, &full_name, &phone, email.as_deref(), address.as_deref(), notes.as_deref())?;
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::require_permission(operation.connection(), &token, "customers.write")
+        .await.map_err(AppError::from_auth)?;
+    let id = new_customer_id()?;
+    let mut transaction = operation.connection().begin().await?;
+    sqlx::query(
+        "INSERT INTO customers (id, customer_number, full_name, phone, email, address, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id).bind(customer_number.trim()).bind(full_name.trim()).bind(phone.trim())
+    .bind(email.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+    .bind(address.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+    .bind(notes.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+    .execute(&mut *transaction).await?;
+    auth_service::insert_audit(&mut transaction, Some(&session.user.id), None, "customer.create", "customer", Some(&id), "success", None).await?;
+    let row = sqlx::query(
+        "SELECT id, customer_number, full_name, phone, email, address, notes, is_archived, created_at_utc, updated_at_utc, version FROM customers WHERE id = ?",
+    )
+    .bind(&id).fetch_one(&mut *transaction).await?;
+    let customer = customer_from_row(row)?;
+    transaction.commit().await?;
+    Ok(customer)
+}
+
+/// Update a customer using optimistic concurrency; stale edits are rejected.
+#[tauri::command]
+pub async fn update_customer(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    customer_id: String,
+    expected_version: i64,
+    customer_number: String,
+    full_name: String,
+    phone: String,
+    email: Option<String>,
+    address: Option<String>,
+    notes: Option<String>,
+) -> Result<CustomerRecord, AppError> {
+    let token = Zeroizing::new(token);
+    if customer_id.len() != 36 || expected_version < 1 { return Err(AppError::invalid_input()); }
+    validate_customer_fields(&customer_number, &full_name, &phone, email.as_deref(), address.as_deref(), notes.as_deref())?;
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::require_permission(operation.connection(), &token, "customers.write")
+        .await.map_err(AppError::from_auth)?;
+    let mut transaction = operation.connection().begin().await?;
+    let result = sqlx::query(
+        "UPDATE customers SET customer_number = ?, full_name = ?, phone = ?, email = ?, address = ?, notes = ?, updated_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), version = version + 1 WHERE id = ? AND version = ? AND is_archived = 0",
+    )
+    .bind(customer_number.trim()).bind(full_name.trim()).bind(phone.trim())
+    .bind(email.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+    .bind(address.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+    .bind(notes.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+    .bind(&customer_id).bind(expected_version)
+    .execute(&mut *transaction).await?;
+    if result.rows_affected() != 1 {
+        transaction.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
+    auth_service::insert_audit(&mut transaction, Some(&session.user.id), None, "customer.update", "customer", Some(&customer_id), "success", None).await?;
+    let row = sqlx::query(
+        "SELECT id, customer_number, full_name, phone, email, address, notes, is_archived, created_at_utc, updated_at_utc, version FROM customers WHERE id = ?",
+    )
+    .bind(&customer_id).fetch_one(&mut *transaction).await?;
+    let customer = customer_from_row(row)?;
+    transaction.commit().await?;
+    Ok(customer)
+}
+
+/// Archive a customer without deleting historical repair/customer relationships.
+#[tauri::command]
+pub async fn archive_customer(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    customer_id: String,
+    expected_version: i64,
+) -> Result<(), AppError> {
+    let token = Zeroizing::new(token);
+    if customer_id.len() != 36 || expected_version < 1 { return Err(AppError::invalid_input()); }
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::require_permission(operation.connection(), &token, "customers.write")
+        .await.map_err(AppError::from_auth)?;
+    let mut transaction = operation.connection().begin().await?;
+    let result = sqlx::query(
+        "UPDATE customers SET is_archived = 1, updated_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), version = version + 1 WHERE id = ? AND version = ? AND is_archived = 0",
+    )
+    .bind(&customer_id).bind(expected_version)
+    .execute(&mut *transaction).await?;
+    if result.rows_affected() != 1 {
+        transaction.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
+    auth_service::insert_audit(&mut transaction, Some(&session.user.id), None, "customer.archive", "customer", Some(&customer_id), "success", None).await?;
+    transaction.commit().await?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
