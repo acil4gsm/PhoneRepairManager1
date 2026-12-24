@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatMinorUnits, parseMinorUnits } from '../src/features/inventory/money.ts';
+import { formatCurrencyMinorUnits, formatMinorUnits, parseMinorUnits } from '../src/features/inventory/money.ts';
 
 test('parses decimal prices into exact minor units', () => {
   assert.equal(parseMinorUnits('12'), 1200);
@@ -22,4 +22,16 @@ test('rejects invalid, negative, over-precise and unsafe prices', () => {
   }
   assert.throws(() => formatMinorUnits(-1), RangeError);
   assert.throws(() => formatMinorUnits(Number.MAX_SAFE_INTEGER + 1), RangeError);
+});
+
+test('formats currency using exact fractional minor units at the safe-integer limit', () => {
+  const parts = new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'DZD',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).formatToParts(BigInt(Number.MAX_SAFE_INTEGER) / 100n);
+  const rendered = formatCurrencyMinorUnits(Number.MAX_SAFE_INTEGER, 'en-US', 'DZD');
+  assert.equal(rendered, parts.map(part => part.type === 'fraction' ? '91' : part.value).join(''));
+  assert.throws(() => formatCurrencyMinorUnits(-1, 'en-US', 'DZD'), RangeError);
 });
