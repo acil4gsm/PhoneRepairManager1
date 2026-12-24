@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use tauri::State;
 use zeroize::Zeroizing;
 
+use crate::auth::hash_password;
+
 use crate::{
     app_error::AppError,
     auth_service::{self, AuthenticatedSession, SessionContext},
@@ -2783,4 +2785,216 @@ mod inventory_command_tests {
             }
         });
     }
+}
+
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EmployeeRecord {
+    pub id: String,
+    pub username: String,
+    pub display_name: String,
+    pub is_active: bool,
+    pub is_super_admin: bool,
+    pub last_login_at_utc: Option<String>,
+    pub created_at_utc: String,
+    pub version: i64,
+    pub roles: Vec<String>,
+}
+
+fn normalize_employee_username(value: &str) -> Option<(String, String)> {
+    let username = value.trim();
+    let normalized = username.to_ascii_lowercase();
+    if !(3..=64).contains(&normalized.len())
+        || !normalized.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
+        })
+    {
+        return None;
+    }
+    Some((username.to_owned(), normalized))
+}
+
+#[tauri::command]
+pub async fn list_employees(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<EmployeeRecord>, AppError> {
+    let token = Zeroizing::new(token);
+    if !(1..=100).contains(&limit) || offset < 0 {
+        return Err(AppError::invalid_input());
+    }
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    auth_service::require_permission(operation.connection(), &token, "users.read")
+        .await.map_err(AppError::from_auth)?;
+    let rows = sqlx::query(
+        "SELECT id, username, display_name, is_active, is_super_admin, last_login_at_utc, created_at_utc, version FROM users WHERE archived_at_utc IS NULL ORDER BY is_super_admin DESC, display_name COLLATE NOCASE LIMIT ? OFFSET ?",
+    )
+    .bind(limit).bind(offset).fetch_all(operation.connection()).await?;
+    let mut employees = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id: String = row.try_get("id")?;
+        let role_rows = sqlx::query(
+            "SELECT r.code FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=? AND r.is_active=1 ORDER BY r.code",
+        ).bind(&id).fetch_all(operation.connection()).await?;
+        let roles = role_rows.into_iter().map(|role| role.try_get::<String, _>("code"))
+            .collect::<Result<Vec<_>, _>>()?;
+        employees.push(EmployeeRecord {
+            id,
+            username: row.try_get("username")?,
+            display_name: row.try_get("display_name")?,
+            is_active: row.try_get::<i64, _>("is_active")? == 1,
+            is_super_admin: row.try_get::<i64, _>("is_super_admin")? == 1,
+            last_login_at_utc: row.try_get("last_login_at_utc")?,
+            created_at_utc: row.try_get("created_at_utc")?,
+            version: row.try_get("version")?,
+            roles,
+        });
+    }
+    Ok(employees)
+}
+
+#[tauri::command]
+pub async fn create_employee(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    username: String,
+    display_name: String,
+    password: String,
+    role_code: String,
+) -> Result<String, AppError> {
+    let token = Zeroizing::new(token);
+    let password = Zeroizing::new(password);
+    let (username, username_normalized) =
+        normalize_employee_username(&username).ok_or_else(AppError::invalid_input)?;
+    let display_name = display_name.trim();
+    if display_name.is_empty() || display_name.len() > 120
+        || !(12..=1024).contains(&password.len())
+        || role_code.len() > 64
+        || !role_code.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    {
+        return Err(AppError::invalid_input());
+    }
+    let password_hash = hash_password(&password).map_err(|_| AppError::internal())?;
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let actor = auth_service::require_permission(operation.connection(), &token, "users.manage")
+        .await.map_err(AppError::from_auth)?;
+    auth_service::require_permission(operation.connection(), &token, "roles.manage")
+        .await.map_err(AppError::from_auth)?;
+    if role_code == "administrator" && !actor.user.is_super_admin {
+        return Err(AppError::invalid_input());
+    }
+    let mut transaction = operation.connection().begin().await?;
+    let role_id: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM roles WHERE code=? AND is_active=1",
+    ).bind(&role_code).fetch_optional(&mut *transaction).await?;
+    let Some(role_id) = role_id else {
+        transaction.rollback().await?;
+        return Err(AppError::invalid_input());
+    };
+    let user_id = new_customer_id()?;
+    let insert = sqlx::query(
+        "INSERT INTO users (id, username, username_normalized, display_name, password_hash) VALUES (?, ?, ?, ?, ?)",
+    ).bind(&user_id).bind(&username).bind(&username_normalized)
+      .bind(display_name).bind(password_hash).execute(&mut *transaction).await;
+    if let Err(error) = insert {
+        transaction.rollback().await?;
+        return if matches!(error, sqlx::Error::Database(ref db) if db.is_unique_violation()) {
+            Err(AppError::invalid_input())
+        } else {
+            Err(AppError::from(error))
+        };
+    }
+    sqlx::query("INSERT INTO user_roles (user_id, role_id, granted_by) VALUES (?, ?, ?)")
+        .bind(&user_id).bind(&role_id).bind(&actor.user.id)
+        .execute(&mut *transaction).await?;
+    auth_service::insert_audit(
+        &mut transaction, Some(&actor.user.id), None, "users.employee.create",
+        "user", Some(&user_id), "success", None,
+    ).await?;
+    transaction.commit().await?;
+    Ok(user_id)
+}
+
+#[tauri::command]
+pub async fn set_employee_active(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    employee_id: String,
+    active: bool,
+    expected_version: i64,
+) -> Result<(), AppError> {
+    let token = Zeroizing::new(token);
+    if employee_id.len() != 36 || expected_version < 1 {
+        return Err(AppError::invalid_input());
+    }
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let actor = auth_service::require_permission(operation.connection(), &token, "users.manage")
+        .await.map_err(AppError::from_auth)?;
+    let mut transaction = operation.connection().begin().await?;
+    let result = sqlx::query(
+        "UPDATE users SET is_active=?, updated_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'), version=version+1 WHERE id=? AND version=? AND is_super_admin=0 AND archived_at_utc IS NULL",
+    ).bind(if active { 1_i64 } else { 0_i64 })
+      .bind(&employee_id).bind(expected_version)
+      .execute(&mut *transaction).await?;
+    if result.rows_affected() != 1 {
+        transaction.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
+    if !active {
+        sqlx::query(
+            "UPDATE sessions SET revoked_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'), revocation_reason='account_deactivated' WHERE user_id=? AND revoked_at_utc IS NULL",
+        ).bind(&employee_id).execute(&mut *transaction).await?;
+    }
+    auth_service::insert_audit(
+        &mut transaction, Some(&actor.user.id), None,
+        if active { "users.employee.activate" } else { "users.employee.deactivate" },
+        "user", Some(&employee_id), "success", None,
+    ).await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn reset_employee_password(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    employee_id: String,
+    new_password: String,
+    expected_version: i64,
+) -> Result<(), AppError> {
+    let token = Zeroizing::new(token);
+    let new_password = Zeroizing::new(new_password);
+    if employee_id.len() != 36 || expected_version < 1
+        || !(12..=1024).contains(&new_password.len())
+    {
+        return Err(AppError::invalid_input());
+    }
+    let password_hash = hash_password(&new_password).map_err(|_| AppError::internal())?;
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let actor = auth_service::require_permission(operation.connection(), &token, "users.manage")
+        .await.map_err(AppError::from_auth)?;
+    let mut transaction = operation.connection().begin().await?;
+    let result = sqlx::query(
+        "UPDATE users SET password_hash=?, password_changed_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'), version=version+1 WHERE id=? AND version=? AND is_super_admin=0 AND archived_at_utc IS NULL",
+    ).bind(password_hash).bind(&employee_id).bind(expected_version)
+      .execute(&mut *transaction).await?;
+    if result.rows_affected() != 1 {
+        transaction.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
+    sqlx::query(
+        "UPDATE sessions SET revoked_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'), revocation_reason='password_reset' WHERE user_id=? AND revoked_at_utc IS NULL",
+    ).bind(&employee_id).execute(&mut *transaction).await?;
+    auth_service::insert_audit(
+        &mut transaction, Some(&actor.user.id), None, "users.employee.password_reset",
+        "user", Some(&employee_id), "success", None,
+    ).await?;
+    transaction.commit().await?;
+    Ok(())
 }
