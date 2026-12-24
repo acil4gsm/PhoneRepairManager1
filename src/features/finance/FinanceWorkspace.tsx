@@ -4,6 +4,7 @@ import { ClipboardList, RefreshCw, ShoppingCart, Wallet } from 'lucide-react'
 import type { ThemeColors, ThemeConfig } from '../../app/config/theme'
 import type { Language, TranslationKey } from '../../app/i18n'
 import { formatCurrencyMinorUnits, parseMinorUnits } from '../inventory/money'
+import FinanceAdvancedActions from './FinanceAdvancedActions'
 
 type Mode = 'sales' | 'expenses' | 'reports'
 interface Props { mode: Mode; token: string | null; permissions: string[]; language: Language; theme: ThemeConfig; colors: ThemeColors; t: (key: TranslationKey) => string }
@@ -245,6 +246,8 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
           </section>}
         </>
       )}
+
+      {mode === 'sales' && <FinanceAdvancedActions token={token} permissions={permissions} language={language} theme={theme} colors={colors} t={t} />}
 
       {mode === 'expenses' && (
         <>
