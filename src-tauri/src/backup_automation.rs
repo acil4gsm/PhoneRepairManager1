@@ -422,9 +422,6 @@ fn due_backup_date(
     now: LocalDateTime,
     latest_archive: Option<(i32, u32, u32)>,
 ) -> Option<LocalDateTime> {
-    if now.hour >= SCHEDULE_HOUR {
-        return Some(now);
-    }
     let yesterday = days_from_civil(now.year as i32, now.month as u32, now.day as u32) - 1;
     let latest = latest_archive.map(|(year, month, day)| days_from_civil(year, month, day));
     if latest.is_some_and(|value| value < yesterday) {
@@ -435,6 +432,9 @@ fn due_backup_date(
             day: day as u16,
             hour: SCHEDULE_HOUR,
         });
+    }
+    if now.hour >= SCHEDULE_HOUR {
+        return Some(now);
     }
     None
 }
@@ -610,6 +610,10 @@ mod tests {
         assert_eq!(due_backup_date(before, Some((2026, 12, 23))), None);
         assert_eq!(due_backup_date(before, None), None);
         let after = LocalDateTime { hour: 2, ..before };
+        assert_eq!(
+            due_backup_date(after, Some((2026, 12, 22))),
+            Some(LocalDateTime { year: 2026, month: 12, day: 23, hour: 2 })
+        );
         assert_eq!(due_backup_date(after, Some((2026, 12, 23))), Some(after));
     }
 }
