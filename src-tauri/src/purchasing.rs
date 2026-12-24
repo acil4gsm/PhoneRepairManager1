@@ -786,6 +786,45 @@ mod purchasing_command_tests {
             .await
             .expect("inventory should remain readable after supplier return");
             assert_eq!(items[0].quantity_on_hand, 8);
+
+            let excessive_return = create_supplier_return(
+                startup.clone(),
+                session.token.clone(),
+                CreateSupplierReturnInput {
+                    return_number: "SR-TEST-2".to_owned(),
+                    supplier_id: supplier.id,
+                    notes: None,
+                    lines: vec![SupplierReturnLineInput {
+                        inventory_item_id: item.id.clone(),
+                        returned_quantity: 9,
+                        unit_cost_minor: 460,
+                    }],
+                },
+            )
+            .await
+            .expect("excessive return draft can be saved for review");
+            let rejected_return = post_supplier_return(
+                startup.clone(),
+                session.token.clone(),
+                excessive_return.id,
+                excessive_return.version,
+            )
+            .await
+            .expect_err("supplier return cannot make on-hand stock negative");
+            assert_eq!(rejected_return.code, crate::app_error::AppErrorCode::InvalidInput);
+            let items = list_inventory_items(
+                startup.clone(),
+                session.token.clone(),
+                None,
+                None,
+                false,
+                false,
+                100,
+                0,
+            )
+            .await
+            .expect("stock should remain unchanged after rejected return");
+            assert_eq!(items[0].quantity_on_hand, 8);
         });
     }
 }
