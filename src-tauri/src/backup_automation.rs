@@ -217,7 +217,6 @@ fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
     (era * 146097 + day_of_era - 719468) as i64
 }
 
-#[cfg(test)]
 fn civil_from_days(days: i64) -> (i32, u32, u32) {
     let z = days + 719468;
     let era = z.div_euclid(146097);
@@ -394,6 +393,11 @@ async fn mirror_pending(
     archives.sort();
     let mut copied = 0;
     for source in archives {
+        let Some(name) = source.file_name() else { continue };
+        let destination = external.join(name);
+        if destination.exists() {
+            continue;
+        }
         match backup::validate_backup(&source, database_path, "").await {
             Ok(report) if report.integrity_verified && report.foreign_keys_verified => {}
             Ok(_) => {
@@ -405,8 +409,7 @@ async fn mirror_pending(
                 continue;
             }
         }
-        let Some(name) = source.file_name() else { continue };
-        match copy_archive_atomically(&source, &external.join(name)) {
+        match copy_archive_atomically(&source, &destination) {
             Ok(true) => copied += 1,
             Ok(false) => {}
             Err(error) => log::warn!("external backup copy will be retried: {error}"),
@@ -415,28 +418,62 @@ async fn mirror_pending(
     Ok(copied)
 }
 
+fn due_backup_date(
+    now: LocalDateTime,
+    latest_archive: Option<(i32, u32, u32)>,
+) -> Option<LocalDateTime> {
+    if now.hour >= SCHEDULE_HOUR {
+        return Some(now);
+    }
+    let yesterday = days_from_civil(now.year as i32, now.month as u32, now.day as u32) - 1;
+    let latest = latest_archive.map(|(year, month, day)| days_from_civil(year, month, day));
+    if latest.is_some_and(|value| value < yesterday) {
+        let (year, month, day) = civil_from_days(yesterday);
+        return Some(LocalDateTime {
+            year: year as u16,
+            month: month as u16,
+            day: day as u16,
+            hour: SCHEDULE_HOUR,
+        });
+    }
+    None
+}
+
+fn latest_archive_date(directory: &Path) -> Result<Option<(i32, u32, u32)>, io::Error> {
+    let mut latest = None;
+    for path in list_archives(directory)? {
+        let date = path.file_name().and_then(|name| name.to_str()).and_then(archive_date);
+        if date > latest {
+            latest = date;
+        }
+    }
+    Ok(latest)
+}
+
 async fn run_daily_backup(
     app_handle: &tauri::AppHandle,
     app_data_dir: &Path,
-    now: LocalDateTime,
+    due_date: Option<LocalDateTime>,
 ) -> Result<(), String> {
     let internal = app_data_dir.join(BACKUP_FOLDER);
     fs::create_dir_all(&internal).map_err(|error| error.to_string())?;
-    let archive = internal.join(now.archive_name());
 
     let startup = app_handle.state::<AppStartupState>();
     let database = startup.database().ok_or_else(|| "database unavailable".to_owned())?;
     let database_path = database.database_path().to_path_buf();
     let mut internal_changed = false;
-    if !archive.exists() {
-        let mut operation = database.acquire_maintenance_operation().await
-            .map_err(|error| error.to_string())?;
-        backup::create_automatic_backup(
-            operation.connection(),
-            &database_path,
-            &archive,
-        ).await.map_err(|error| error.to_string())?;
-        internal_changed = true;
+    if let Some(date) = due_date {
+        let archive = internal.join(date.archive_name());
+        if !archive.exists() {
+            let mut operation = database.acquire_maintenance_operation().await
+                .map_err(|error| error.to_string())?;
+            backup::create_automatic_backup(
+                operation.connection(),
+                &database_path,
+                &archive,
+            ).await.map_err(|error| error.to_string())?;
+            internal_changed = true;
+        }
     }
 
     let mut external_changed = false;
@@ -464,15 +501,19 @@ pub(crate) fn start(app_handle: tauri::AppHandle, app_data_dir: PathBuf) {
     tauri::async_runtime::spawn(async move {
         loop {
             if let Some(now) = local_now() {
-                if now.hour >= SCHEDULE_HOUR {
-                    let configured = app_handle.state::<AppStartupState>()
-                        .database()
-                        .and_then(|database| crate::key_manager::load_automatic_backup_master(database.database_path()).ok().flatten())
-                        .is_some();
-                    if configured {
-                        if let Err(error) = run_daily_backup(&app_handle, &app_data_dir, now).await {
-                            log::error!("scheduled automatic backup failed and will be retried: {error}");
-                        }
+                let configured = app_handle.state::<AppStartupState>()
+                    .database()
+                    .and_then(|database| crate::key_manager::load_automatic_backup_master(database.database_path()).ok().flatten())
+                    .is_some();
+                if configured {
+                    let internal = app_data_dir.join(BACKUP_FOLDER);
+                    let latest = latest_archive_date(&internal).unwrap_or_else(|error| {
+                        log::warn!("automatic backup history could not be read: {error}");
+                        None
+                    });
+                    let due = due_backup_date(now, latest);
+                    if let Err(error) = run_daily_backup(&app_handle, &app_data_dir, due).await {
+                        log::error!("scheduled automatic backup failed and will be retried: {error}");
                     }
                 }
             }
@@ -559,10 +600,16 @@ mod tests {
     }
 
     #[test]
-    fn catch_up_gate_waits_until_local_two_am() {
+    fn catch_up_creates_one_missed_backup_before_the_next_daily_slot() {
         let before = LocalDateTime { year: 2026, month: 12, day: 24, hour: 1 };
+        let yesterday = Some((2026, 12, 22));
+        assert_eq!(
+            due_backup_date(before, yesterday),
+            Some(LocalDateTime { year: 2026, month: 12, day: 23, hour: 2 })
+        );
+        assert_eq!(due_backup_date(before, Some((2026, 12, 23))), None);
+        assert_eq!(due_backup_date(before, None), None);
         let after = LocalDateTime { hour: 2, ..before };
-        assert!(before.hour < SCHEDULE_HOUR);
-        assert!(after.hour >= SCHEDULE_HOUR);
+        assert_eq!(due_backup_date(after, Some((2026, 12, 23))), Some(after));
     }
 }
