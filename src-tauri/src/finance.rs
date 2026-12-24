@@ -1,0 +1,470 @@
+//! Phase 6 financial workflows. All posted source documents and journal entries are immutable.
+use serde::{Deserialize, Serialize};
+use sqlx::{Connection, Row, SqliteConnection, Transaction};
+use tauri::State;
+use zeroize::Zeroizing;
+
+use crate::{app_error::AppError, auth_service, startup::AppStartupState};
+
+const CASH_ACCOUNT: &str = "1000";
+const BANK_ACCOUNT: &str = "1010";
+const AR_ACCOUNT: &str = "1100";
+const INVENTORY_ACCOUNT: &str = "1200";
+const AP_ACCOUNT: &str = "2000";
+const CUSTOMER_ADVANCE_ACCOUNT: &str = "2100";
+const REVENUE_ACCOUNT: &str = "4000";
+const RETURNS_ACCOUNT: &str = "4100";
+const COGS_ACCOUNT: &str = "5000";
+const EXPENSE_ACCOUNT: &str = "6000";
+
+fn new_id() -> Result<String, AppError> {
+    let mut b = [0_u8; 16];
+    getrandom::fill(&mut b).map_err(|_| AppError::internal())?;
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    Ok(format!("{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7],b[8],b[9],b[10],b[11],b[12],b[13],b[14],b[15]))
+}
+
+fn valid_uuid(value: &str) -> bool { value.len() == 36 }
+fn valid_number(value: &str) -> bool { !value.trim().is_empty() && value.trim().len() <= 48 }
+fn valid_method(value: &str) -> bool { matches!(value, "cash"|"bank_transfer"|"card"|"mobile"|"other") }
+
+async fn account_id(tx: &mut Transaction<'_, sqlx::Sqlite>, code: &str) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM financial_accounts WHERE code=? AND is_active=1")
+        .bind(code).fetch_one(&mut **tx).await
+}
+
+struct JournalLine<'a> { code: &'a str, debit: i64, credit: i64, memo: &'a str }
+
+async fn post_journal(
+    tx: &mut Transaction<'_, sqlx::Sqlite>, entry_number: &str, source_type: &str,
+    source_id: &str, description: &str, actor: &str, lines: &[JournalLine<'_>],
+) -> Result<String, AppError> {
+    if lines.len() < 2 { return Err(AppError::invalid_input()); }
+    let mut debit_total: i64 = 0;
+    let mut credit_total: i64 = 0;
+    for line in lines {
+        if line.debit < 0 || line.credit < 0 || (line.debit == 0) == (line.credit == 0) {
+            return Err(AppError::invalid_input());
+        }
+        debit_total = debit_total.checked_add(line.debit).ok_or_else(AppError::invalid_input)?;
+        credit_total = credit_total.checked_add(line.credit).ok_or_else(AppError::invalid_input)?;
+    }
+    if debit_total == 0 || debit_total != credit_total { return Err(AppError::invalid_input()); }
+    let id = new_id()?;
+    sqlx::query("INSERT INTO journal_entries(id,entry_number,source_type,source_id,description,status) VALUES(?,?,?,?,?,'draft')")
+        .bind(&id).bind(entry_number.trim()).bind(source_type).bind(source_id).bind(description.trim())
+        .execute(&mut **tx).await?;
+    for line in lines {
+        let aid = account_id(tx, line.code).await?;
+        sqlx::query("INSERT INTO journal_lines(id,journal_entry_id,account_id,debit_minor,credit_minor,memo) VALUES(?,?,?,?,?,?)")
+            .bind(new_id()?).bind(&id).bind(aid).bind(line.debit).bind(line.credit)
+            .bind(line.memo).execute(&mut **tx).await?;
+    }
+    sqlx::query("UPDATE journal_entries SET status='posted',posted_by_user_id=?,posted_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND status='draft'")
+        .bind(actor).bind(&id).execute(&mut **tx).await?;
+    Ok(id)
+}
+
+async fn fx_rate(conn: &mut SqliteConnection, currency: &str) -> Result<i64, AppError> {
+    match currency {
+        "DZD" => Ok(1_000_000),
+        "EUR" | "USD" => sqlx::query_scalar(
+            "SELECT rate_micros FROM fx_rates WHERE currency_code=? AND effective_at_utc<=strftime('%Y-%m-%dT%H:%M:%fZ','now') ORDER BY effective_at_utc DESC LIMIT 1"
+        ).bind(currency).fetch_optional(conn).await?.ok_or_else(AppError::invalid_input),
+        _ => Err(AppError::invalid_input()),
+    }
+}
+
+fn convert_from_base(amount: i64, rate: i64) -> Result<i64, AppError> { if amount < 0 || rate <= 0 { return Err(AppError::invalid_input()); } let value=(amount as i128).checked_mul(1_000_000).ok_or_else(AppError::invalid_input)? / rate as i128; i64::try_from(value).map_err(|_|AppError::invalid_input()) }
+
+fn convert_to_base(amount: i64, rate: i64) -> Result<i64, AppError> {
+    if amount <= 0 || rate <= 0 { return Err(AppError::invalid_input()); }
+    let value = (amount as i128).checked_mul(rate as i128).ok_or_else(AppError::invalid_input)? / 1_000_000;
+    i64::try_from(value).map_err(|_| AppError::invalid_input())
+}
+
+async fn open_cash_session_id(tx: &mut Transaction<'_, sqlx::Sqlite>) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM cash_register_sessions WHERE register_code='main' AND status='open'")
+        .fetch_optional(&mut **tx).await
+}
+
+async fn add_cash_tx(
+    tx: &mut Transaction<'_, sqlx::Sqlite>, session_id: &str, kind: &str,
+    amount: i64, source_type: &str, source_id: &str, note: Option<&str>, actor: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO cash_register_transactions(id,session_id,transaction_type,amount_minor,source_type,source_id,note,created_by_user_id) VALUES(?,?,?,?,?,?,?,?)")
+        .bind(new_id().map_err(|_| sqlx::Error::Protocol("secure random unavailable".into()))?)
+        .bind(session_id).bind(kind).bind(amount).bind(source_type).bind(source_id).bind(note).bind(actor)
+        .execute(&mut **tx).await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PosSaleLineInput { pub inventory_item_id: String, pub quantity: i64 }
+#[derive(Debug, Clone, Deserialize)]
+pub struct PostPosSaleInput {
+    pub operation_uuid: String, pub sale_number: String, pub invoice_number: String,
+    pub customer_id: Option<String>, pub currency_code: String, pub discount_minor: i64,
+    pub lines: Vec<PosSaleLineInput>,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct PostedSale {
+    pub sale_id: String, pub invoice_id: String, pub sale_number: String,
+    pub invoice_number: String, pub subtotal_minor: i64, pub discount_minor: i64,
+    pub total_minor: i64, pub base_total_minor: i64, pub currency_code: String,
+}
+
+#[tauri::command]
+pub async fn post_pos_sale(
+    startup: State<'_, AppStartupState>, token: String, input: PostPosSaleInput,
+) -> Result<PostedSale, AppError> {
+    let token = Zeroizing::new(token);
+    if input.operation_uuid.len() < 16 || input.operation_uuid.len() > 80
+        || !valid_number(&input.sale_number) || !valid_number(&input.invoice_number)
+        || input.lines.is_empty() || input.lines.len() > 100 || input.discount_minor < 0
+        || input.customer_id.as_ref().is_some_and(|v| !valid_uuid(v))
+        || !matches!(input.currency_code.as_str(), "DZD"|"EUR"|"USD")
+    { return Err(AppError::invalid_input()); }
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut op = database.acquire_operation().await?;
+    let session = auth_service::require_permission(op.connection(), &token, "sales.create").await.map_err(AppError::from_auth)?;
+    let rate = fx_rate(op.connection(), &input.currency_code).await?;
+    let mut tx = op.connection().begin().await?;
+    if let Some(existing) = sqlx::query("SELECT id, sale_number, subtotal_minor, discount_minor, total_minor, base_total_minor, currency_code FROM sales WHERE operation_uuid=?")
+        .bind(&input.operation_uuid).fetch_optional(&mut *tx).await? {
+        let sale_id: String = existing.try_get("id")?;
+        let invoice = sqlx::query("SELECT id,invoice_number FROM invoices WHERE sale_id=?").bind(&sale_id).fetch_one(&mut *tx).await?;
+        let result = PostedSale { sale_id, invoice_id: invoice.try_get("id")?, sale_number: existing.try_get("sale_number")?,
+            invoice_number: invoice.try_get("invoice_number")?, subtotal_minor: existing.try_get("subtotal_minor")?,
+            discount_minor: existing.try_get("discount_minor")?, total_minor: existing.try_get("total_minor")?,
+            base_total_minor: existing.try_get("base_total_minor")?, currency_code: existing.try_get("currency_code")? };
+        tx.commit().await?; return Ok(result);
+    }
+    if let Some(cid) = input.customer_id.as_deref() {
+        let active: Option<i64> = sqlx::query_scalar("SELECT 1 FROM customers WHERE id=? AND is_archived=0").bind(cid).fetch_optional(&mut *tx).await?;
+        if active.is_none() { tx.rollback().await?; return Err(AppError::invalid_input()); }
+    }
+    let mut subtotal = 0_i64;
+    let mut cogs = 0_i64;
+    let mut snapshots: Vec<(String,String,String,i64,i64,i64)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in &input.lines {
+        if !valid_uuid(&line.inventory_item_id) || line.quantity <= 0 || !seen.insert(line.inventory_item_id.clone()) {
+            tx.rollback().await?; return Err(AppError::invalid_input());
+        }
+        let item = sqlx::query("SELECT sku,name,quantity_on_hand,cost_minor,sale_price_minor,is_active FROM inventory_items WHERE id=?")
+            .bind(&line.inventory_item_id).fetch_optional(&mut *tx).await?.ok_or_else(AppError::invalid_input)?;
+        let stock: i64 = item.try_get("quantity_on_hand")?;
+        let active: i64 = item.try_get("is_active")?;
+        let price: i64 = item.try_get("sale_price_minor")?;
+        let cost: i64 = item.try_get("cost_minor")?;
+        if active != 1 || stock < line.quantity { tx.rollback().await?; return Err(AppError::invalid_input()); }
+        let price_currency = convert_from_base(price, rate)?;
+        let line_total = price_currency.checked_mul(line.quantity).ok_or_else(AppError::invalid_input)?;
+        let line_cost = cost.checked_mul(line.quantity).ok_or_else(AppError::invalid_input)?;
+        subtotal = subtotal.checked_add(line_total).ok_or_else(AppError::invalid_input)?;
+        cogs = cogs.checked_add(line_cost).ok_or_else(AppError::invalid_input)?;
+        snapshots.push((line.inventory_item_id.clone(),item.try_get("sku")?,item.try_get("name")?,line.quantity,price_currency,cost));
+    }
+    if input.discount_minor > subtotal { tx.rollback().await?; return Err(AppError::invalid_input()); }
+    let total = subtotal.checked_sub(input.discount_minor).ok_or_else(AppError::invalid_input)?;
+    if total <= 0 { tx.rollback().await?; return Err(AppError::invalid_input()); }
+    let base_total = convert_to_base(total,rate)?;
+    let sale_id = new_id()?; let invoice_id = new_id()?;
+    sqlx::query("INSERT INTO sales(id,operation_uuid,customer_id,sale_number,currency_code,fx_rate_micros,subtotal_minor,discount_minor,total_minor,base_total_minor,created_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(&sale_id).bind(&input.operation_uuid).bind(input.customer_id.as_deref()).bind(input.sale_number.trim())
+        .bind(&input.currency_code).bind(rate).bind(subtotal).bind(input.discount_minor).bind(total).bind(base_total).bind(&session.user.id)
+        .execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO invoices(id,invoice_number,sale_id,customer_id,currency_code,fx_rate_micros,subtotal_minor,discount_minor,total_minor,base_total_minor,issued_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(&invoice_id).bind(input.invoice_number.trim()).bind(&sale_id).bind(input.customer_id.as_deref())
+        .bind(&input.currency_code).bind(rate).bind(subtotal).bind(input.discount_minor).bind(total).bind(base_total).bind(&session.user.id)
+        .execute(&mut *tx).await?;
+    for (item_id,sku,name,qty,price,cost) in snapshots {
+        let line_id = new_id()?;
+        let line_total = price.checked_mul(qty).ok_or_else(AppError::invalid_input)?;
+        let base_line = convert_to_base(line_total,rate)?;
+        sqlx::query("INSERT INTO invoice_lines(id,invoice_id,inventory_item_id,sku_snapshot,name_snapshot,quantity,unit_price_minor,unit_cost_minor,line_total_minor,base_line_total_minor) VALUES(?,?,?,?,?,?,?,?,?,?)")
+            .bind(&line_id).bind(&invoice_id).bind(&item_id).bind(&sku).bind(&name).bind(qty).bind(price).bind(cost).bind(line_total).bind(base_line)
+            .execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO inventory_movements(id,inventory_item_id,quantity_delta,movement_type,reference_type,reference_id,unit_cost_minor,note,created_by_user_id) VALUES(?,?,?,'sale','invoice_line',?,?,?,'POS sale',?)")
+            .bind(new_id()?).bind(&item_id).bind(-qty).bind(&line_id).bind(cost).bind(&session.user.id)
+            .execute(&mut *tx).await?;
+    }
+    sqlx::query("UPDATE invoices SET status='issued' WHERE id=? AND status='draft'").bind(&invoice_id).execute(&mut *tx).await?;
+    let mut lines = vec![
+        JournalLine { code: AR_ACCOUNT, debit: base_total, credit: 0, memo: "Invoice receivable" },
+        JournalLine { code: REVENUE_ACCOUNT, debit: 0, credit: base_total, memo: "Sales revenue" },
+    ];
+    if cogs > 0 {
+        let base_cogs = cogs;
+        lines.push(JournalLine { code: COGS_ACCOUNT, debit: base_cogs, credit: 0, memo: "Cost of goods sold" });
+        lines.push(JournalLine { code: INVENTORY_ACCOUNT, debit: 0, credit: base_cogs, memo: "Inventory issued" });
+    }
+    post_journal(&mut tx,&format!("J-SALE-{}",sale_id), "sale",&sale_id,"POS sale posting",&session.user.id,&lines).await?;
+    auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"sales.pos.post","sale",Some(&sale_id),"success",None).await?;
+    tx.commit().await?;
+    Ok(PostedSale { sale_id, invoice_id, sale_number: input.sale_number, invoice_number: input.invoice_number,
+        subtotal_minor: subtotal, discount_minor: input.discount_minor,total_minor: total,base_total_minor: base_total,currency_code: input.currency_code })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InvoiceRecord {
+    pub id: String, pub invoice_number: String, pub sale_number: String, pub customer_id: Option<String>,
+    pub customer_name: Option<String>, pub currency_code: String, pub total_minor: i64,
+    pub base_total_minor: i64, pub paid_base_minor: i64, pub credited_base_minor: i64,
+    pub balance_base_minor: i64, pub issued_at_utc: String,
+}
+#[tauri::command]
+pub async fn list_invoices(startup: State<'_,AppStartupState>,token:String,limit:i64,offset:i64)->Result<Vec<InvoiceRecord>,AppError>{
+    let token=Zeroizing::new(token); if !(1..=100).contains(&limit)||offset<0{return Err(AppError::invalid_input());}
+    let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;
+    auth_service::require_permission(op.connection(),&token,"sales.read").await.map_err(AppError::from_auth)?;
+    let rows=sqlx::query("SELECT i.id,i.invoice_number,s.sale_number,i.customer_id,c.full_name AS customer_name,i.currency_code,i.total_minor,i.base_total_minor,i.issued_at_utc,COALESCE((SELECT SUM(pa.amount_base_minor) FROM payment_allocations pa JOIN payments p ON p.id=pa.payment_id WHERE pa.invoice_id=i.id),0) AS paid,COALESCE((SELECT SUM(cn.base_amount_minor) FROM credit_notes cn WHERE cn.invoice_id=i.id),0) AS credited FROM invoices i JOIN sales s ON s.id=i.sale_id LEFT JOIN customers c ON c.id=i.customer_id ORDER BY i.issued_at_utc DESC LIMIT ? OFFSET ?")
+        .bind(limit).bind(offset).fetch_all(op.connection()).await?;
+    rows.into_iter().map(|r|{let total:i64=r.try_get("base_total_minor")?;let paid:i64=r.try_get("paid")?;let credited:i64=r.try_get("credited")?;
+        Ok(InvoiceRecord{id:r.try_get("id")?,invoice_number:r.try_get("invoice_number")?,sale_number:r.try_get("sale_number")?,customer_id:r.try_get("customer_id")?,customer_name:r.try_get("customer_name")?,currency_code:r.try_get("currency_code")?,total_minor:r.try_get("total_minor")?,base_total_minor:total,paid_base_minor:paid,credited_base_minor:credited,balance_base_minor:total.saturating_sub(paid).saturating_sub(credited),issued_at_utc:r.try_get("issued_at_utc")?})})
+        .collect::<Result<Vec<_>,sqlx::Error>>().map_err(AppError::from)
+}
+
+#[derive(Debug,Clone,Deserialize)]
+pub struct PaymentAllocationInput{pub invoice_id:String,pub amount_base_minor:i64}
+#[derive(Debug,Clone,Deserialize)]
+pub struct RecordPaymentInput{
+ pub operation_uuid:String,pub payment_number:String,pub customer_id:Option<String>,pub currency_code:String,
+ pub amount_minor:i64,pub method:String,pub reference_text:Option<String>,pub allocations:Vec<PaymentAllocationInput>,
+}
+#[derive(Debug,Clone,Serialize)]
+pub struct PaymentRecord{pub id:String,pub payment_number:String,pub amount_minor:i64,pub base_amount_minor:i64,pub currency_code:String,pub method:String,pub unallocated_base_minor:i64}
+#[tauri::command]
+pub async fn record_payment(startup:State<'_,AppStartupState>,token:String,input:RecordPaymentInput)->Result<PaymentRecord,AppError>{
+ let token=Zeroizing::new(token);
+ if input.operation_uuid.len()<16||input.operation_uuid.len()>80||!valid_number(&input.payment_number)||input.amount_minor<=0
+ ||!matches!(input.currency_code.as_str(),"DZD"|"EUR"|"USD")||!valid_method(&input.method)||input.allocations.len()>100
+ ||input.reference_text.as_ref().is_some_and(|v|v.len()>160)||input.customer_id.as_ref().is_some_and(|v|!valid_uuid(v)){return Err(AppError::invalid_input());}
+ let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;
+ let session=auth_service::require_permission(op.connection(),&token,"payments.manage").await.map_err(AppError::from_auth)?;
+ let rate=fx_rate(op.connection(),&input.currency_code).await?;let base=convert_to_base(input.amount_minor,rate)?;
+ let mut tx=op.connection().begin().await?;
+ if let Some(existing)=sqlx::query("SELECT id,amount_minor,base_amount_minor,currency_code,method FROM payments WHERE operation_uuid=?").bind(&input.operation_uuid).fetch_optional(&mut *tx).await?{
+  let id:String=existing.try_get("id")?;let allocated:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM payment_allocations WHERE payment_id=?").bind(&id).fetch_one(&mut *tx).await?;
+  let record=PaymentRecord{id,payment_number:input.payment_number,amount_minor:existing.try_get("amount_minor")?,base_amount_minor:existing.try_get("base_amount_minor")?,currency_code:existing.try_get("currency_code")?,method:existing.try_get("method")?,unallocated_base_minor:base.saturating_sub(allocated)};
+  tx.commit().await?;return Ok(record);
+ }
+ let cash_session=if input.method=="cash"{Some(open_cash_session_id(&mut tx).await?.ok_or_else(AppError::invalid_input)?)}else{None};
+ let mut allocated=0_i64;
+ for a in &input.allocations{
+  if !valid_uuid(&a.invoice_id)||a.amount_base_minor<=0{tx.rollback().await?;return Err(AppError::invalid_input());}
+  allocated=allocated.checked_add(a.amount_base_minor).ok_or_else(AppError::invalid_input)?;
+  let inv=sqlx::query("SELECT customer_id,base_total_minor FROM invoices WHERE id=?").bind(&a.invoice_id).fetch_optional(&mut *tx).await?.ok_or_else(AppError::invalid_input)?;
+  let invoice_customer:Option<String>=inv.try_get("customer_id")?;let invoice_total:i64=inv.try_get("base_total_minor")?;
+  if input.customer_id!=invoice_customer {tx.rollback().await?;return Err(AppError::invalid_input());}
+  let credited:i64=sqlx::query_scalar("SELECT COALESCE(SUM(base_amount_minor),0) FROM credit_notes WHERE invoice_id=?").bind(&a.invoice_id).fetch_one(&mut *tx).await?;
+  let paid:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM payment_allocations WHERE invoice_id=?").bind(&a.invoice_id).fetch_one(&mut *tx).await?;
+  if a.amount_base_minor>invoice_total.saturating_sub(credited).saturating_sub(paid){tx.rollback().await?;return Err(AppError::invalid_input());}
+ }
+ if allocated>base{tx.rollback().await?;return Err(AppError::invalid_input());}
+ let id=new_id()?;
+ sqlx::query("INSERT INTO payments(id,operation_uuid,payment_number,customer_id,currency_code,fx_rate_micros,amount_minor,base_amount_minor,method,reference_text,cash_session_id,created_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+ .bind(&id).bind(&input.operation_uuid).bind(input.payment_number.trim()).bind(input.customer_id.as_deref()).bind(&input.currency_code).bind(rate).bind(input.amount_minor).bind(base).bind(&input.method).bind(input.reference_text.as_deref()).bind(cash_session.as_deref()).bind(&session.user.id).execute(&mut *tx).await?;
+ for a in &input.allocations{sqlx::query("INSERT INTO payment_allocations(id,payment_id,invoice_id,amount_base_minor) VALUES(?,?,?,?)").bind(new_id()?).bind(&id).bind(&a.invoice_id).bind(a.amount_base_minor).execute(&mut *tx).await?;}
+ sqlx::query("UPDATE payments SET status='posted' WHERE id=? AND status='draft'").bind(&id).execute(&mut *tx).await?;
+ let cash_code=if input.method=="cash"{CASH_ACCOUNT}else{BANK_ACCOUNT};
+ let unallocated=base-allocated;
+ if unallocated>0 && input.customer_id.is_none(){tx.rollback().await?;return Err(AppError::invalid_input());}
+ let mut jl=vec![JournalLine{code:cash_code,debit:base,credit:0,memo:"Payment received"}];
+ if allocated>0{jl.push(JournalLine{code:AR_ACCOUNT,debit:0,credit:allocated,memo:"Invoice settlement"});}
+ if unallocated>0{jl.push(JournalLine{code:CUSTOMER_ADVANCE_ACCOUNT,debit:0,credit:unallocated,memo:"Unallocated customer credit"});}
+ post_journal(&mut tx,&format!("J-PAY-{}",id),"payment",&id,"Customer payment",&session.user.id,&jl).await?;
+ if let Some(sid)=cash_session.as_deref(){add_cash_tx(&mut tx,sid,"cash_in",base,"payment",&id,None,&session.user.id).await?;}
+ if input.method!="cash"{sqlx::query("INSERT INTO bank_transactions(id,transaction_number,direction,amount_minor,description,reference_text,created_by_user_id) VALUES(?,?,'in',?,?,?,?)").bind(new_id()?).bind(format!("BT-{}",id)).bind(base).bind("Customer payment").bind(input.reference_text.as_deref()).bind(&session.user.id).execute(&mut *tx).await?;}
+ auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"payments.post","payment",Some(&id),"success",None).await?;
+ tx.commit().await?;Ok(PaymentRecord{id,payment_number:input.payment_number,amount_minor:input.amount_minor,base_amount_minor:base,currency_code:input.currency_code,method:input.method,unallocated_base_minor:unallocated})
+}
+
+#[tauri::command]
+pub async fn open_cash_register(startup:State<'_,AppStartupState>,token:String,opening_cash_minor:i64)->Result<String,AppError>{
+ let token=Zeroizing::new(token);if opening_cash_minor<0{return Err(AppError::invalid_input());}
+ let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;
+ let s=auth_service::require_permission(op.connection(),&token,"cash.manage").await.map_err(AppError::from_auth)?;
+ let mut tx=op.connection().begin().await?;let id=new_id()?;
+ sqlx::query("INSERT INTO cash_register_sessions(id,opened_by_user_id,opening_cash_minor) VALUES(?,?,?)").bind(&id).bind(&s.user.id).bind(opening_cash_minor).execute(&mut *tx).await?;
+ if opening_cash_minor>0{add_cash_tx(&mut tx,&id,"opening",opening_cash_minor,"cash_session",&id,None,&s.user.id).await?;}
+ auth_service::insert_audit(&mut tx,Some(&s.user.id),None,"cash.session.open","cash_session",Some(&id),"success",None).await?;
+ tx.commit().await?;Ok(id)
+}
+
+#[derive(Debug,Clone,Serialize)]
+pub struct CashSessionRecord{pub id:String,pub opened_at_utc:String,pub opening_cash_minor:i64,pub expected_cash_minor:i64,pub version:i64,pub status:String}
+#[tauri::command]
+pub async fn get_open_cash_register(startup:State<'_,AppStartupState>,token:String)->Result<Option<CashSessionRecord>,AppError>{
+ let token=Zeroizing::new(token);let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;
+ auth_service::require_permission(op.connection(),&token,"cash.read").await.map_err(AppError::from_auth)?;
+ let row=sqlx::query("SELECT s.id,s.opened_at_utc,s.opening_cash_minor,s.status,s.version,s.opening_cash_minor+COALESCE(SUM(CASE WHEN t.transaction_type='cash_in' THEN t.amount_minor WHEN t.transaction_type='cash_out' THEN -t.amount_minor ELSE 0 END),0) AS expected FROM cash_register_sessions s LEFT JOIN cash_register_transactions t ON t.session_id=s.id WHERE s.register_code='main' AND s.status='open' GROUP BY s.id").fetch_optional(op.connection()).await?;
+ row.map(|r|Ok(CashSessionRecord{id:r.try_get("id")?,opened_at_utc:r.try_get("opened_at_utc")?,opening_cash_minor:r.try_get("opening_cash_minor")?,expected_cash_minor:r.try_get("expected")?,version:r.try_get("version")?,status:r.try_get("status")?})).transpose().map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn close_cash_register(startup:State<'_,AppStartupState>,token:String,session_id:String,expected_version:i64,actual_cash_minor:i64)->Result<i64,AppError>{
+ let token=Zeroizing::new(token);if !valid_uuid(&session_id)||expected_version<1||actual_cash_minor<0{return Err(AppError::invalid_input());}
+ let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;
+ let s=auth_service::require_permission(op.connection(),&token,"cash.manage").await.map_err(AppError::from_auth)?;
+ let mut tx=op.connection().begin().await?;
+ let row=sqlx::query("SELECT opening_cash_minor,version FROM cash_register_sessions WHERE id=? AND status='open'").bind(&session_id).fetch_optional(&mut *tx).await?.ok_or_else(AppError::invalid_input)?;
+ let opening:i64=row.try_get("opening_cash_minor")?;let version:i64=row.try_get("version")?;if version!=expected_version{tx.rollback().await?;return Err(AppError::invalid_input());}
+ let delta:i64=sqlx::query_scalar("SELECT COALESCE(SUM(CASE WHEN transaction_type='cash_in' THEN amount_minor WHEN transaction_type='cash_out' THEN -amount_minor ELSE 0 END),0) FROM cash_register_transactions WHERE session_id=?").bind(&session_id).fetch_one(&mut *tx).await?;
+ let expected=opening.checked_add(delta).ok_or_else(AppError::invalid_input)?;if expected<0{tx.rollback().await?;return Err(AppError::invalid_input());}
+ sqlx::query("UPDATE cash_register_sessions SET status='closed',closed_by_user_id=?,closed_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'),expected_cash_minor=?,actual_cash_minor=?,difference_minor=?,version=version+1 WHERE id=? AND status='open' AND version=?")
+ .bind(&s.user.id).bind(expected).bind(actual_cash_minor).bind(actual_cash_minor-expected).bind(&session_id).bind(expected_version).execute(&mut *tx).await?;
+ auth_service::insert_audit(&mut tx,Some(&s.user.id),None,"cash.session.close","cash_session",Some(&session_id),"success",None).await?;
+ tx.commit().await?;Ok(expected)
+}
+
+#[derive(Debug,Clone,Deserialize)]
+pub struct CreateExpenseInput{pub operation_uuid:String,pub expense_number:String,pub category:String,pub description:String,pub amount_minor:i64,pub method:String,pub reference_text:Option<String>}
+#[tauri::command]
+pub async fn create_expense(startup:State<'_,AppStartupState>,token:String,input:CreateExpenseInput)->Result<String,AppError>{
+ let token=Zeroizing::new(token);if input.operation_uuid.len()<16||input.operation_uuid.len()>80||!valid_number(&input.expense_number)||input.category.trim().is_empty()||input.category.len()>80||input.description.trim().is_empty()||input.description.len()>500||input.amount_minor<=0||!valid_method(&input.method){return Err(AppError::invalid_input());}
+ let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;
+ let s=auth_service::require_permission(op.connection(),&token,"expenses.manage").await.map_err(AppError::from_auth)?;
+ let mut tx=op.connection().begin().await?;if let Some(id)=sqlx::query_scalar::<_,String>("SELECT id FROM expenses WHERE operation_uuid=?").bind(&input.operation_uuid).fetch_optional(&mut *tx).await?{tx.commit().await?;return Ok(id);}
+ let cash=if input.method=="cash"{Some(open_cash_session_id(&mut tx).await?.ok_or_else(AppError::invalid_input)?)}else{None};let id=new_id()?;
+ sqlx::query("INSERT INTO expenses(id,operation_uuid,expense_number,category,description,amount_minor,method,cash_session_id,reference_text,created_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?)")
+ .bind(&id).bind(&input.operation_uuid).bind(input.expense_number.trim()).bind(input.category.trim()).bind(input.description.trim()).bind(input.amount_minor).bind(&input.method).bind(cash.as_deref()).bind(input.reference_text.as_deref()).bind(&s.user.id).execute(&mut *tx).await?;
+ let code=if input.method=="cash"{CASH_ACCOUNT}else{BANK_ACCOUNT};
+ post_journal(&mut tx,&format!("J-EXP-{}",id),"expense",&id,&input.description,&s.user.id,&[
+ JournalLine{code:EXPENSE_ACCOUNT,debit:input.amount_minor,credit:0,memo:"Operating expense"},
+ JournalLine{code,debit:0,credit:input.amount_minor,memo:"Expense settlement"}]).await?;
+ if let Some(sid)=cash.as_deref(){add_cash_tx(&mut tx,&sid,"cash_out",input.amount_minor,"expense",&id,Some(&input.description),&s.user.id).await?;}
+ if input.method!="cash"{sqlx::query("INSERT INTO bank_transactions(id,transaction_number,direction,amount_minor,description,reference_text,created_by_user_id) VALUES(?,?,'out',?,?,?,?)").bind(new_id()?).bind(format!("BT-{}",id)).bind(input.amount_minor).bind(&input.description).bind(input.reference_text.as_deref()).bind(&s.user.id).execute(&mut *tx).await?;}
+ auth_service::insert_audit(&mut tx,Some(&s.user.id),None,"expenses.post","expense",Some(&id),"success",None).await?;
+ tx.commit().await?;Ok(id)
+}
+
+#[derive(Debug,Clone,Deserialize)]
+pub struct CreateFxRateInput{pub currency_code:String,pub effective_at_utc:String,pub rate_micros:i64,pub source_note:Option<String>}
+#[tauri::command]
+pub async fn create_fx_rate(startup:State<'_,AppStartupState>,token:String,input:CreateFxRateInput)->Result<(),AppError>{
+ let token=Zeroizing::new(token);if !matches!(input.currency_code.as_str(),"EUR"|"USD")||input.rate_micros<=0||input.effective_at_utc.len()<20||input.effective_at_utc.len()>32||input.source_note.as_ref().is_some_and(|v|v.len()>240){return Err(AppError::invalid_input());}
+ let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;
+ let s=auth_service::require_permission(op.connection(),&token,"fx.manage").await.map_err(AppError::from_auth)?;
+ let mut tx=op.connection().begin().await?;sqlx::query("INSERT INTO fx_rates(id,currency_code,effective_at_utc,rate_micros,source_note,created_by_user_id) VALUES(?,?,?,?,?,?)")
+ .bind(new_id()?).bind(&input.currency_code).bind(&input.effective_at_utc).bind(input.rate_micros).bind(input.source_note.as_deref()).bind(&s.user.id).execute(&mut *tx).await?;
+ auth_service::insert_audit(&mut tx,Some(&s.user.id),None,"finance.fx_rate.create","fx_rate",None,"success",None).await?;tx.commit().await?;Ok(())
+}
+
+#[derive(Debug,Clone,Serialize)]
+pub struct FinanceSummary{pub sales_base_minor:i64,pub payments_base_minor:i64,pub receivables_base_minor:i64,pub payables_base_minor:i64,pub expenses_minor:i64,pub refunds_base_minor:i64}
+#[tauri::command]
+pub async fn get_finance_summary(startup:State<'_,AppStartupState>,token:String)->Result<FinanceSummary,AppError>{
+ let token=Zeroizing::new(token);let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;
+ auth_service::require_permission(op.connection(),&token,"reports.read").await.map_err(AppError::from_auth)?;
+ let sales:i64=sqlx::query_scalar("SELECT COALESCE(SUM(base_total_minor),0) FROM sales WHERE status='posted'").fetch_one(op.connection()).await?;
+ let payments:i64=sqlx::query_scalar("SELECT COALESCE(SUM(base_amount_minor),0) FROM payments").fetch_one(op.connection()).await?;
+ let receivables:i64=sqlx::query_scalar("SELECT COALESCE(SUM(i.base_total_minor-COALESCE(p.paid,0)-COALESCE(c.credited,0)),0) FROM invoices i LEFT JOIN (SELECT invoice_id,SUM(amount_base_minor) paid FROM payment_allocations GROUP BY invoice_id) p ON p.invoice_id=i.id LEFT JOIN (SELECT invoice_id,SUM(base_amount_minor) credited FROM credit_notes GROUP BY invoice_id) c ON c.invoice_id=i.id").fetch_one(op.connection()).await?;
+ let payables:i64=sqlx::query_scalar("SELECT COALESCE(SUM(b.base_total_minor-COALESCE(p.paid,0)),0) FROM supplier_bills b LEFT JOIN (SELECT supplier_bill_id,SUM(amount_base_minor) paid FROM supplier_payment_allocations GROUP BY supplier_bill_id) p ON p.supplier_bill_id=b.id WHERE b.status<>'cancelled'").fetch_one(op.connection()).await?;
+ let expenses:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_minor),0) FROM expenses").fetch_one(op.connection()).await?;
+ let refunds:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM payment_refunds").fetch_one(op.connection()).await?;
+ Ok(FinanceSummary{sales_base_minor:sales,payments_base_minor:payments,receivables_base_minor:receivables,payables_base_minor:payables,expenses_minor:expenses,refunds_base_minor:refunds})
+}
+
+#[derive(Debug,Clone,Deserialize)]
+pub struct CreateSupplierBillInput{pub bill_number:String,pub supplier_id:String,pub purchase_order_id:Option<String>,pub currency_code:String,pub total_minor:i64,pub due_at_utc:Option<String>,pub description:String}
+#[tauri::command]
+pub async fn create_supplier_bill(startup:State<'_,AppStartupState>,token:String,input:CreateSupplierBillInput)->Result<String,AppError>{
+ let token=Zeroizing::new(token);if !valid_number(&input.bill_number)||!valid_uuid(&input.supplier_id)||input.total_minor<=0||!matches!(input.currency_code.as_str(),"DZD"|"EUR"|"USD")||input.description.trim().is_empty()||input.description.len()>240||input.purchase_order_id.as_ref().is_some_and(|v|!valid_uuid(v))||input.due_at_utc.as_ref().is_some_and(|v|v.len()>32){return Err(AppError::invalid_input());}
+ let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;let s=auth_service::require_permission(op.connection(),&token,"supplier_payables.manage").await.map_err(AppError::from_auth)?;
+ let rate=fx_rate(op.connection(),&input.currency_code).await?;let base=convert_to_base(input.total_minor,rate)?;let mut tx=op.connection().begin().await?;
+ let active:Option<i64>=sqlx::query_scalar("SELECT is_active FROM suppliers WHERE id=?").bind(&input.supplier_id).fetch_optional(&mut *tx).await?;if active!=Some(1){tx.rollback().await?;return Err(AppError::invalid_input());}
+ let id=new_id()?;sqlx::query("INSERT INTO supplier_bills(id,bill_number,supplier_id,purchase_order_id,currency_code,fx_rate_micros,total_minor,base_total_minor,due_at_utc,created_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(&id).bind(input.bill_number.trim()).bind(&input.supplier_id).bind(input.purchase_order_id.as_deref()).bind(&input.currency_code).bind(rate).bind(input.total_minor).bind(base).bind(input.due_at_utc.as_deref()).bind(&s.user.id).execute(&mut *tx).await?;
+ sqlx::query("INSERT INTO supplier_bill_lines(id,bill_id,description,amount_minor) VALUES(?,?,?,?)").bind(new_id()?).bind(&id).bind(input.description.trim()).bind(input.total_minor).execute(&mut *tx).await?;
+ post_journal(&mut tx,&format!("J-BILL-{}",id),"supplier_bill",&id,"Supplier bill recognition",&s.user.id,&[JournalLine{code:INVENTORY_ACCOUNT,debit:base,credit:0,memo:"Supplier goods/invoice"},JournalLine{code:AP_ACCOUNT,debit:0,credit:base,memo:"Supplier payable"}]).await?;
+ auth_service::insert_audit(&mut tx,Some(&s.user.id),None,"supplier_payables.bill.post","supplier_bill",Some(&id),"success",None).await?;tx.commit().await?;Ok(id)
+}
+#[derive(Debug,Clone,Deserialize)]
+pub struct SupplierPaymentAllocationInput{pub supplier_bill_id:String,pub amount_base_minor:i64}
+#[derive(Debug,Clone,Deserialize)]
+pub struct RecordSupplierPaymentInput{pub operation_uuid:String,pub payment_number:String,pub supplier_id:String,pub amount_base_minor:i64,pub method:String,pub reference_text:Option<String>,pub allocations:Vec<SupplierPaymentAllocationInput>}
+#[tauri::command]
+pub async fn record_supplier_payment(startup:State<'_,AppStartupState>,token:String,input:RecordSupplierPaymentInput)->Result<String,AppError>{
+ let token=Zeroizing::new(token);if input.operation_uuid.len()<16||input.operation_uuid.len()>80||!valid_number(&input.payment_number)||!valid_uuid(&input.supplier_id)||input.amount_base_minor<=0||!valid_method(&input.method)||input.allocations.is_empty()||input.allocations.len()>100||input.reference_text.as_ref().is_some_and(|v|v.len()>160){return Err(AppError::invalid_input());}
+ let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;let s=auth_service::require_permission(op.connection(),&token,"supplier_payables.manage").await.map_err(AppError::from_auth)?;let mut tx=op.connection().begin().await?;
+ if let Some(id)=sqlx::query_scalar::<_,String>("SELECT id FROM supplier_payments WHERE operation_uuid=?").bind(&input.operation_uuid).fetch_optional(&mut *tx).await?{tx.commit().await?;return Ok(id);}
+ let cash=if input.method=="cash"{Some(open_cash_session_id(&mut tx).await?.ok_or_else(AppError::invalid_input)?)}else{None};let mut allocated=0_i64;
+ for a in &input.allocations{if !valid_uuid(&a.supplier_bill_id)||a.amount_base_minor<=0{tx.rollback().await?;return Err(AppError::invalid_input());}allocated=allocated.checked_add(a.amount_base_minor).ok_or_else(AppError::invalid_input)?;
+  let bill=sqlx::query("SELECT supplier_id,base_total_minor,status FROM supplier_bills WHERE id=?").bind(&a.supplier_bill_id).fetch_optional(&mut *tx).await?.ok_or_else(AppError::invalid_input)?;
+  let supplier:String=bill.try_get("supplier_id")?;let total:i64=bill.try_get("base_total_minor")?;let status:String=bill.try_get("status")?;let paid:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM supplier_payment_allocations WHERE supplier_bill_id=?").bind(&a.supplier_bill_id).fetch_one(&mut *tx).await?;
+  if supplier!=input.supplier_id||status=="cancelled"||a.amount_base_minor>total.saturating_sub(paid){tx.rollback().await?;return Err(AppError::invalid_input());}}
+ if allocated!=input.amount_base_minor{tx.rollback().await?;return Err(AppError::invalid_input());}
+ let id=new_id()?;sqlx::query("INSERT INTO supplier_payments(id,operation_uuid,payment_number,supplier_id,amount_base_minor,method,reference_text,cash_session_id,created_by_user_id) VALUES(?,?,?,?,?,?,?,?,?)").bind(&id).bind(&input.operation_uuid).bind(input.payment_number.trim()).bind(&input.supplier_id).bind(input.amount_base_minor).bind(&input.method).bind(input.reference_text.as_deref()).bind(cash.as_deref()).bind(&s.user.id).execute(&mut *tx).await?;
+ for a in &input.allocations{sqlx::query("INSERT INTO supplier_payment_allocations(id,supplier_payment_id,supplier_bill_id,amount_base_minor) VALUES(?,?,?,?)").bind(new_id()?).bind(&id).bind(&a.supplier_bill_id).bind(a.amount_base_minor).execute(&mut *tx).await?;
+  let paid:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM supplier_payment_allocations WHERE supplier_bill_id=?").bind(&a.supplier_bill_id).fetch_one(&mut *tx).await?;let total:i64=sqlx::query_scalar("SELECT base_total_minor FROM supplier_bills WHERE id=?").bind(&a.supplier_bill_id).fetch_one(&mut *tx).await?;let next=if paid>=total{"paid"}else{"partially_paid"};sqlx::query("UPDATE supplier_bills SET status=? WHERE id=? AND status IN ('issued','partially_paid')").bind(next).bind(&a.supplier_bill_id).execute(&mut *tx).await?;}
+ let cash_code=if input.method=="cash"{CASH_ACCOUNT}else{BANK_ACCOUNT};post_journal(&mut tx,&format!("J-SPAY-{}",id),"supplier_payment",&id,"Supplier payment",&s.user.id,&[JournalLine{code:AP_ACCOUNT,debit:input.amount_base_minor,credit:0,memo:"Supplier payable settlement"},JournalLine{code:cash_code,debit:0,credit:input.amount_base_minor,memo:"Supplier payment"}]).await?;
+ if let Some(sid)=cash.as_deref(){add_cash_tx(&mut tx,sid,"cash_out",input.amount_base_minor,"supplier_payment",&id,None,&s.user.id).await?;}if input.method!="cash"{sqlx::query("INSERT INTO bank_transactions(id,transaction_number,direction,amount_minor,description,reference_text,created_by_user_id) VALUES(?,?,'out',?,?,?,?)").bind(new_id()?).bind(format!("BT-{}",id)).bind(input.amount_base_minor).bind("Supplier payment").bind(input.reference_text.as_deref()).bind(&s.user.id).execute(&mut *tx).await?;}
+ auth_service::insert_audit(&mut tx,Some(&s.user.id),None,"supplier_payables.payment.post","supplier_payment",Some(&id),"success",None).await?;tx.commit().await?;Ok(id)
+}
+#[derive(Debug,Clone,Deserialize)]
+pub struct CreditNoteLineInput{pub invoice_line_id:String,pub quantity:i64}
+#[derive(Debug,Clone,Deserialize)]
+pub struct CreateCreditNoteInput{pub credit_note_number:String,pub invoice_id:String,pub reason:String,pub restock:bool,pub lines:Vec<CreditNoteLineInput>}
+#[derive(Debug,Clone,Serialize)]
+pub struct CreditNoteRecord{pub id:String,pub credit_note_number:String,pub amount_minor:i64,pub base_amount_minor:i64}
+#[tauri::command]
+pub async fn create_credit_note(startup:State<'_,AppStartupState>,token:String,input:CreateCreditNoteInput)->Result<CreditNoteRecord,AppError>{
+ let token=Zeroizing::new(token);if !valid_number(&input.credit_note_number)||!valid_uuid(&input.invoice_id)||input.reason.trim().is_empty()||input.reason.len()>500||input.lines.is_empty()||input.lines.len()>100{return Err(AppError::invalid_input());}
+ let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;let s=auth_service::require_permission(op.connection(),&token,"sales.return").await.map_err(AppError::from_auth)?;let mut tx=op.connection().begin().await?;
+ let inv=sqlx::query("SELECT customer_id,fx_rate_micros,subtotal_minor,discount_minor FROM invoices WHERE id=?").bind(&input.invoice_id).fetch_optional(&mut *tx).await?.ok_or_else(AppError::invalid_input)?;
+ let customer:Option<String>=inv.try_get("customer_id")?;let rate:i64=inv.try_get("fx_rate_micros")?;let subtotal:i64=inv.try_get("subtotal_minor")?;let discount:i64=inv.try_get("discount_minor")?;
+ let mut total=0_i64;let mut base_total=0_i64;let mut cogs=0_i64;let mut lines_to_post=Vec::new();let mut seen=std::collections::HashSet::new();
+ for line in &input.lines{if !valid_uuid(&line.invoice_line_id)||line.quantity<=0||!seen.insert(line.invoice_line_id.clone()){tx.rollback().await?;return Err(AppError::invalid_input());}
+  let row=sqlx::query("SELECT inventory_item_id,quantity,unit_price_minor,unit_cost_minor FROM invoice_lines WHERE id=? AND invoice_id=?").bind(&line.invoice_line_id).bind(&input.invoice_id).fetch_optional(&mut *tx).await?.ok_or_else(AppError::invalid_input)?;
+  let qty:i64=row.try_get("quantity")?;let price:i64=row.try_get("unit_price_minor")?;let cost:i64=row.try_get("unit_cost_minor")?;let item:String=row.try_get("inventory_item_id")?;
+  let prior:i64=sqlx::query_scalar("SELECT COALESCE(SUM(quantity),0) FROM credit_note_lines WHERE invoice_line_id=?").bind(&line.invoice_line_id).fetch_one(&mut *tx).await?;if line.quantity>qty.saturating_sub(prior){tx.rollback().await?;return Err(AppError::invalid_input());}
+  let gross=price.checked_mul(line.quantity).ok_or_else(AppError::invalid_input)?;let discount_share=if subtotal>0{(gross as i128*discount as i128/subtotal as i128) as i64}else{0};let amount=gross.saturating_sub(discount_share);let base=convert_to_base(amount,rate)?;
+  total=total.checked_add(amount).ok_or_else(AppError::invalid_input)?;base_total=base_total.checked_add(base).ok_or_else(AppError::invalid_input)?;cogs=cogs.checked_add(cost.checked_mul(line.quantity).ok_or_else(AppError::invalid_input)?).ok_or_else(AppError::invalid_input)?;lines_to_post.push((line.invoice_line_id.clone(),item,line.quantity,amount,base,cost));}
+ if total<=0{tx.rollback().await?;return Err(AppError::invalid_input());}
+ let id=new_id()?;sqlx::query("INSERT INTO credit_notes(id,credit_note_number,invoice_id,customer_id,reason,amount_minor,base_amount_minor,restock,created_by_user_id) VALUES(?,?,?,?,?,?,?,?,?)").bind(&id).bind(input.credit_note_number.trim()).bind(&input.invoice_id).bind(customer.as_deref()).bind(input.reason.trim()).bind(total).bind(base_total).bind(if input.restock{1_i64}else{0_i64}).bind(&s.user.id).execute(&mut *tx).await?;
+ for (invoice_line,item,qty,amount,base,cost) in lines_to_post{let line_id=new_id()?;sqlx::query("INSERT INTO credit_note_lines(id,credit_note_id,invoice_line_id,quantity,amount_minor,base_amount_minor) VALUES(?,?,?,?,?,?)").bind(&line_id).bind(&id).bind(&invoice_line).bind(qty).bind(amount).bind(base).execute(&mut *tx).await?;
+  if input.restock{sqlx::query("INSERT INTO inventory_movements(id,inventory_item_id,quantity_delta,movement_type,reference_type,reference_id,unit_cost_minor,note,created_by_user_id) VALUES(?,?,?,'return','credit_note_line',?,?,?,'Customer return',?)").bind(new_id()?).bind(item).bind(qty).bind(&line_id).bind(cost).bind(&s.user.id).execute(&mut *tx).await?;}}
+ sqlx::query("UPDATE credit_notes SET status='posted' WHERE id=? AND status='draft'").bind(&id).execute(&mut *tx).await?;
+ let mut journal=vec![JournalLine{code:RETURNS_ACCOUNT,debit:base_total,credit:0,memo:"Sales credit note"},JournalLine{code:AR_ACCOUNT,debit:0,credit:base_total,memo:"Reduce customer receivable"}];
+ if input.restock&&cogs>0{journal.push(JournalLine{code:INVENTORY_ACCOUNT,debit:cogs,credit:0,memo:"Returned goods restocked"});journal.push(JournalLine{code:COGS_ACCOUNT,debit:0,credit:cogs,memo:"Reverse cost of goods sold"});}
+ post_journal(&mut tx,&format!("J-CN-{}",id),"credit_note",&id,"Customer credit note",&s.user.id,&journal).await?;auth_service::insert_audit(&mut tx,Some(&s.user.id),None,"sales.credit_note.post","credit_note",Some(&id),"success",None).await?;tx.commit().await?;Ok(CreditNoteRecord{id,credit_note_number:input.credit_note_number,amount_minor:total,base_amount_minor:base_total})
+}
+#[derive(Debug,Clone,Deserialize)]
+pub struct RecordRefundInput{pub refund_number:String,pub payment_id:String,pub amount_base_minor:i64,pub method:String,pub reason:String}
+#[tauri::command]
+pub async fn record_payment_refund(startup:State<'_,AppStartupState>,token:String,input:RecordRefundInput)->Result<String,AppError>{
+ let token=Zeroizing::new(token);if !valid_number(&input.refund_number)||!valid_uuid(&input.payment_id)||input.amount_base_minor<=0||!valid_method(&input.method)||input.reason.trim().is_empty()||input.reason.len()>500{return Err(AppError::invalid_input());}
+ let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;let s=auth_service::require_permission(op.connection(),&token,"payments.manage").await.map_err(AppError::from_auth)?;let mut tx=op.connection().begin().await?;
+ let payment=sqlx::query("SELECT base_amount_minor FROM payments WHERE id=?").bind(&input.payment_id).fetch_optional(&mut *tx).await?.ok_or_else(AppError::invalid_input)?;let paid:i64=payment.try_get("base_amount_minor")?;let refunded:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM payment_refunds WHERE payment_id=?").bind(&input.payment_id).fetch_one(&mut *tx).await?;if input.amount_base_minor>paid.saturating_sub(refunded){tx.rollback().await?;return Err(AppError::invalid_input());}
+ let cash=if input.method=="cash"{Some(open_cash_session_id(&mut tx).await?.ok_or_else(AppError::invalid_input)?)}else{None};let allocated:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM payment_allocations WHERE payment_id=?").bind(&input.payment_id).fetch_one(&mut *tx).await?;let unallocated=paid.saturating_sub(allocated);let prior_refunds=refunded;let remaining_advance=unallocated.saturating_sub(prior_refunds);let advance=input.amount_base_minor.min(remaining_advance);let ar=input.amount_base_minor-advance;let id=new_id()?;
+ sqlx::query("INSERT INTO payment_refunds(id,refund_number,payment_id,amount_base_minor,method,cash_session_id,reason,created_by_user_id) VALUES(?,?,?,?,?,?,?,?)").bind(&id).bind(input.refund_number.trim()).bind(&input.payment_id).bind(input.amount_base_minor).bind(&input.method).bind(cash.as_deref()).bind(input.reason.trim()).bind(&s.user.id).execute(&mut *tx).await?;
+ let cash_code=if input.method=="cash"{CASH_ACCOUNT}else{BANK_ACCOUNT};let mut jl=Vec::new();if advance>0{jl.push(JournalLine{code:CUSTOMER_ADVANCE_ACCOUNT,debit:advance,credit:0,memo:"Refund unallocated customer credit"});}if ar>0{jl.push(JournalLine{code:AR_ACCOUNT,debit:ar,credit:0,memo:"Refund customer payment"});}jl.push(JournalLine{code:cash_code,debit:0,credit:input.amount_base_minor,memo:"Refund paid"});
+ post_journal(&mut tx,&format!("J-REF-{}",id),"payment_refund",&id,"Customer payment refund",&s.user.id,&jl).await?;
+ if let Some(sid)=cash.as_deref(){add_cash_tx(&mut tx,sid,"cash_out",input.amount_base_minor,"payment_refund",&id,Some(&input.reason),&s.user.id).await?;}if input.method!="cash"{sqlx::query("INSERT INTO bank_transactions(id,transaction_number,direction,amount_minor,description,reference_text,created_by_user_id) VALUES(?,?,'out',?,?,?,?)").bind(new_id()?).bind(format!("BT-{}",id)).bind(input.amount_base_minor).bind("Customer refund").bind(input.reason.as_str()).bind(&s.user.id).execute(&mut *tx).await?;}
+ auth_service::insert_audit(&mut tx,Some(&s.user.id),None,"payments.refund","payment_refund",Some(&id),"success",None).await?;tx.commit().await?;Ok(id)
+}
+#[derive(Debug,Clone,Deserialize)]
+pub struct CreateDailyClosingInput{pub closing_date:String,pub from_utc:String,pub to_utc:String}
+#[tauri::command]
+pub async fn create_daily_closing(startup:State<'_,AppStartupState>,token:String,input:CreateDailyClosingInput)->Result<String,AppError>{
+ let token=Zeroizing::new(token);if input.closing_date.len()!=10||input.from_utc.len()<20||input.to_utc.len()<20||input.from_utc>=input.to_utc{return Err(AppError::invalid_input());}
+ let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;let s=auth_service::require_permission(op.connection(),&token,"cash.manage").await.map_err(AppError::from_auth)?;let mut tx=op.connection().begin().await?;
+ let sales:i64=sqlx::query_scalar("SELECT COALESCE(SUM(base_total_minor),0) FROM sales WHERE created_at_utc>=? AND created_at_utc<? AND status='posted'").bind(&input.from_utc).bind(&input.to_utc).fetch_one(&mut *tx).await?;
+ let payments:i64=sqlx::query_scalar("SELECT COALESCE(SUM(base_amount_minor),0) FROM payments WHERE created_at_utc>=? AND created_at_utc<?").bind(&input.from_utc).bind(&input.to_utc).fetch_one(&mut *tx).await?;
+ let refunds:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM payment_refunds WHERE created_at_utc>=? AND created_at_utc<?").bind(&input.from_utc).bind(&input.to_utc).fetch_one(&mut *tx).await?;
+ let expenses:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_minor),0) FROM expenses WHERE created_at_utc>=? AND created_at_utc<?").bind(&input.from_utc).bind(&input.to_utc).fetch_one(&mut *tx).await?;
+ let receivables:i64=sqlx::query_scalar("SELECT COALESCE(SUM(i.base_total_minor-COALESCE(p.paid,0)-COALESCE(c.credited,0)),0) FROM invoices i LEFT JOIN (SELECT invoice_id,SUM(amount_base_minor) paid FROM payment_allocations GROUP BY invoice_id) p ON p.invoice_id=i.id LEFT JOIN (SELECT invoice_id,SUM(base_amount_minor) credited FROM credit_notes GROUP BY invoice_id) c ON c.invoice_id=i.id WHERE i.issued_at_utc<?").bind(&input.to_utc).fetch_one(&mut *tx).await?;
+ let payables:i64=sqlx::query_scalar("SELECT COALESCE(SUM(b.base_total_minor-COALESCE(p.paid,0)),0) FROM supplier_bills b LEFT JOIN (SELECT supplier_bill_id,SUM(amount_base_minor) paid FROM supplier_payment_allocations GROUP BY supplier_bill_id) p ON p.supplier_bill_id=b.id WHERE b.status<>'cancelled' AND b.created_at_utc<?").bind(&input.to_utc).fetch_one(&mut *tx).await?;
+ let id=new_id()?;sqlx::query("INSERT INTO daily_closings(id,closing_date,from_utc,to_utc,sales_base_minor,payments_base_minor,refunds_base_minor,expenses_base_minor,receivables_base_minor,payables_base_minor,closed_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(&id).bind(&input.closing_date).bind(&input.from_utc).bind(&input.to_utc).bind(sales).bind(payments).bind(refunds).bind(expenses).bind(receivables).bind(payables).bind(&s.user.id).execute(&mut *tx).await?;
+ auth_service::insert_audit(&mut tx,Some(&s.user.id),None,"finance.daily_closing.create","daily_closing",Some(&id),"success",None).await?;tx.commit().await?;Ok(id)
+}
+#[derive(Debug,Clone,Serialize)]
+pub struct SupplierBillRecord{pub id:String,pub bill_number:String,pub supplier_id:String,pub supplier_name:String,pub base_total_minor:i64,pub paid_base_minor:i64,pub balance_base_minor:i64,pub status:String,pub due_at_utc:Option<String>}
+#[tauri::command]
+pub async fn list_supplier_bills(startup:State<'_,AppStartupState>,token:String,limit:i64,offset:i64)->Result<Vec<SupplierBillRecord>,AppError>{
+ let token=Zeroizing::new(token);if !(1..=100).contains(&limit)||offset<0{return Err(AppError::invalid_input());}let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;auth_service::require_permission(op.connection(),&token,"supplier_payables.read").await.map_err(AppError::from_auth)?;
+ let rows=sqlx::query("SELECT b.id,b.bill_number,b.supplier_id,s.name AS supplier_name,b.base_total_minor,b.status,b.due_at_utc,COALESCE((SELECT SUM(a.amount_base_minor) FROM supplier_payment_allocations a WHERE a.supplier_bill_id=b.id),0) AS paid FROM supplier_bills b JOIN suppliers s ON s.id=b.supplier_id ORDER BY b.created_at_utc DESC LIMIT ? OFFSET ?").bind(limit).bind(offset).fetch_all(op.connection()).await?;
+ rows.into_iter().map(|r|{let total:i64=r.try_get("base_total_minor")?;let paid:i64=r.try_get("paid")?;Ok(SupplierBillRecord{id:r.try_get("id")?,bill_number:r.try_get("bill_number")?,supplier_id:r.try_get("supplier_id")?,supplier_name:r.try_get("supplier_name")?,base_total_minor:total,paid_base_minor:paid,balance_base_minor:total.saturating_sub(paid),status:r.try_get("status")?,due_at_utc:r.try_get("due_at_utc")?})}).collect::<Result<Vec<_>,sqlx::Error>>().map_err(AppError::from)
+}

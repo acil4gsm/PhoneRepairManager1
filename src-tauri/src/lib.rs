@@ -5,6 +5,8 @@ mod backup;
 mod backup_automation;
 pub mod backup_recovery;
 mod commands;
+#[rustfmt::skip]
+mod finance;
 mod database;
 mod key_manager;
 mod lifecycle;
@@ -82,7 +84,22 @@ pub fn run() {
             purchasing::list_supplier_returns,
             purchasing::post_supplier_return,
             purchasing::cancel_supplier_return,
-            purchasing::adjust_purchase_order_line_quantity
+            purchasing::adjust_purchase_order_line_quantity,
+            finance::post_pos_sale,
+            finance::list_invoices,
+            finance::record_payment,
+            finance::open_cash_register,
+            finance::get_open_cash_register,
+            finance::close_cash_register,
+            finance::create_expense,
+            finance::create_fx_rate,
+            finance::get_finance_summary,
+            finance::create_supplier_bill,
+            finance::record_supplier_payment,
+            finance::create_credit_note,
+            finance::record_payment_refund,
+            finance::create_daily_closing,
+            finance::list_supplier_bills
         ])
         .setup(|app| {
             // Always register a startup state so initialization failures can be

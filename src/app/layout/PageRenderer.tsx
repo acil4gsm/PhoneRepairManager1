@@ -19,6 +19,7 @@ const Devices = lazy(() => import('../../features/devices/Devices'))
 const RepairOrders = lazy(() => import('../../features/repairs/RepairOrders'))
 const Inventory = lazy(() => import('../../features/inventory/Inventory'))
 const Suppliers = lazy(() => import('../../features/suppliers/Suppliers'))
+const FinanceWorkspace = lazy(() => import('../../features/finance/FinanceWorkspace'))
 
 interface PageRendererProps {
   activePage: PageId
@@ -36,6 +37,7 @@ interface PageRendererProps {
   calendarSettings: BusinessCalendarSettings
   t: (key: TranslationKey) => string
   authToken: string | null
+  permissions: string[]
   canManageBackup: boolean
   canReadCustomers: boolean
   canWriteCustomers: boolean
@@ -65,6 +67,7 @@ export default function PageRenderer({
   calendarSettings,
   t,
   authToken,
+  permissions,
   canManageBackup,
   canReadCustomers,
   canWriteCustomers,
@@ -132,6 +135,12 @@ export default function PageRenderer({
           colors={colors}
           t={t}
         />
+      ) : activePage === 'Invoices' ? (
+        <FinanceWorkspace key={`${authToken ?? 'signed-out'}:sales`} mode="sales" token={authToken} permissions={permissions} language={language} theme={theme} colors={colors} t={t} />
+      ) : activePage === 'Expenses' ? (
+        <FinanceWorkspace key={`${authToken ?? 'signed-out'}:expenses`} mode="expenses" token={authToken} permissions={permissions} language={language} theme={theme} colors={colors} t={t} />
+      ) : activePage === 'Reports' ? (
+        <FinanceWorkspace key={`${authToken ?? 'signed-out'}:reports`} mode="reports" token={authToken} permissions={permissions} language={language} theme={theme} colors={colors} t={t} />
       ) : activePage === 'Settings' ? (
         <Settings
           themeName={themeName}

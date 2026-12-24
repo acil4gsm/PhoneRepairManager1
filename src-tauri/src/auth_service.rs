@@ -598,7 +598,7 @@ mod tests {
 
             assert!(bootstrap.user.is_super_admin);
             assert_eq!(bootstrap.user.username, "Root.Admin");
-            assert_eq!(bootstrap.permissions.len(), 25);
+            assert_eq!(bootstrap.permissions.len(), 30);
             assert!(!setup_required(&mut connection).await.unwrap());
 
             let stored_bootstrap_digest: String =

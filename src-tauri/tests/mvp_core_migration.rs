@@ -44,6 +44,27 @@ fn core_mvp_tables_are_created_by_additive_migrations() {
             "purchase_receipt_lines",
             "supplier_returns",
             "supplier_return_lines",
+            "financial_accounts",
+            "journal_entries",
+            "journal_lines",
+            "fx_rates",
+            "sales",
+            "invoices",
+            "invoice_lines",
+            "payments",
+            "payment_allocations",
+            "credit_notes",
+            "credit_note_lines",
+            "payment_refunds",
+            "cash_register_sessions",
+            "cash_register_transactions",
+            "expenses",
+            "supplier_bills",
+            "supplier_bill_lines",
+            "supplier_payments",
+            "supplier_payment_allocations",
+            "bank_transactions",
+            "daily_closings",
         ] {
             let exists: i64 = sqlx::query_scalar(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
@@ -60,7 +81,7 @@ fn core_mvp_tables_are_created_by_additive_migrations() {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(schema_version, 9);
+        assert_eq!(schema_version, 10);
         pool.close().await;
     });
 }
@@ -678,6 +699,80 @@ fn purchase_order_lifecycle_and_submitted_terms_are_guarded() {
             .execute(&pool)
             .await;
         assert!(reopen.is_err());
+        pool.close().await;
+    });
+}
+
+#[test]
+fn phase_six_journal_requires_balanced_entries_and_locks_posted_history() {
+    run(async {
+        let pool = migrated_pool().await;
+        let user = "00000000-0000-4000-8000-000000000901";
+        sqlx::query("INSERT INTO users(id,username,username_normalized,display_name,password_hash) VALUES(?,?,?,?,?)")
+            .bind(user).bind("finance.test").bind("finance.test").bind("Finance Test").bind("$argon2id$test-phc-placeholder")
+            .execute(&pool).await.unwrap();
+
+        let unbalanced = "00000000-0000-4000-8000-000000000902";
+        sqlx::query("INSERT INTO journal_entries(id,entry_number,source_type,source_id,description) VALUES(?,?,?,?,?)")
+            .bind(unbalanced).bind("J-TEST-UNBALANCED").bind("test").bind("00000000-0000-4000-8000-000000000903").bind("Unbalanced test")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO journal_lines(id,journal_entry_id,account_id,debit_minor,credit_minor) VALUES(?,?,?,?,?)")
+            .bind("00000000-0000-4000-8000-000000000904").bind(unbalanced).bind("20000000-0000-4000-8000-000000000001").bind(100_i64).bind(0_i64)
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO journal_lines(id,journal_entry_id,account_id,debit_minor,credit_minor) VALUES(?,?,?,?,?)")
+            .bind("00000000-0000-4000-8000-000000000905").bind(unbalanced).bind("20000000-0000-4000-8000-000000000008").bind(0_i64).bind(90_i64)
+            .execute(&pool).await.unwrap();
+        let rejected = sqlx::query("UPDATE journal_entries SET status='posted',posted_by_user_id=?,posted_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?")
+            .bind(user).bind(unbalanced).execute(&pool).await;
+        assert!(rejected.is_err(), "unbalanced journals must never post");
+
+        let balanced = "00000000-0000-4000-8000-000000000906";
+        sqlx::query("INSERT INTO journal_entries(id,entry_number,source_type,source_id,description) VALUES(?,?,?,?,?)")
+            .bind(balanced).bind("J-TEST-BALANCED").bind("test").bind("00000000-0000-4000-8000-000000000907").bind("Balanced test")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO journal_lines(id,journal_entry_id,account_id,debit_minor,credit_minor) VALUES(?,?,?,?,?)")
+            .bind("00000000-0000-4000-8000-000000000908").bind(balanced).bind("20000000-0000-4000-8000-000000000001").bind(125_i64).bind(0_i64)
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO journal_lines(id,journal_entry_id,account_id,debit_minor,credit_minor) VALUES(?,?,?,?,?)")
+            .bind("00000000-0000-4000-8000-000000000909").bind(balanced).bind("20000000-0000-4000-8000-000000000008").bind(0_i64).bind(125_i64)
+            .execute(&pool).await.unwrap();
+        sqlx::query("UPDATE journal_entries SET status='posted',posted_by_user_id=?,posted_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?")
+            .bind(user).bind(balanced).execute(&pool).await.unwrap();
+        let edit = sqlx::query("UPDATE journal_lines SET debit_minor=124 WHERE id='00000000-0000-4000-8000-000000000908'")
+            .execute(&pool).await;
+        assert!(edit.is_err(), "posted journal lines must be immutable");
+        pool.close().await;
+    });
+}
+
+#[test]
+fn phase_six_payment_allocations_cannot_overpay_invoice() {
+    run(async {
+        let pool = migrated_pool().await;
+        let user = "00000000-0000-4000-8000-000000000911";
+        sqlx::query("INSERT INTO users(id,username,username_normalized,display_name,password_hash) VALUES(?,?,?,?,?)")
+            .bind(user).bind("finance.test2").bind("finance.test2").bind("Finance Test 2").bind("$argon2id$test-phc-placeholder")
+            .execute(&pool).await.unwrap();
+        let sale = "00000000-0000-4000-8000-000000000912";
+        let invoice = "00000000-0000-4000-8000-000000000913";
+        sqlx::query("INSERT INTO sales(id,operation_uuid,sale_number,currency_code,fx_rate_micros,subtotal_minor,discount_minor,total_minor,base_total_minor,created_by_user_id) VALUES(?,?,?,'DZD',1000000,100,0,100,100,?)")
+            .bind(sale).bind("phase6-operation-0001").bind("SALE-TEST-1").bind(user).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO invoices(id,invoice_number,sale_id,currency_code,fx_rate_micros,subtotal_minor,discount_minor,total_minor,base_total_minor,issued_by_user_id) VALUES(?,?,?,'DZD',1000000,100,0,100,100,?)")
+            .bind(invoice).bind("INV-TEST-1").bind(sale).bind(user).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE invoices SET status='issued' WHERE id=?").bind(invoice).execute(&pool).await.unwrap();
+
+        let payment1 = "00000000-0000-4000-8000-000000000914";
+        sqlx::query("INSERT INTO payments(id,operation_uuid,payment_number,currency_code,fx_rate_micros,amount_minor,base_amount_minor,method,created_by_user_id) VALUES(?,?,?,'DZD',1000000,80,80,'other',?)")
+            .bind(payment1).bind("phase6-payment-0001").bind("PAY-TEST-1").bind(user).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO payment_allocations(id,payment_id,invoice_id,amount_base_minor) VALUES(?,?,?,80)")
+            .bind("00000000-0000-4000-8000-000000000915").bind(payment1).bind(invoice).execute(&pool).await.unwrap();
+
+        let payment2 = "00000000-0000-4000-8000-000000000916";
+        sqlx::query("INSERT INTO payments(id,operation_uuid,payment_number,currency_code,fx_rate_micros,amount_minor,base_amount_minor,method,created_by_user_id) VALUES(?,?,?,'DZD',1000000,30,30,'other',?)")
+            .bind(payment2).bind("phase6-payment-0002").bind("PAY-TEST-2").bind(user).execute(&pool).await.unwrap();
+        let overpayment = sqlx::query("INSERT INTO payment_allocations(id,payment_id,invoice_id,amount_base_minor) VALUES(?,?,?,30)")
+            .bind("00000000-0000-4000-8000-000000000917").bind(payment2).bind(invoice).execute(&pool).await;
+        assert!(overpayment.is_err(), "invoice allocations must never exceed the remaining invoice balance");
         pool.close().await;
     });
 }

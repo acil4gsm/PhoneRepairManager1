@@ -1,0 +1,272 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { ClipboardList, RefreshCw, ShoppingCart, Wallet } from 'lucide-react'
+import type { ThemeColors, ThemeConfig } from '../../app/config/theme'
+import type { Language, TranslationKey } from '../../app/i18n'
+import { formatCurrencyMinorUnits, parseMinorUnits } from '../inventory/money'
+
+type Mode = 'sales' | 'expenses' | 'reports'
+interface Props { mode: Mode; token: string | null; permissions: string[]; language: Language; theme: ThemeConfig; colors: ThemeColors; t: (key: TranslationKey) => string }
+interface Item { id: string; sku: string; name: string; quantity_on_hand: number; sale_price_minor: number; cost_minor: number; is_active: boolean }
+interface Customer { id: string; customer_number: string; full_name: string; phone: string }
+interface Invoice { id: string; invoice_number: string; sale_number: string; customer_id: string | null; customer_name: string | null; currency_code: string; total_minor: number; base_total_minor: number; paid_base_minor: number; credited_base_minor: number; balance_base_minor: number; issued_at_utc: string }
+interface CashSession { id: string; opened_at_utc: string; opening_cash_minor: number; expected_cash_minor: number; version: number; status: string }
+interface Supplier { id: string; supplier_code: string; name: string }
+interface SupplierBill { id: string; bill_number: string; supplier_id: string; supplier_name: string; base_total_minor: number; paid_base_minor: number; balance_base_minor: number; status: string; due_at_utc: string | null }
+interface Summary { sales_base_minor: number; payments_base_minor: number; receivables_base_minor: number; payables_base_minor: number; expenses_minor: number; refunds_base_minor: number }
+
+const localeFor: Record<Language, string> = { en: 'en-DZ', ar: 'ar-DZ', fr: 'fr-DZ' }
+const money = (amount: number, language: Language) => formatCurrencyMinorUnits(amount, localeFor[language], 'DZD')
+
+export default function FinanceWorkspace({ mode, token, permissions, language, theme, colors, t }: Props) {
+  const [items, setItems] = useState<Item[]>([])
+  const [invoices, setInvoices] = useState<Invoice[]>([])
+  const [customers, setCustomers] = useState<Customer[]>([])
+  const [customerId, setCustomerId] = useState('')
+  const [cashSession, setCashSession] = useState<CashSession | null>(null)
+  const [suppliers, setSuppliers] = useState<Supplier[]>([])
+  const [bills, setBills] = useState<SupplierBill[]>([])
+  const [summary, setSummary] = useState<Summary | null>(null)
+  const [cart, setCart] = useState<Array<{ itemId: string; quantity: number }>>([])
+  const [discount, setDiscount] = useState('0')
+  const [selectedInvoice, setSelectedInvoice] = useState('')
+  const [paymentAmount, setPaymentAmount] = useState('')
+  const [paymentMethod, setPaymentMethod] = useState('cash')
+  const [openingAmount, setOpeningAmount] = useState('0')
+  const [actualAmount, setActualAmount] = useState('')
+  const [expenseNumber, setExpenseNumber] = useState('')
+  const [expenseCategory, setExpenseCategory] = useState('')
+  const [expenseDescription, setExpenseDescription] = useState('')
+  const [expenseAmount, setExpenseAmount] = useState('')
+  const [expenseMethod, setExpenseMethod] = useState('cash')
+  const [supplierId, setSupplierId] = useState('')
+  const [billNumber, setBillNumber] = useState('')
+  const [billDescription, setBillDescription] = useState('')
+  const [billAmount, setBillAmount] = useState('')
+  const [billDueDate, setBillDueDate] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+
+  const can = (permission: string) => permissions.includes(permission)
+  const canReadSales = can('sales.read')
+  const canCreateSales = can('sales.create')
+  const canManagePayments = can('payments.manage')
+  const canManageCash = can('cash.manage')
+  const canReadCash = can('cash.read') || canManageCash
+  const canManageExpenses = can('expenses.manage')
+  const canReadBills = can('supplier_payables.read') || can('supplier_payables.manage')
+  const canManageBills = can('supplier_payables.manage')
+  const canReadReports = can('reports.read')
+  const cardStyle = { background: colors.surface, borderColor: colors.border }
+  const buttonStyle = { background: theme.primary, color: '#fff' }
+  const format = (n: number) => money(n, language)
+
+  const loadSales = useCallback(async () => {
+    if (!isTauri() || !token) return
+    if (permissions.includes('inventory.read')) {
+      const inventory = await invoke<Item[]>('list_inventory_items', { token, search: null, category: null, lowStockOnly: false, includeInactive: false, limit: 100, offset: 0 })
+      setItems(inventory)
+    }
+    if (permissions.includes('customers.read')) setCustomers(await invoke<Customer[]>('list_customers', { token, includeArchived: false, limit: 100, offset: 0 }))
+    if (canReadSales) setInvoices(await invoke<Invoice[]>('list_invoices', { token, limit: 100, offset: 0 }))
+    if (canReadCash) setCashSession(await invoke<CashSession | null>('get_open_cash_register', { token }))
+  }, [token, canReadSales, canReadCash, permissions])
+
+  const loadBills = useCallback(async () => {
+    if (!isTauri() || !token) return
+    if (canReadBills) setBills(await invoke<SupplierBill[]>('list_supplier_bills', { token, limit: 100, offset: 0 }))
+    if (permissions.includes('purchasing.read')) setSuppliers(await invoke<Supplier[]>('list_suppliers', { token, search: null, includeInactive: false, limit: 100, offset: 0 }))
+    if (canReadCash) setCashSession(await invoke<CashSession | null>('get_open_cash_register', { token }))
+  }, [token, canReadBills, canReadCash, permissions])
+
+  const loadReports = useCallback(async () => {
+    if (!isTauri() || !token || !canReadReports) return
+    setSummary(await invoke<Summary>('get_finance_summary', { token }))
+  }, [token, canReadReports])
+
+  const refresh = useCallback(async () => {
+    setError('')
+    try {
+      if (mode === 'sales') await loadSales()
+      else if (mode === 'expenses') await loadBills()
+      else await loadReports()
+    } catch { setError(t('finance.error')) }
+  }, [mode, loadSales, loadBills, loadReports, t])
+
+  useEffect(() => { void refresh() }, [refresh])
+
+  const cartTotal = useMemo(() => cart.reduce((sum, line) => {
+    const item = items.find(value => value.id === line.itemId)
+    return sum + (item ? item.sale_price_minor * line.quantity : 0)
+  }, 0), [cart, items])
+
+  function addToCart(item: Item) {
+    setCart(current => {
+      const existing = current.find(line => line.itemId === item.id)
+      if (existing) return current.map(line => line.itemId === item.id ? { ...line, quantity: Math.min(item.quantity_on_hand, line.quantity + 1) } : line)
+      return [...current, { itemId: item.id, quantity: 1 }]
+    })
+  }
+
+  async function submitSale() {
+    if (!token || cart.length === 0) return
+    const discountMinor = parseMinorUnits(discount)
+    if (discountMinor === null || discountMinor > cartTotal) { setError(t('finance.invalidAmount')); return }
+    setBusy(true); setError(''); setMessage('')
+    try {
+      const stamp = Date.now()
+      const result = await invoke<{ sale_id: string; invoice_id: string; invoice_number: string; total_minor: number }>('post_pos_sale', {
+        token, input: { operation_uuid: crypto.randomUUID(), sale_number: `POS-${stamp}`, invoice_number: `INV-${stamp}`, customer_id: customerId || null, currency_code: 'DZD', discount_minor: discountMinor, lines: cart.map(line => ({ inventory_item_id: line.itemId, quantity: line.quantity })) },
+      })
+      setCart([]); setDiscount('0'); setCustomerId(''); setSelectedInvoice(result.invoice_id)
+      setMessage(`${t('finance.salePosted')}: ${result.invoice_number} · ${format(result.total_minor)}`)
+      await loadSales()
+    } catch { setError(t('finance.saleFailed')) }
+    finally { setBusy(false) }
+  }
+
+  async function submitPayment(event: FormEvent) {
+    event.preventDefault()
+    const invoice = invoices.find(value => value.id === selectedInvoice)
+    const amount = parseMinorUnits(paymentAmount)
+    if (!token || !invoice || amount === null || amount <= 0 || amount > invoice.balance_base_minor) { setError(t('finance.invalidAmount')); return }
+    setBusy(true); setError(''); setMessage('')
+    try {
+      await invoke('record_payment', { token, input: { operation_uuid: crypto.randomUUID(), payment_number: `PAY-${Date.now()}`, customer_id: invoice.customer_id, currency_code: 'DZD', amount_minor: amount, method: paymentMethod, reference_text: null, allocations: [{ invoice_id: invoice.id, amount_base_minor: amount }] } })
+      setPaymentAmount(''); setMessage(t('finance.paymentPosted')); await loadSales()
+    } catch { setError(t('finance.paymentFailed')) }
+    finally { setBusy(false) }
+  }
+
+  async function openCash() {
+    const amount = parseMinorUnits(openingAmount)
+    if (!token || amount === null) { setError(t('finance.invalidAmount')); return }
+    setBusy(true); setError('')
+    try { await invoke('open_cash_register', { token, openingCashMinor: amount }); setMessage(t('finance.cashOpened')); await refresh() }
+    catch { setError(t('finance.cashOpenFailed')) }
+    finally { setBusy(false) }
+  }
+
+  async function closeCash(event: FormEvent) {
+    event.preventDefault()
+    const amount = parseMinorUnits(actualAmount)
+    if (!token || !cashSession || amount === null) { setError(t('finance.invalidAmount')); return }
+    setBusy(true); setError('')
+    try { await invoke('close_cash_register', { token, sessionId: cashSession.id, expectedVersion: cashSession.version, actualCashMinor: amount }); setActualAmount(''); setMessage(t('finance.cashClosed')); await refresh() }
+    catch { setError(t('finance.cashCloseFailed')) }
+    finally { setBusy(false) }
+  }
+
+  async function submitExpense(event: FormEvent) {
+    event.preventDefault()
+    const amount = parseMinorUnits(expenseAmount)
+    if (!token || amount === null || amount <= 0) { setError(t('finance.invalidAmount')); return }
+    setBusy(true); setError('')
+    try {
+      await invoke('create_expense', { token, input: { operation_uuid: crypto.randomUUID(), expense_number: expenseNumber, category: expenseCategory, description: expenseDescription, amount_minor: amount, method: expenseMethod, reference_text: null } })
+      setExpenseNumber(''); setExpenseCategory(''); setExpenseDescription(''); setExpenseAmount(''); setMessage(t('finance.expensePosted')); await refresh()
+    } catch { setError(t('finance.expenseFailed')) }
+    finally { setBusy(false) }
+  }
+
+  async function submitBill(event: FormEvent) {
+    event.preventDefault()
+    const amount = parseMinorUnits(billAmount)
+    if (!token || !supplierId || amount === null || amount <= 0) { setError(t('finance.invalidAmount')); return }
+    setBusy(true); setError('')
+    try {
+      await invoke('create_supplier_bill', { token, input: { bill_number: billNumber, supplier_id: supplierId, purchase_order_id: null, currency_code: 'DZD', total_minor: amount, due_at_utc: billDueDate ? new Date(`${billDueDate}T23:59:59Z`).toISOString() : null, description: billDescription } })
+      setBillNumber(''); setBillDescription(''); setBillAmount(''); setBillDueDate(''); setMessage(t('finance.billPosted')); await loadBills()
+    } catch { setError(t('finance.billFailed')) }
+    finally { setBusy(false) }
+  }
+
+  async function payBill(bill: SupplierBill) {
+    if (!token || bill.balance_base_minor <= 0) return
+    setBusy(true); setError('')
+    try {
+      await invoke('record_supplier_payment', { token, input: { operation_uuid: crypto.randomUUID(), payment_number: `SPAY-${Date.now()}`, supplier_id: bill.supplier_id, amount_base_minor: bill.balance_base_minor, method: 'bank_transfer', reference_text: null, allocations: [{ supplier_bill_id: bill.id, amount_base_minor: bill.balance_base_minor }] } })
+      setMessage(t('finance.supplierPaymentPosted')); await loadBills()
+    } catch { setError(t('finance.supplierPaymentFailed')) }
+    finally { setBusy(false) }
+  }
+
+  if (!isTauri()) return <section className="rounded-2xl border p-8 text-center" style={cardStyle}>{t('finance.desktopOnly')}</section>
+
+  const header = mode === 'sales' ? t('page.invoices') : mode === 'expenses' ? t('page.expenses') : t('page.reports')
+  return (
+    <section className="space-y-6" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div><h1 className="text-2xl font-bold">{header}</h1><p className="mt-1 text-sm" style={{ color: colors.muted }}>{t('finance.description')}</p></div>
+        <button onClick={() => void refresh()} disabled={busy} className="inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm" style={cardStyle}><RefreshCw size={16}/>{t('finance.refresh')}</button>
+      </header>
+      {error && <p role="alert" className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      {message && <p role="status" className="rounded-xl border p-3 text-sm" style={{ borderColor: theme.primary, color: theme.primary }}>{message}</p>}
+
+      {mode === 'sales' && (
+        <>
+          {canReadCash && <section className="rounded-2xl border p-4" style={cardStyle}>
+            <div className="flex items-center justify-between gap-3"><h2 className="font-semibold flex items-center gap-2"><Wallet size={18}/>{t('finance.cashRegister')}</h2>
+              {cashSession ? <span className="text-sm">{t('finance.expectedCash')}: <strong>{format(cashSession.expected_cash_minor)}</strong></span> : <span className="text-sm" style={{color:colors.muted}}>{t('finance.noOpenCash')}</span>}
+            </div>
+            {cashSession && canManageCash ? <form onSubmit={closeCash} className="mt-3 flex flex-wrap gap-2"><input value={actualAmount} onChange={e=>setActualAmount(e.target.value)} inputMode="decimal" placeholder={t('finance.actualCash')} className="min-w-0 flex-1 rounded-lg border px-3 py-2" style={cardStyle}/><button disabled={busy} className="rounded-lg px-4 py-2 text-sm" style={buttonStyle}>{t('finance.closeCash')}</button></form>
+              : !cashSession && canManageCash ? <div className="mt-3 flex flex-wrap gap-2"><input value={openingAmount} onChange={e=>setOpeningAmount(e.target.value)} inputMode="decimal" placeholder={t('finance.openingCash')} className="min-w-0 flex-1 rounded-lg border px-3 py-2" style={cardStyle}/><button onClick={()=>void openCash()} disabled={busy} className="rounded-lg px-4 py-2 text-sm" style={buttonStyle}>{t('finance.openCash')}</button></div> : null}
+          </section>}
+          {canCreateSales && <div className="grid gap-5 xl:grid-cols-[1.2fr_0.8fr]">
+            <section className="rounded-2xl border p-4" style={cardStyle}>
+              <h2 className="mb-3 flex items-center gap-2 font-semibold"><ShoppingCart size={18}/>{t('finance.pos')}</h2>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {items.map(item=><button key={item.id} onClick={()=>addToCart(item)} disabled={item.quantity_on_hand<=0} className="rounded-xl border p-3 text-start disabled:opacity-40" style={{borderColor:colors.border}}>
+                  <span className="block font-medium">{item.name}</span><span className="mt-1 block text-xs" style={{color:colors.muted}}>{item.sku} · {t('finance.stock')}: {item.quantity_on_hand}</span><span className="mt-2 block text-sm font-semibold">{format(item.sale_price_minor)}</span>
+                </button>)}
+              </div>
+            </section>
+            <section className="rounded-2xl border p-4" style={cardStyle}>
+              <h2 className="mb-3 font-semibold">{t('finance.cart')}</h2>
+              {cart.length===0 ? <p className="text-sm" style={{color:colors.muted}}>{t('finance.cartEmpty')}</p> : <div className="space-y-3">{cart.map(line=>{const item=items.find(v=>v.id===line.itemId);if(!item)return null;return <div key={line.itemId} className="flex items-center justify-between gap-2 border-b pb-2" style={{borderColor:colors.border}}><div className="min-w-0"><p className="truncate text-sm font-medium">{item.name}</p><p className="text-xs" style={{color:colors.muted}}>{format(item.sale_price_minor)} × {line.quantity}</p></div><div className="flex items-center gap-2"><button onClick={()=>setCart(c=>c.map(x=>x.itemId===line.itemId?{...x,quantity:Math.max(1,x.quantity-1)}:x))} className="rounded border px-2">−</button><span>{line.quantity}</span><button onClick={()=>setCart(c=>c.map(x=>x.itemId===line.itemId?{...x,quantity:Math.min(item.quantity_on_hand,x.quantity+1)}:x))} className="rounded border px-2">+</button><button onClick={()=>setCart(c=>c.filter(x=>x.itemId!==line.itemId))} className="text-xs text-red-600">{t('finance.remove')}</button></div></div>})}
+                <div className="flex items-center justify-between"><span>{t('finance.subtotal')}</span><strong>{format(cartTotal)}</strong></div>
+                <label className="block text-sm">{t('finance.discount')}<input value={discount} onChange={e=>setDiscount(e.target.value)} inputMode="decimal" className="mt-1 w-full rounded-lg border px-3 py-2" style={cardStyle}/></label>
+                <label className="block text-sm">{t('finance.customer')}<select value={customerId} onChange={e=>setCustomerId(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" style={cardStyle}><option value="">{t('finance.walkIn')}</option>{customers.map(customer=><option key={customer.id} value={customer.id}>{customer.full_name} · {customer.phone}</option>)}</select></label>
+                <p className="text-xs" style={{color:colors.muted}}>{t('finance.currencyNote')}</p>
+                <button onClick={()=>void submitSale()} disabled={busy||cart.length===0} className="w-full rounded-xl px-4 py-3 text-sm font-semibold disabled:opacity-50" style={buttonStyle}>{t('finance.completeSale')}</button>
+              </div>}
+            </section>
+          </div>}
+          {canReadSales && <section className="rounded-2xl border p-4" style={cardStyle}>
+            <h2 className="mb-3 flex items-center gap-2 font-semibold"><ClipboardList size={18}/>{t('finance.invoices')}</h2>
+            <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-start" style={{color:colors.muted}}><th className="p-2 text-start">{t('finance.invoice')}</th><th className="p-2 text-start">{t('finance.customer')}</th><th className="p-2 text-end">{t('finance.total')}</th><th className="p-2 text-end">{t('finance.balance')}</th></tr></thead><tbody>{invoices.map(invoice=><tr key={invoice.id} className="border-t" style={{borderColor:colors.border}}><td className="p-2"><button onClick={()=>setSelectedInvoice(invoice.id)} className="underline">{invoice.invoice_number}</button></td><td className="p-2">{invoice.customer_name??t('finance.walkIn')}</td><td className="p-2 text-end">{format(invoice.base_total_minor)}</td><td className="p-2 text-end">{format(invoice.balance_base_minor)}</td></tr>)}</tbody></table></div>
+            {canManagePayments && <form onSubmit={submitPayment} className="mt-4 grid gap-2 md:grid-cols-4">
+              <select value={selectedInvoice} onChange={e=>setSelectedInvoice(e.target.value)} required className="rounded-lg border px-3 py-2" style={cardStyle}><option value="">{t('finance.selectInvoice')}</option>{invoices.filter(v=>v.balance_base_minor>0).map(v=><option key={v.id} value={v.id}>{v.invoice_number} · {format(v.balance_base_minor)}</option>)}</select>
+              <input value={paymentAmount} onChange={e=>setPaymentAmount(e.target.value)} inputMode="decimal" placeholder={t('finance.paymentAmount')} className="rounded-lg border px-3 py-2" style={cardStyle}/>
+              <select value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value)} className="rounded-lg border px-3 py-2" style={cardStyle}><option value="cash">{t('finance.cash')}</option><option value="bank_transfer">{t('finance.bankTransfer')}</option><option value="card">{t('finance.card')}</option><option value="mobile">{t('finance.mobile')}</option><option value="other">{t('finance.other')}</option></select>
+              <button disabled={busy} className="rounded-lg px-4 py-2 text-sm" style={buttonStyle}>{t('finance.recordPayment')}</button>
+            </form>}
+          </section>}
+        </>
+      )}
+
+      {mode === 'expenses' && (
+        <>
+          {canManageExpenses && <form onSubmit={submitExpense} className="rounded-2xl border p-4 space-y-3" style={cardStyle}>
+            <h2 className="font-semibold">{t('finance.newExpense')}</h2>
+            <div className="grid gap-3 md:grid-cols-2"><input required value={expenseNumber} onChange={e=>setExpenseNumber(e.target.value)} placeholder={t('finance.documentNumber')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required value={expenseCategory} onChange={e=>setExpenseCategory(e.target.value)} placeholder={t('finance.category')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required value={expenseDescription} onChange={e=>setExpenseDescription(e.target.value)} placeholder={t('finance.descriptionField')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required value={expenseAmount} onChange={e=>setExpenseAmount(e.target.value)} inputMode="decimal" placeholder={t('finance.amount')} className="rounded-lg border px-3 py-2" style={cardStyle}/><select value={expenseMethod} onChange={e=>setExpenseMethod(e.target.value)} className="rounded-lg border px-3 py-2" style={cardStyle}><option value="cash">{t('finance.cash')}</option><option value="bank_transfer">{t('finance.bankTransfer')}</option><option value="card">{t('finance.card')}</option><option value="mobile">{t('finance.mobile')}</option><option value="other">{t('finance.other')}</option></select></div>
+            <button disabled={busy} className="rounded-xl px-4 py-2 text-sm" style={buttonStyle}>{t('finance.postExpense')}</button>
+          </form>}
+          {canManageBills && <form onSubmit={submitBill} className="rounded-2xl border p-4 space-y-3" style={cardStyle}>
+            <h2 className="font-semibold">{t('finance.newSupplierBill')}</h2>
+            <div className="grid gap-3 md:grid-cols-2"><select required value={supplierId} onChange={e=>setSupplierId(e.target.value)} className="rounded-lg border px-3 py-2" style={cardStyle}><option value="">{t('finance.selectSupplier')}</option>{suppliers.map(s=><option key={s.id} value={s.id}>{s.name} · {s.supplier_code}</option>)}</select><input required value={billNumber} onChange={e=>setBillNumber(e.target.value)} placeholder={t('finance.billNumber')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required value={billDescription} onChange={e=>setBillDescription(e.target.value)} placeholder={t('finance.descriptionField')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required value={billAmount} onChange={e=>setBillAmount(e.target.value)} inputMode="decimal" placeholder={t('finance.amount')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input type="date" value={billDueDate} onChange={e=>setBillDueDate(e.target.value)} className="rounded-lg border px-3 py-2" style={cardStyle}/></div>
+            <button disabled={busy} className="rounded-xl px-4 py-2 text-sm" style={buttonStyle}>{t('finance.postBill')}</button>
+          </form>}
+          {canReadBills && <section className="rounded-2xl border p-4" style={cardStyle}><h2 className="mb-3 font-semibold">{t('finance.supplierBills')}</h2><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr style={{color:colors.muted}}><th className="p-2 text-start">{t('finance.billNumber')}</th><th className="p-2 text-start">{t('finance.supplier')}</th><th className="p-2 text-end">{t('finance.balance')}</th><th className="p-2 text-end">{t('finance.status')}</th><th/></tr></thead><tbody>{bills.map(b=><tr key={b.id} className="border-t" style={{borderColor:colors.border}}><td className="p-2">{b.bill_number}</td><td className="p-2">{b.supplier_name}</td><td className="p-2 text-end">{format(b.balance_base_minor)}</td><td className="p-2 text-end">{t(`finance.billStatus.${b.status}` as TranslationKey)}</td><td className="p-2 text-end">{canManageBills&&b.balance_base_minor>0?<button onClick={()=>void payBill(b)} disabled={busy} className="underline">{t('finance.payBill')}</button>:null}</td></tr>)}</tbody></table></div></section>}
+        </>
+      )}
+
+      {mode === 'reports' && (
+        canReadReports && summary ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {([[t('finance.totalSales'),summary.sales_base_minor],[t('finance.paymentsReceived'),summary.payments_base_minor],[t('finance.receivables'),summary.receivables_base_minor],[t('finance.payables'),summary.payables_base_minor],[t('finance.expensesTotal'),summary.expenses_minor],[t('finance.refundsTotal'),summary.refunds_base_minor]] as Array<[string,number]>).map(([label,value])=><article key={label} className="rounded-2xl border p-5" style={cardStyle}><p className="text-sm" style={{color:colors.muted}}>{label}</p><p className="mt-2 text-2xl font-bold">{format(value)}</p></article>)}
+        </div> : <p className="rounded-xl border p-4 text-sm" style={cardStyle}>{t('finance.noReportAccess')}</p>
+      )}
+    </section>
+  )
+}

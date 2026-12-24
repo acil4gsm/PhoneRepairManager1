@@ -301,6 +301,7 @@ function App() {
             calendarSettings={DEFAULT_BUSINESS_CALENDAR_SETTINGS}
             t={t}
             authToken={authSession?.token ?? null}
+            permissions={authSession?.permissions ?? []}
             canManageBackup={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('backup.manage'))}
             canReadCustomers={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('customers.read'))}
             canWriteCustomers={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('customers.write'))}
