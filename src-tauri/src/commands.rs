@@ -457,9 +457,10 @@ pub async fn stage_backup_restore(
     if let Some(database) = startup.database() {
         let token = Zeroizing::new(token.ok_or_else(AppError::invalid_session)?);
         let mut operation = database.acquire_maintenance_operation().await?;
-        let session = auth_service::require_permission(operation.connection(), &token, "backup.manage")
-            .await
-            .map_err(AppError::from_auth)?;
+        let session =
+            auth_service::require_permission(operation.connection(), &token, "backup.manage")
+                .await
+                .map_err(AppError::from_auth)?;
 
         match backup::stage_restore(&archive, database.database_path(), &recovery_password).await {
             Ok(report) => {
