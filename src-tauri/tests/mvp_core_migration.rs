@@ -58,7 +58,7 @@ fn core_mvp_tables_are_created_by_additive_migrations() {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(schema_version, 6);
+        assert_eq!(schema_version, 7);
         pool.close().await;
     });
 }
@@ -531,6 +531,24 @@ fn purchasing_receipts_reject_over_receipt_and_posted_edits() {
             advance_received.is_ok(),
             "receipt posting must be allowed to advance the received quantity"
         );
+        let increase_ordered_quantity = sqlx::query(
+            "UPDATE purchase_order_lines SET ordered_quantity = 12 WHERE id = ?",
+        )
+        .bind("00000000-0000-4000-8000-000000000604")
+        .execute(&pool)
+        .await;
+        assert!(
+            increase_ordered_quantity.is_ok(),
+            "an open order may increase its remaining quantity"
+        );
+        let reduce_below_received = sqlx::query(
+            "UPDATE purchase_order_lines SET ordered_quantity = 3 WHERE id = ?",
+        )
+        .bind("00000000-0000-4000-8000-000000000604")
+        .execute(&pool)
+        .await;
+        assert!(reduce_below_received.is_err());
+
         let rewrite_snapshot = sqlx::query(
             "UPDATE purchase_order_lines SET unit_cost_minor = 125 WHERE id = ?",
         )
