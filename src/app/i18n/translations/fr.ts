@@ -204,6 +204,7 @@ const fr: Record<keyof typeof en, string> = {
   'dashboard.lowStockAlerts': 'Alertes de stock faible',
   'dashboard.completedToday': 'Terminés aujourd’hui',
   'purchasing.description': 'Gérer les fournisseurs, les commandes et les réceptions partielles.',
+  'purchasing.searchSuppliers': 'Rechercher par nom, code ou téléphone.',
   'purchasing.suppliers': 'Fournisseurs',
   'purchasing.supplierCode': 'Code fournisseur',
   'purchasing.supplierName': 'Nom du fournisseur',
