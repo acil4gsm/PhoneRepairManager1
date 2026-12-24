@@ -36,3 +36,37 @@ Use short transactions and re-check availability at posting. Two terminals compe
 
 ## Acceptance tests
 Partial receipt, over-receipt policy, duplicate receipt retry, serial uniqueness, concurrent last-unit sale, repair/sale competition, return-to-quarantine, transfer rollback, count variance approval, negative-stock rejection and ledger reconciliation.
+
+## Proposed V1.0 purchasing data model — design only
+
+This section is a design proposal. It does not create or authorize a database migration.
+
+### Core records
+- `suppliers`: stable UUID, unique normalized supplier code, display name, optional phone/email/address/tax reference/notes, active flag, created/updated timestamps and optimistic version. Deactivation is preferred to deletion once referenced by a purchase.
+- `purchase_orders`: stable UUID and unique shop-readable PO number, required supplier, status (`draft`, `ordered`, `partially_received`, `received`, `cancelled`), order date, optional expected date and supplier reference, currency fixed to DZD for V1.0, notes, actor/timestamps and version.
+- `purchase_order_lines`: PO reference, inventory item reference, ordered integer quantity, unit cost in DZD minor units, optional line note and stable line ordering. Snapshot the agreed unit cost on the line; later edits to the catalog cost must not rewrite an existing order.
+- `goods_receipts`: stable UUID and unique receipt number, PO reference, status (`draft`, `posted`, `cancelled`), received timestamp, actor, notes and version.
+- `goods_receipt_lines`: receipt reference, PO-line reference, received positive integer quantity, unit-cost snapshot and optional discrepancy note. A receipt may include only lines from its own PO.
+
+### Posting and lifecycle invariants
+- Draft orders and receipts are editable with optimistic version checks; posted receipt contents are immutable.
+- Receiving is separate from ordering. A PO may have multiple receipts. The default V1.0 policy rejects quantities that would exceed the outstanding ordered quantity; no silent over-receipt.
+- Posting a receipt is one transaction: validate the PO/receipt state and outstanding quantities, append one `purchase` inventory movement per receipt line, set each movement's `unit_cost_minor` to the receipt-line cost and reference it to that receipt line, write audit evidence, and update the PO's received/partially-received status.
+- A unique partial index on the movement source reference for posted receipt lines (or an equivalent database-enforced idempotency key) prevents a retry from adding stock twice. A failed post leaves no movements, audit success event or partial quantity changes.
+- Receipt posting never updates or deletes prior movement rows. Corrections use a separately permission-checked reversal/adjustment workflow with an explicit reason and audit event.
+- Supplier, PO, receipt and stock operations use `purchasing.read`, `purchasing.manage` and `inventory.read`/ `inventory.manage` checks at the backend command boundary; hiding controls in the UI is not authorization.
+- Foreign keys use restrictive deletion for referenced suppliers, products, orders and receipts. Historical purchasing documents remain readable after a supplier is deactivated.
+- All money is stored as non-negative integer minor units; quantities are integers; timestamps are UTC; identifiers are UUIDs. No floating-point money.
+
+### Acceptance tests before enabling the feature
+- Create/edit/deactivate supplier; reject duplicate normalized supplier codes.
+- Create a PO with multiple items; validate positive quantities and non-negative costs.
+- Record two partial receipts and verify PO state and stock after each.
+- Reject over-receipt, wrong-PO receipt lines, inactive/unknown products and stale versions.
+- Post the same receipt twice (including retry after simulated interruption) and prove stock and audit evidence are not duplicated.
+- Force a failure midway through posting and prove the entire transaction rolls back.
+- Verify immutable posted receipt lines and append-only stock movements.
+- Verify a read-only user can inspect permitted records but cannot create, edit, cancel or post.
+- Verify all UI labels, validation errors and status transitions in Arabic, English and French, including RTL.
+
+Implementation remains blocked on separate approval for a new forward-only migration. The existing schema and real databases must remain untouched until that approval is explicit.
