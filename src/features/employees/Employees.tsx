@@ -88,12 +88,12 @@ export default function Employees({ token, canRead, canManage, canManageRoles, c
     }
   }
 
-  async function changeRole(employee: Employee, nextRole: string) {
+  async function changeRole(employee: Employee, nextRoles: string[]) {
     if (!token || !canManageRoles || employee.is_super_admin) return
     setError('')
     try {
       await invoke('set_employee_roles', {
-        token, employeeId: employee.id, roleCodes: [nextRole],
+        token, employeeId: employee.id, roleCodes: nextRoles,
         expectedVersion: employee.version,
       })
       await refresh()
@@ -164,7 +164,7 @@ export default function Employees({ token, canRead, canManage, canManageRoles, c
                 <td className="p-4">{employee.display_name}</td>
                 <td className="p-4">
                   {canManageRoles && !employee.is_super_admin ? (
-                    <select className={inputClass} style={{ background: colors.page, borderColor: colors.border, color: colors.text }} value={employee.roles[0] ?? 'viewer'} onChange={e => void changeRole(employee, e.target.value)}>
+                    <select multiple className={inputClass + ' min-h-20'} style={{ background: colors.page, borderColor: colors.border, color: colors.text }} value={employee.roles} onChange={e => { const selected = Array.from(e.target.selectedOptions, option => option.value); if (selected.length) void changeRole(employee, selected) }}>
                       {roleCodes.filter(code => code !== 'administrator').map(code => <option key={code} value={code}>{t('employees.role.' + code as TranslationKey)}</option>)}
                     </select>
                   ) : employee.roles.map(code => t(('employees.role.' + code) as TranslationKey)).join(', ')}
