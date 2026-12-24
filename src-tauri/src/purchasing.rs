@@ -773,7 +773,7 @@ mod purchasing_command_tests {
                 session.token.clone(),
                 CreateSupplierReturnInput {
                     return_number: "SR-TEST-1".to_owned(),
-                    supplier_id: supplier.id,
+                    supplier_id: supplier.id.clone(),
                     notes: None,
                     lines: vec![SupplierReturnLineInput {
                         inventory_item_id: item.id.clone(),
