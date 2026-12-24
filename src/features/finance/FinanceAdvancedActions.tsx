@@ -21,7 +21,8 @@ export default function FinanceAdvancedActions({ token, permissions, language, t
   const [creditNumber, setCreditNumber] = useState('')
   const [creditReason, setCreditReason] = useState('')
   const [restock, setRestock] = useState(true)
-  const [paymentId, setPaymentId] = useState('')
+  const [refundPaymentId, setRefundPaymentId] = useState('')
+  const [allocationPaymentId, setAllocationPaymentId] = useState('')
   const [refundNumber, setRefundNumber] = useState('')
   const [refundAmount, setRefundAmount] = useState('')
   const [refundReason, setRefundReason] = useState('')
@@ -44,10 +45,12 @@ export default function FinanceAdvancedActions({ token, permissions, language, t
 
   const load = useCallback(async () => {
     if (!token || !isTauri()) return
-    if (permissions.includes('sales.read')) setInvoices(await invoke<Invoice[]>('list_invoices', { token, limit: 100, offset: 0 }))
-    if (permissions.includes('payments.read')) setPayments(await invoke<Payment[]>('list_payments', { token, limit: 100, offset: 0 }))
-    if (permissions.includes('customers.read')) setCustomers(await invoke<Customer[]>('list_customers', { token, includeArchived: false, limit: 100, offset: 0 }))
-  }, [token, permissions])
+    try {
+      if (permissions.includes('sales.read')) setInvoices(await invoke<Invoice[]>('list_invoices', { token, limit: 100, offset: 0 }))
+      if (permissions.includes('payments.read')) setPayments(await invoke<Payment[]>('list_payments', { token, limit: 100, offset: 0 }))
+      if (permissions.includes('customers.read')) setCustomers(await invoke<Customer[]>('list_customers', { token, includeArchived: false, limit: 100, offset: 0 }))
+    } catch { setError(t('finance.error')) }
+  }, [token, permissions, t])
   useEffect(() => { void Promise.resolve().then(load) }, [load])
 
   async function chooseInvoice(id: string) {
@@ -70,7 +73,7 @@ export default function FinanceAdvancedActions({ token, permissions, language, t
   }
   async function submitRefund(event: FormEvent) {
     event.preventDefault()
-    const payment = payments.find(value => value.id === paymentId)
+    const payment = payments.find(value => value.id === refundPaymentId)
     const amount = parseMinorUnits(refundAmount)
     if (!token || !payment || amount === null || amount <= 0 || amount > payment.refundable_base_minor) { setError(t('finance.invalidAmount')); return }
     setBusy(true); setError(''); setMessage('')
@@ -81,7 +84,7 @@ export default function FinanceAdvancedActions({ token, permissions, language, t
   }
   async function submitAllocation(event: FormEvent) {
     event.preventDefault()
-    const payment = payments.find(value => value.id === paymentId)
+    const payment = payments.find(value => value.id === allocationPaymentId)
     const amount = parseMinorUnits(allocationAmount)
     if (!token || !payment || !allocationInvoiceId || amount === null || amount <= 0 || amount > payment.unallocated_base_minor) { setError(t('finance.invalidAmount')); return }
     setBusy(true); setError(''); setMessage('')
@@ -130,7 +133,7 @@ export default function FinanceAdvancedActions({ token, permissions, language, t
     {can('payments.manage') && <form onSubmit={submitRefund} className="rounded-2xl border p-4 space-y-3" style={card}>
       <h2 className="font-semibold">{t('finance.refunds')}</h2>
       <div className="grid gap-3 md:grid-cols-2">
-        <select required value={paymentId} onChange={e=>setPaymentId(e.target.value)} className="rounded-lg border px-3 py-2" style={card}><option value="">{t('finance.selectPayment')}</option>{payments.filter(v=>v.refundable_base_minor>0).map(v=><option key={v.id} value={v.id}>{v.payment_number} · {fmt(v.refundable_base_minor)}</option>)}</select>
+        <select required value={refundPaymentId} onChange={e=>setRefundPaymentId(e.target.value)} className="rounded-lg border px-3 py-2" style={card}><option value="">{t('finance.selectPayment')}</option>{payments.filter(v=>v.refundable_base_minor>0).map(v=><option key={v.id} value={v.id}>{v.payment_number} · {fmt(v.refundable_base_minor)}</option>)}</select>
         <input required value={refundNumber} onChange={e=>setRefundNumber(e.target.value)} placeholder={t('finance.refundNumber')} className="rounded-lg border px-3 py-2" style={card}/>
         <input required value={refundAmount} onChange={e=>setRefundAmount(e.target.value)} inputMode="decimal" placeholder={t('finance.refundAmount')} className="rounded-lg border px-3 py-2" style={card}/>
         <select value={refundMethod} onChange={e=>setRefundMethod(e.target.value)} className="rounded-lg border px-3 py-2" style={card}><option value="bank_transfer">{t('finance.bankTransfer')}</option><option value="cash">{t('finance.cash')}</option><option value="card">{t('finance.card')}</option><option value="mobile">{t('finance.mobile')}</option><option value="other">{t('finance.other')}</option></select>
@@ -141,7 +144,7 @@ export default function FinanceAdvancedActions({ token, permissions, language, t
     {can('payments.manage') && <form onSubmit={submitAllocation} className="rounded-2xl border p-4 space-y-3" style={card}>
       <h2 className="font-semibold">{t('finance.allocateCustomerCredit')}</h2>
       <div className="grid gap-3 md:grid-cols-3">
-        <select required value={paymentId} onChange={e=>setPaymentId(e.target.value)} className="rounded-lg border px-3 py-2" style={card}><option value="">{t('finance.selectPayment')}</option>{payments.filter(v=>v.unallocated_base_minor>0).map(v=><option key={v.id} value={v.id}>{v.payment_number} · {fmt(v.unallocated_base_minor)}</option>)}</select>
+        <select required value={allocationPaymentId} onChange={e=>setAllocationPaymentId(e.target.value)} className="rounded-lg border px-3 py-2" style={card}><option value="">{t('finance.selectPayment')}</option>{payments.filter(v=>v.unallocated_base_minor>0).map(v=><option key={v.id} value={v.id}>{v.payment_number} · {fmt(v.unallocated_base_minor)}</option>)}</select>
         <select required value={allocationInvoiceId} onChange={e=>setAllocationInvoiceId(e.target.value)} className="rounded-lg border px-3 py-2" style={card}><option value="">{t('finance.selectInvoice')}</option>{invoices.filter(v=>v.balance_base_minor>0).map(v=><option key={v.id} value={v.id}>{v.invoice_number} · {fmt(v.balance_base_minor)}</option>)}</select>
         <input required value={allocationAmount} onChange={e=>setAllocationAmount(e.target.value)} inputMode="decimal" placeholder={t('finance.amount')} className="rounded-lg border px-3 py-2" style={card}/>
       </div>
