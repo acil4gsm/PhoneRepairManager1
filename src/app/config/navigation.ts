@@ -2,6 +2,7 @@ import {
   LayoutDashboard,
   Smartphone,
   Users,
+  UserCog,
   ClipboardList,
   Package,
   Truck,
@@ -24,6 +25,7 @@ export type PageId =
   | 'Expenses'
   | 'Reports'
   | 'Settings'
+  | 'Employees'
 
 export interface NavigationItem {
   name: PageId
@@ -41,5 +43,6 @@ export const navigation: NavigationItem[] = [
   { name: 'Invoices', icon: Receipt, group: 'Finance' },
   { name: 'Expenses', icon: Wallet, group: 'Finance' },
   { name: 'Reports', icon: BarChart3, group: 'Finance' },
+  { name: 'Employees', icon: UserCog, group: 'System' },
   { name: 'Settings', icon: Settings, group: 'System' },
 ]
