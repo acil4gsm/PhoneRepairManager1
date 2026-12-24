@@ -14,6 +14,7 @@ import type {
 
 const Dashboard = lazy(() => import('../../features/dashboard/Dashboard'))
 const Settings = lazy(() => import('../../features/settings/Settings'))
+const Customers = lazy(() => import('../../features/customers/Customers'))
 
 interface PageRendererProps {
   activePage: PageId
@@ -32,6 +33,8 @@ interface PageRendererProps {
   t: (key: TranslationKey) => string
   authToken: string | null
   canManageBackup: boolean
+  canReadCustomers: boolean
+  canWriteCustomers: boolean
 }
 
 export default function PageRenderer({
@@ -51,6 +54,8 @@ export default function PageRenderer({
   t,
   authToken,
   canManageBackup,
+  canReadCustomers,
+  canWriteCustomers,
 }: PageRendererProps) {
   return (
     <Suspense
@@ -79,6 +84,16 @@ export default function PageRenderer({
           calendarSettings={calendarSettings}
           t={t}
           onNavigate={onNavigate}
+        />
+      ) : activePage === 'Customers' ? (
+        <Customers
+          token={authToken}
+          canRead={canReadCustomers}
+          canWrite={canWriteCustomers}
+          language={language}
+          theme={theme}
+          colors={colors}
+          t={t}
         />
       ) : activePage === 'Settings' ? (
         <Settings
