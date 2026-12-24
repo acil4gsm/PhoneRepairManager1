@@ -423,23 +423,18 @@ fn customer_versioning_archival_and_audit_are_transactional() {
     });
 }
 
-
 #[test]
 fn purchasing_receipts_reject_over_receipt_and_posted_edits() {
     run(async {
         let pool = migrated_pool().await;
-        sqlx::query(
-            "INSERT INTO suppliers (id, supplier_code, name) VALUES (?, ?, ?)",
-        )
+        sqlx::query("INSERT INTO suppliers (id, supplier_code, name) VALUES (?, ?, ?)")
         .bind("00000000-0000-4000-8000-000000000601")
         .bind("SUP-1")
         .bind("Test Supplier")
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query(
-            "INSERT INTO inventory_items (id, sku, name, category) VALUES (?, ?, ?, ?)",
-        )
+        sqlx::query("INSERT INTO inventory_items (id, sku, name, category) VALUES (?, ?, ?, ?)")
         .bind("00000000-0000-4000-8000-000000000602")
         .bind("SKU-1")
         .bind("Test Cable")
@@ -508,61 +503,54 @@ fn purchasing_receipts_reject_over_receipt_and_posted_edits() {
             .await
             .unwrap();
 
-        let edit_line = sqlx::query(
-            "UPDATE purchase_receipt_lines SET received_quantity = 3 WHERE id = ?",
-        )
-        .bind("00000000-0000-4000-8000-000000000607")
-        .execute(&pool)
-        .await;
+        let edit_line =
+            sqlx::query("UPDATE purchase_receipt_lines SET received_quantity = 3 WHERE id = ?")
+                .bind("00000000-0000-4000-8000-000000000607")
+                .execute(&pool)
+                .await;
         assert!(edit_line.is_err());
-        let edit_header = sqlx::query(
-            "UPDATE purchase_receipts SET notes = 'rewritten' WHERE id = ?",
-        )
-        .bind("00000000-0000-4000-8000-000000000605")
-        .execute(&pool)
-        .await;
+        let edit_header =
+            sqlx::query("UPDATE purchase_receipts SET notes = 'rewritten' WHERE id = ?")
+                .bind("00000000-0000-4000-8000-000000000605")
+                .execute(&pool)
+                .await;
         assert!(edit_header.is_err());
 
-        let advance_received = sqlx::query(
-            "UPDATE purchase_order_lines SET received_quantity = 4 WHERE id = ?",
-        )
-        .bind("00000000-0000-4000-8000-000000000604")
-        .execute(&pool)
-        .await;
+        let advance_received =
+            sqlx::query("UPDATE purchase_order_lines SET received_quantity = 4 WHERE id = ?")
+                .bind("00000000-0000-4000-8000-000000000604")
+                .execute(&pool)
+                .await;
         assert!(
             advance_received.is_ok(),
             "receipt posting must be allowed to advance the received quantity"
         );
-        let increase_ordered_quantity = sqlx::query(
-            "UPDATE purchase_order_lines SET ordered_quantity = 12 WHERE id = ?",
-        )
-        .bind("00000000-0000-4000-8000-000000000604")
-        .execute(&pool)
-        .await;
+        let increase_ordered_quantity =
+            sqlx::query("UPDATE purchase_order_lines SET ordered_quantity = 12 WHERE id = ?")
+                .bind("00000000-0000-4000-8000-000000000604")
+                .execute(&pool)
+                .await;
         assert!(
             increase_ordered_quantity.is_ok(),
             "an open order may increase its remaining quantity"
         );
-        let reduce_below_received = sqlx::query(
-            "UPDATE purchase_order_lines SET ordered_quantity = 3 WHERE id = ?",
-        )
-        .bind("00000000-0000-4000-8000-000000000604")
-        .execute(&pool)
-        .await;
+        let reduce_below_received =
+            sqlx::query("UPDATE purchase_order_lines SET ordered_quantity = 3 WHERE id = ?")
+                .bind("00000000-0000-4000-8000-000000000604")
+                .execute(&pool)
+                .await;
         assert!(reduce_below_received.is_err());
 
-        let rewrite_snapshot = sqlx::query(
-            "UPDATE purchase_order_lines SET unit_cost_minor = 125 WHERE id = ?",
-        )
-        .bind("00000000-0000-4000-8000-000000000604")
-        .execute(&pool)
-        .await;
+        let rewrite_snapshot =
+            sqlx::query("UPDATE purchase_order_lines SET unit_cost_minor = 125 WHERE id = ?")
+                .bind("00000000-0000-4000-8000-000000000604")
+                .execute(&pool)
+                .await;
         assert!(rewrite_snapshot.is_err());
 
         pool.close().await;
     });
 }
-
 
 #[test]
 fn supplier_return_documents_are_immutable_and_cannot_overdraw_stock() {
@@ -590,13 +578,15 @@ fn supplier_return_documents_are_immutable_and_cannot_overdraw_stock() {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO supplier_returns (id, return_number, supplier_id) VALUES (?, ?, ?)")
-            .bind("00000000-0000-4000-8000-000000000704")
-            .bind("SR-1")
-            .bind("00000000-0000-4000-8000-000000000701")
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO supplier_returns (id, return_number, supplier_id) VALUES (?, ?, ?)",
+        )
+        .bind("00000000-0000-4000-8000-000000000704")
+        .bind("SR-1")
+        .bind("00000000-0000-4000-8000-000000000701")
+        .execute(&pool)
+        .await
+        .unwrap();
         sqlx::query("INSERT INTO supplier_return_lines (id, supplier_return_id, inventory_item_id, sku_snapshot, name_snapshot, returned_quantity, unit_cost_minor) VALUES (?, ?, ?, ?, ?, ?, ?)")
             .bind("00000000-0000-4000-8000-000000000705")
             .bind("00000000-0000-4000-8000-000000000704")
@@ -614,10 +604,11 @@ fn supplier_return_documents_are_immutable_and_cannot_overdraw_stock() {
             .await
             .unwrap();
 
-        let edit = sqlx::query("UPDATE supplier_return_lines SET returned_quantity = 1 WHERE id = ?")
-            .bind("00000000-0000-4000-8000-000000000705")
-            .execute(&pool)
-            .await;
+        let edit =
+            sqlx::query("UPDATE supplier_return_lines SET returned_quantity = 1 WHERE id = ?")
+                .bind("00000000-0000-4000-8000-000000000705")
+                .execute(&pool)
+                .await;
         assert!(edit.is_err());
 
         let overdraw = sqlx::query("INSERT INTO inventory_movements (id, inventory_item_id, quantity_delta, movement_type) VALUES (?, ?, ?, 'adjustment')")
@@ -626,11 +617,13 @@ fn supplier_return_documents_are_immutable_and_cannot_overdraw_stock() {
             .bind(-4_i64)
             .execute(&pool)
             .await;
-        assert!(overdraw.is_err(), "supplier returns must never allow negative stock");
+        assert!(
+            overdraw.is_err(),
+            "supplier returns must never allow negative stock"
+        );
         pool.close().await;
     });
 }
-
 
 #[test]
 fn purchase_order_lifecycle_and_submitted_terms_are_guarded() {
@@ -651,12 +644,11 @@ fn purchase_order_lifecycle_and_submitted_terms_are_guarded() {
             .await
             .unwrap();
 
-        let invalid_skip = sqlx::query(
-            "UPDATE purchase_orders SET status = 'received' WHERE id = ?",
-        )
-        .bind("00000000-0000-4000-8000-000000000802")
-        .execute(&pool)
-        .await;
+        let invalid_skip =
+            sqlx::query("UPDATE purchase_orders SET status = 'received' WHERE id = ?")
+                .bind("00000000-0000-4000-8000-000000000802")
+                .execute(&pool)
+                .await;
         assert!(invalid_skip.is_err());
 
         sqlx::query("UPDATE purchase_orders SET status = 'ordered' WHERE id = ?")
@@ -664,12 +656,11 @@ fn purchase_order_lifecycle_and_submitted_terms_are_guarded() {
             .execute(&pool)
             .await
             .unwrap();
-        let rewrite_terms = sqlx::query(
-            "UPDATE purchase_orders SET po_number = 'PO-REWRITTEN' WHERE id = ?",
-        )
-        .bind("00000000-0000-4000-8000-000000000802")
-        .execute(&pool)
-        .await;
+        let rewrite_terms =
+            sqlx::query("UPDATE purchase_orders SET po_number = 'PO-REWRITTEN' WHERE id = ?")
+                .bind("00000000-0000-4000-8000-000000000802")
+                .execute(&pool)
+                .await;
         assert!(rewrite_terms.is_err());
 
         sqlx::query("UPDATE purchase_orders SET status = 'cancelled' WHERE id = ?")
@@ -677,12 +668,10 @@ fn purchase_order_lifecycle_and_submitted_terms_are_guarded() {
             .execute(&pool)
             .await
             .unwrap();
-        let reopen = sqlx::query(
-            "UPDATE purchase_orders SET status = 'ordered' WHERE id = ?",
-        )
-        .bind("00000000-0000-4000-8000-000000000802")
-        .execute(&pool)
-        .await;
+        let reopen = sqlx::query("UPDATE purchase_orders SET status = 'ordered' WHERE id = ?")
+            .bind("00000000-0000-4000-8000-000000000802")
+            .execute(&pool)
+            .await;
         assert!(reopen.is_err());
         pool.close().await;
     });
