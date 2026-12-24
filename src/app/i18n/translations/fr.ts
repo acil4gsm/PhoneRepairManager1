@@ -79,7 +79,7 @@ const fr: Record<keyof typeof en, string> = {
   'settings.backup.automaticDescription': 'Configurez un code de récupération à usage unique avant d’activer les sauvegardes chiffrées planifiées. Le code ne sera affiché qu’une fois ; conservez-le hors de cet ordinateur.',
   'settings.backup.automaticConfigured': 'La récupération des sauvegardes automatiques est configurée en toute sécurité pour ce compte Windows.',
   'settings.backup.createAutomaticNow': 'Créer une sauvegarde automatique maintenant',
-  'settings.backup.dailySchedule': 'Lorsque la récupération est configurée, l’application crée une sauvegarde chiffrée chaque jour à 02 h 00, heure locale. Si l’application était fermée, une seule sauvegarde de rattrapage est créée au prochain lancement.',
+  'settings.backup.dailySchedule': 'Tant que l’application est en cours d’exécution et que la récupération est configurée, elle crée une sauvegarde chiffrée chaque jour à 02 h 00, heure locale. Si elle était fermée, une seule sauvegarde de rattrapage est créée au prochain lancement.',
   'settings.backup.externalDirectory': 'Dossier de sauvegarde externe (facultatif)',
   'settings.backup.externalDirectoryHint': 'Exemple : E:\\PhoneRepairManagerBackups',
   'settings.backup.externalDirectoryDescription': 'Une sauvegarde interne vérifiée est toujours créée en premier. Elle est copiée ici lorsque le lecteur est disponible ; les échecs sont réessayés automatiquement. Choisissez un dossier situé hors des données de l’application.',
