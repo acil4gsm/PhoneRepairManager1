@@ -1,6 +1,6 @@
 # POS, Sales and Finance — V1.0
 
-**Status:** Implemented on the MVP feature branch. Final acceptance is conditional on successful Rust tests, Clippy, frontend CI and Windows x64 build for the current branch head. This document describes the implemented subset; it is not a claim of statutory-accounting or tax compliance.
+**Status:** Implemented and CI-verified on commit `a88593411c2f6be29cf460f0bf4121b159d3a6aa`: Rust tests, Clippy, frontend CI and Windows x64 Tauri compilation succeeded. The PR remains open and unmerged. This document describes the implemented subset; it is not a claim of statutory-accounting or tax compliance.
 
 ## Implemented workflows
 
