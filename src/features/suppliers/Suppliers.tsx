@@ -56,6 +56,7 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
   const [poNumber, setPoNumber] = useState('')
   const [poSupplierId, setPoSupplierId] = useState('')
   const [poLines, setPoLines] = useState<DraftLine[]>([{ inventory_item_id: '', ordered_quantity: '1', unit_cost: '' }])
+  const [editingReceipt, setEditingReceipt] = useState<PurchaseReceipt | null>(null)
   const [receiptNumber, setReceiptNumber] = useState('')
   const [receiptQuantities, setReceiptQuantities] = useState<Record<string, string>>({})
   const [receiptCosts, setReceiptCosts] = useState<Record<string, string>>({})
@@ -179,12 +180,20 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
 
   async function openReceiving(order: PurchaseOrder) {
     setSelectedOrder(order)
+    setEditingReceipt(null)
     setReceiptNumber('')
     setReceiptQuantities(Object.fromEntries(order.lines.map(line => [line.id, '0'])))
     setReceiptCosts(Object.fromEntries(order.lines.map(line => [line.id, formatMinorUnits(line.unit_cost_minor)])))
     try {
       if (token) setReceipts(await invoke<PurchaseReceipt[]>('list_purchase_receipts', { token, purchaseOrderId: order.id, limit: 100, offset: 0 }))
     } catch { setError(t('purchasing.error')) }
+  }
+
+  function editReceipt(receipt: PurchaseReceipt) {
+    setEditingReceipt(receipt)
+    setReceiptNumber(receipt.receipt_number)
+    setReceiptQuantities(Object.fromEntries(receipt.lines.map(line => [line.purchase_order_line_id, String(line.received_quantity)])))
+    setReceiptCosts(Object.fromEntries(receipt.lines.map(line => [line.purchase_order_line_id, formatMinorUnits(line.unit_cost_minor)])))
   }
 
   async function postReceipt(event: FormEvent) {
@@ -200,11 +209,17 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
     }
     setBusy(true); setError(null)
     try {
-      const draft = await invoke<PurchaseReceipt>('create_purchase_receipt', {
-        token, input: { receipt_number: receiptNumber.trim(), purchase_order_id: selectedOrder.id, notes: null, lines },
-      })
+      const draft = editingReceipt
+        ? await invoke<PurchaseReceipt>('update_purchase_receipt', {
+            token,
+            input: { receipt_id: editingReceipt.id, expected_version: editingReceipt.version, notes: editingReceipt.notes, lines },
+          })
+        : await invoke<PurchaseReceipt>('create_purchase_receipt', {
+            token, input: { receipt_number: receiptNumber.trim(), purchase_order_id: selectedOrder.id, notes: null, lines },
+          })
       const posted = await invoke<PurchaseReceipt>('post_purchase_receipt', { token, receiptId: draft.id, expectedVersion: draft.version })
-      setReceipts(previous => [posted, ...previous])
+      setReceipts(previous => [posted, ...previous.filter(row => row.id !== posted.id)])
+      setEditingReceipt(null)
       setReceiptNumber('')
       setSelectedOrder(await invoke<PurchaseOrder>('list_purchase_orders', { token, status: null, limit: 100, offset: 0 }).then(rows => rows.find(row => row.id === selectedOrder.id) ?? selectedOrder))
       await refresh()
@@ -357,15 +372,15 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
         <section role="dialog" aria-modal="true" aria-labelledby="receiving-title" className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border p-5 shadow-xl" style={{ background: colors.surface, borderColor: colors.border }}>
           <div className="mb-4 flex items-center justify-between gap-3"><h3 id="receiving-title" className="font-bold">{t('purchasing.receive')} · {selectedOrder.po_number}</h3><button type="button" onClick={() => setSelectedOrder(null)} aria-label={t('common.close')}><X size={19} /></button></div>
           <form onSubmit={postReceipt} className="grid gap-3">
-            <input required maxLength={40} value={receiptNumber} onChange={e => setReceiptNumber(e.target.value)} placeholder={t('purchasing.receiptNumber')} className="rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }} />
+            <input required maxLength={40} value={receiptNumber} onChange={e => setReceiptNumber(e.target.value)} placeholder={t('purchasing.receiptNumber')} disabled={Boolean(editingReceipt)} className="rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }} />
             {selectedOrder.lines.filter(line => line.received_quantity < line.ordered_quantity).map(line => <div key={line.id} className="grid gap-2 rounded-xl border p-3 sm:grid-cols-[1fr_100px_130px]" style={{ borderColor: colors.border }}>
               <div><p className="text-sm font-semibold">{line.sku_snapshot} · {line.name_snapshot}</p><p className="text-xs" style={{ color: colors.muted }}>{t('purchasing.remaining')}: {line.ordered_quantity - line.received_quantity}</p></div>
               <input type="number" min="0" max={line.ordered_quantity-line.received_quantity} step="1" value={receiptQuantities[line.id] ?? '0'} onChange={e => setReceiptQuantities(rows => ({ ...rows, [line.id]: e.target.value }))} aria-label={t('purchasing.receiveQuantity')} className="min-w-0 rounded-lg border bg-transparent px-2 py-2 text-sm" style={{ borderColor: colors.border }} />
               <input inputMode="decimal" value={receiptCosts[line.id] ?? ''} onChange={e => setReceiptCosts(rows => ({ ...rows, [line.id]: e.target.value }))} aria-label={t('purchasing.unitCost')} className="min-w-0 rounded-lg border bg-transparent px-2 py-2 text-sm" style={{ borderColor: colors.border }} />
             </div>)}
-            <button disabled={busy} className="rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" style={{ background: theme.primary }}>{t('purchasing.postReceipt')}</button>
+            <button disabled={busy} className="rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" style={{ background: theme.primary }}>{t(editingReceipt ? 'purchasing.updateAndPostReceipt' : 'purchasing.postReceipt')}</button>
           </form>
-          <div className="mt-5"><h4 className="mb-2 font-semibold">{t('purchasing.receipts')}</h4>{receipts.map(receipt => <div key={receipt.id} className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2 text-sm" style={{ borderColor: colors.border }}><span>{receipt.receipt_number} · {statusLabel(receipt.status)}</span>{canManage && receipt.status === 'draft' && <div className="flex gap-2"><button type="button" onClick={() => void postExistingReceipt(receipt)} disabled={busy} className="rounded-lg border px-2 py-1 text-xs" style={{ borderColor: colors.border }}>{t('purchasing.postDraft')}</button><button type="button" onClick={() => void cancelExistingReceipt(receipt)} disabled={busy} className="rounded-lg border px-2 py-1 text-xs" style={{ borderColor: colors.border }}>{t('purchasing.cancelDraft')}</button></div>}</div>)}</div>
+          <div className="mt-5"><h4 className="mb-2 font-semibold">{t('purchasing.receipts')}</h4>{receipts.map(receipt => <div key={receipt.id} className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2 text-sm" style={{ borderColor: colors.border }}><span>{receipt.receipt_number} · {statusLabel(receipt.status)}</span>{canManage && receipt.status === 'draft' && <div className="flex gap-2"><button type="button" onClick={() => void postExistingReceipt(receipt)} disabled={busy} className="rounded-lg border px-2 py-1 text-xs" style={{ borderColor: colors.border }}>{t('purchasing.postDraft')}</button><button type="button" onClick={() => editReceipt(receipt)} disabled={busy} className="rounded-lg border px-2 py-1 text-xs" style={{ borderColor: colors.border }}>{t('purchasing.editDraft')}</button><button type="button" onClick={() => void cancelExistingReceipt(receipt)} disabled={busy} className="rounded-lg border px-2 py-1 text-xs" style={{ borderColor: colors.border }}>{t('purchasing.cancelDraft')}</button></div>}</div>)}</div>
         </section>
       </div>}
     </section>
