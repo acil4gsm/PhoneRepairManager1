@@ -3,7 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { AlertTriangle, Archive, History, Package, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react'
 import { languageMetadata, type Language, type TranslationKey } from '../../app/i18n'
 import type { ThemeConfig, ThemeColors } from '../../app/config/theme'
-import { formatMinorUnits, parseMinorUnits } from './money'
+import { formatCurrencyMinorUnits, formatMinorUnits, parseMinorUnits } from './money'
 interface Item { id:string; sku:string; barcode:string|null; name:string; category:string; brand:string|null; compatible_models:string|null; quantity_on_hand:number; reorder_level:number; cost_minor:number; sale_price_minor:number; is_active:boolean; created_at_utc:string; updated_at_utc:string; version:number }
 interface Movement { id:string; inventory_item_id:string; quantity_delta:number; movement_type:string; unit_cost_minor:number|null; note:string|null; created_at_utc:string }
 interface ItemForm { sku:string; barcode:string; name:string; category:string; brand:string; compatible_models:string; reorder_level:string; cost_minor:string; sale_price_minor:string }
@@ -32,7 +32,7 @@ export default function Inventory({token,canRead,canManage,language,theme,colors
  async function showHistory(item:Item,nextOffset=0){if(!token)return;setHistoryItem(item);setHistoryOffset(nextOffset);setHistory([]);setHistoryError('');setHistoryLoading(true);try{setHistory(await invoke<Movement[]>('list_inventory_movements',{token,itemId:item.id,limit:51,offset:nextOffset}))}catch{setHistory([]);setHistoryError(w.failed)}finally{setHistoryLoading(false)}}
  function movementLabel(type:string){switch(type){case 'opening':return w.opening;case 'purchase':return w.purchase;case 'return':return w.return;case 'adjustment':return w.adjustment;default:return type}}
  const field='w-full rounded-xl border px-3 py-2.5 text-sm outline-none focus:ring-2',fieldStyle={borderColor:colors.border,background:colors.surface,color:colors.text},btn='inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold disabled:opacity-50'
- const currency=(minor:number)=>new Intl.NumberFormat(languageMetadata[language].locale,{style:'currency',currency:'DZD',maximumFractionDigits:2}).format(minor/100)
+ const currency=(minor:number)=>formatCurrencyMinorUnits(minor,languageMetadata[language].locale,'DZD')
  if(!canRead)return <section className="rounded-2xl border p-8 text-center" style={{borderColor:colors.border,color:colors.muted}}>{w.noAccess}</section>
  return <section dir={rtl?'rtl':'ltr'} className="space-y-5">
  <header className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-2xl font-bold">{w.title}</h2><p className="mt-1 text-sm" style={{color:colors.muted}}>{w.subtitle}</p></div>{canManage&&<button className={btn+' text-white'} style={{background:theme.primary}} onClick={startCreate}><Plus size={16}/>{w.add}</button>}</header>
