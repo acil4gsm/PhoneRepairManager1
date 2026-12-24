@@ -250,6 +250,8 @@ const ar: Record<keyof typeof en, string> = {
   'purchasing.postReturn': 'ترحيل المرتجع',
   'purchasing.noReturns': 'لا توجد مرتجعات للموردين بعد.',
   'purchasing.editOrder': 'تعديل مسودة أمر الشراء',
+  'purchasing.postDraft': 'ترحيل المسودة',
+  'purchasing.cancelDraft': 'إلغاء المسودة',
 }
 
 export default ar
