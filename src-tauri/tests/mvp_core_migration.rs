@@ -37,6 +37,11 @@ fn core_mvp_tables_are_created_by_additive_migrations() {
             "repair_order_status_history",
             "inventory_items",
             "inventory_movements",
+            "suppliers",
+            "purchase_orders",
+            "purchase_order_lines",
+            "purchase_receipts",
+            "purchase_receipt_lines",
         ] {
             let exists: i64 = sqlx::query_scalar(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
@@ -53,7 +58,7 @@ fn core_mvp_tables_are_created_by_additive_migrations() {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(schema_version, 3);
+        assert_eq!(schema_version, 4);
         pool.close().await;
     });
 }
