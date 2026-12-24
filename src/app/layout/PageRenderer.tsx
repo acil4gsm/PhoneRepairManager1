@@ -14,6 +14,7 @@ import type {
 
 const Dashboard = lazy(() => import('../../features/dashboard/Dashboard'))
 const Settings = lazy(() => import('../../features/settings/Settings'))
+const Employees = lazy(() => import('../../features/employees/Employees'))
 const Customers = lazy(() => import('../../features/customers/Customers'))
 const Devices = lazy(() => import('../../features/devices/Devices'))
 const RepairOrders = lazy(() => import('../../features/repairs/RepairOrders'))
@@ -49,6 +50,9 @@ interface PageRendererProps {
   canManageInventory: boolean
   canReadPurchasing: boolean
   canManagePurchasing: boolean
+  canReadUsers: boolean
+  canManageUsers: boolean
+  canManageRoles: boolean
 }
 
 export default function PageRenderer({
@@ -79,6 +83,9 @@ export default function PageRenderer({
   canManageInventory,
   canReadPurchasing,
   canManagePurchasing,
+  canReadUsers,
+  canManageUsers,
+  canManageRoles,
 }: PageRendererProps) {
   return (
     <Suspense
@@ -141,6 +148,8 @@ export default function PageRenderer({
         <FinanceWorkspace key={`${authToken ?? 'signed-out'}:expenses`} mode="expenses" token={authToken} permissions={permissions} language={language} theme={theme} colors={colors} t={t} />
       ) : activePage === 'Reports' ? (
         <FinanceWorkspace key={`${authToken ?? 'signed-out'}:reports`} mode="reports" token={authToken} permissions={permissions} language={language} theme={theme} colors={colors} t={t} />
+      ) : activePage === 'Employees' ? (
+        <Employees token={authToken} canRead={canReadUsers} canManage={canManageUsers} canManageRoles={canManageRoles} colors={colors} t={t} />
       ) : activePage === 'Settings' ? (
         <Settings
           themeName={themeName}
