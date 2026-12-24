@@ -364,6 +364,18 @@ const ar: Record<keyof typeof en, string> = {
   'finance.closeDay': "إقفال ملخص اليوم المالي",
   'finance.dailyClosingPosted': "تم حفظ ملخص الإقفال اليومي.",
   'finance.dailyClosingFailed': "تعذر إنشاء ملخص الإقفال اليومي.",
+  'finance.bankReconciliation': "مطابقة كشف الحساب البنكي",
+  'finance.reconciliationNumber': "رقم المطابقة",
+  'finance.periodStart': "بداية فترة الكشف",
+  'finance.periodEnd': "نهاية فترة الكشف",
+  'finance.statementOpening': "رصيد بداية كشف الحساب (دج)",
+  'finance.statementClosing': "رصيد نهاية كشف الحساب (دج)",
+  'finance.bankTransactions': "حركات بنكية غير مطابقة",
+  'finance.noBankTransactions': "لا توجد حركات بنكية غير مطابقة.",
+  'finance.reconcile': "مطابقة الحركات المحددة",
+  'finance.reconciliationPosted': "تم ترحيل مطابقة الحساب وقفلها.",
+  'finance.reconciliationFailed': "فشلت المطابقة. تحقق من الفترة والحركات والفرق بين رصيدي الكشف.",
+  'finance.reconciliationHistory': "سجل المطابقات",
 }
 
 export default ar

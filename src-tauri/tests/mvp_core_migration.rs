@@ -65,6 +65,8 @@ fn core_mvp_tables_are_created_by_additive_migrations() {
             "supplier_payment_allocations",
             "bank_transactions",
             "daily_closings",
+            "bank_reconciliations",
+            "bank_reconciliation_items",
         ] {
             let exists: i64 = sqlx::query_scalar(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
@@ -81,7 +83,7 @@ fn core_mvp_tables_are_created_by_additive_migrations() {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(schema_version, 12);
+        assert_eq!(schema_version, 13);
         pool.close().await;
     });
 }
@@ -779,6 +781,90 @@ fn phase_six_payment_allocations_cannot_overpay_invoice() {
         assert!(
             overpayment.is_err(),
             "invoice allocations must never exceed the remaining invoice balance"
+        );
+        pool.close().await;
+    });
+}
+
+#[test]
+fn phase_six_bank_reconciliation_matches_statement_and_locks_cleared_transactions() {
+    run(async {
+        let pool = migrated_pool().await;
+        let user = "00000000-0000-4000-8000-000000000921";
+        sqlx::query(
+            "INSERT INTO users(id,username,username_normalized,display_name,password_hash) VALUES(?,?,?,?,?)",
+        )
+        .bind(user)
+        .bind("bank.recon.test")
+        .bind("bank.recon.test")
+        .bind("Bank Recon Test")
+        .bind("$argon2id$test-phc-placeholder")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let incoming = "00000000-0000-4000-8000-000000000922";
+        let outgoing = "00000000-0000-4000-8000-000000000923";
+        sqlx::query("INSERT INTO bank_transactions(id,transaction_number,direction,amount_minor,description,created_by_user_id,created_at_utc) VALUES(?,?,'in',150,'Incoming bank transfer',?,'2026-12-24T10:00:00.000Z')")
+            .bind(incoming)
+            .bind("BT-RECON-IN")
+            .bind(user)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO bank_transactions(id,transaction_number,direction,amount_minor,description,created_by_user_id,created_at_utc) VALUES(?,?,'out',50,'Outgoing bank transfer',?,'2026-12-24T11:00:00.000Z')")
+            .bind(outgoing)
+            .bind("BT-RECON-OUT")
+            .bind(user)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let reconciliation = "00000000-0000-4000-8000-000000000924";
+        sqlx::query("INSERT INTO bank_reconciliations(id,reconciliation_number,period_start_utc,period_end_utc,statement_opening_minor,statement_closing_minor,statement_movement_minor,book_movement_minor,created_by_user_id) VALUES(?,'BR-TEST-1','2026-12-24T00:00:00.000Z','2026-12-25T00:00:00.000Z',1000,1100,100,100,?)")
+            .bind(reconciliation)
+            .bind(user)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO bank_reconciliation_items(id,reconciliation_id,bank_transaction_id,transaction_number_snapshot,direction,amount_minor) VALUES(?,?,?,'BT-RECON-IN','in',150)")
+            .bind("00000000-0000-4000-8000-000000000925")
+            .bind(reconciliation)
+            .bind(incoming)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO bank_reconciliation_items(id,reconciliation_id,bank_transaction_id,transaction_number_snapshot,direction,amount_minor) VALUES(?,?,?,'BT-RECON-OUT','out',50)")
+            .bind("00000000-0000-4000-8000-000000000926")
+            .bind(reconciliation)
+            .bind(outgoing)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE bank_reconciliations SET status='posted' WHERE id=?")
+            .bind(reconciliation)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let immutable = sqlx::query(
+            "DELETE FROM bank_reconciliation_items WHERE bank_transaction_id=?",
+        )
+        .bind(incoming)
+        .execute(&pool)
+        .await;
+        assert!(
+            immutable.is_err(),
+            "cleared bank statement items must be immutable"
+        );
+        let duplicate = sqlx::query("INSERT INTO bank_reconciliation_items(id,reconciliation_id,bank_transaction_id,transaction_number_snapshot,direction,amount_minor) VALUES('00000000-0000-4000-8000-000000000927',? ,?,'BT-RECON-IN','in',150)")
+            .bind(reconciliation)
+            .bind(incoming)
+            .execute(&pool)
+            .await;
+        assert!(
+            duplicate.is_err(),
+            "a bank transaction must not be reconciled twice"
         );
         pool.close().await;
     });

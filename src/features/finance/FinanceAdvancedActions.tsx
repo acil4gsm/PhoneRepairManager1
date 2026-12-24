@@ -9,12 +9,22 @@ interface Invoice { id: string; invoice_number: string; customer_id: string | nu
 interface InvoiceLine { id: string; sku_snapshot: string; name_snapshot: string; quantity: number; returned_quantity: number; available_return_quantity: number; unit_price_minor: number }
 interface Payment { id: string; payment_number: string; customer_id: string | null; customer_name: string | null; base_amount_minor: number; currency_code: string; method: string; allocated_base_minor: number; refunded_base_minor: number; unallocated_base_minor: number; refundable_base_minor: number }
 interface Customer { id: string; full_name: string; phone: string | null }
+interface BankTransaction { id: string; transaction_number: string; direction: string; amount_minor: number; description: string; reference_text: string | null; created_at_utc: string }
+interface BankReconciliation { id: string; reconciliation_number: string; period_start_utc: string; period_end_utc: string; statement_opening_minor: number; statement_closing_minor: number; book_movement_minor: number; status: string }
 
 export default function FinanceAdvancedActions({ token, permissions, language, theme, colors, t }: Props) {
   const [invoices, setInvoices] = useState<Invoice[]>([])
   const [lines, setLines] = useState<InvoiceLine[]>([])
   const [payments, setPayments] = useState<Payment[]>([])
   const [customers, setCustomers] = useState<Customer[]>([])
+  const [bankTransactions, setBankTransactions] = useState<BankTransaction[]>([])
+  const [reconciliations, setReconciliations] = useState<BankReconciliation[]>([])
+  const [selectedBankTxIds, setSelectedBankTxIds] = useState<string[]>([])
+  const [reconciliationNumber, setReconciliationNumber] = useState('')
+  const [periodStart, setPeriodStart] = useState('')
+  const [periodEnd, setPeriodEnd] = useState('')
+  const [statementOpening, setStatementOpening] = useState('')
+  const [statementClosing, setStatementClosing] = useState('')
   const [invoiceId, setInvoiceId] = useState('')
   const [lineId, setLineId] = useState('')
   const [quantity, setQuantity] = useState('1')
@@ -47,7 +57,11 @@ export default function FinanceAdvancedActions({ token, permissions, language, t
     if (!token || !isTauri()) return
     try {
       if (permissions.includes('sales.read')) setInvoices(await invoke<Invoice[]>('list_invoices', { token, limit: 100, offset: 0 }))
-      if (permissions.includes('payments.read')) setPayments(await invoke<Payment[]>('list_payments', { token, limit: 100, offset: 0 }))
+      if (permissions.includes('payments.read')) {
+        setPayments(await invoke<Payment[]>('list_payments', { token, limit: 100, offset: 0 }))
+        setBankTransactions(await invoke<BankTransaction[]>('list_unreconciled_bank_transactions', { token, limit: 200, offset: 0 }))
+        setReconciliations(await invoke<BankReconciliation[]>('list_bank_reconciliations', { token, limit: 50, offset: 0 }))
+      }
       if (permissions.includes('customers.read')) setCustomers(await invoke<Customer[]>('list_customers', { token, includeArchived: false, limit: 100, offset: 0 }))
     } catch { setError(t('finance.error')) }
   }, [token, permissions, t])
@@ -103,6 +117,20 @@ export default function FinanceAdvancedActions({ token, permissions, language, t
       setMessage(t('finance.advancePosted')); setAdvanceAmount(''); await load()
     } catch { setError(t('finance.paymentFailed')) } finally { setBusy(false) }
   }
+  async function submitReconciliation(event: FormEvent) {
+    event.preventDefault()
+    const opening = parseMinorUnits(statementOpening)
+    const closing = parseMinorUnits(statementClosing)
+    if (!token || !reconciliationNumber.trim() || !periodStart || !periodEnd || opening === null || closing === null || opening < 0 || closing < 0 || selectedBankTxIds.length === 0) { setError(t('finance.invalidAmount')); return }
+    const start = new Date(periodStart); const end = new Date(periodEnd)
+    if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start >= end) { setError(t('finance.invalidAmount')); return }
+    setBusy(true); setError(''); setMessage('')
+    try {
+      await invoke('create_bank_reconciliation', { token, input: { reconciliation_number: reconciliationNumber, period_start_utc: start.toISOString(), period_end_utc: end.toISOString(), statement_opening_minor: opening, statement_closing_minor: closing, bank_transaction_ids: selectedBankTxIds } })
+      setMessage(t('finance.reconciliationPosted')); setReconciliationNumber(''); setStatementOpening(''); setStatementClosing(''); setSelectedBankTxIds([]); await load()
+    } catch { setError(t('finance.reconciliationFailed')) } finally { setBusy(false) }
+  }
+
   async function submitFx(event: FormEvent) {
     event.preventDefault()
     const amount = parseMinorUnits(fxRate)
@@ -159,6 +187,25 @@ export default function FinanceAdvancedActions({ token, permissions, language, t
       </div>
       <button disabled={busy} className="rounded-lg px-4 py-2 text-sm" style={button}>{t('finance.recordAdvance')}</button>
     </form>}
+    {can('payments.manage') && <section className="rounded-2xl border p-4 space-y-3" style={card}>
+      <h2 className="font-semibold">{t('finance.bankReconciliation')}</h2>
+      <form onSubmit={submitReconciliation} className="space-y-3">
+        <div className="grid gap-3 md:grid-cols-2">
+          <input required value={reconciliationNumber} onChange={e=>setReconciliationNumber(e.target.value)} placeholder={t('finance.reconciliationNumber')} className="rounded-lg border px-3 py-2" style={card}/>
+          <input required type="datetime-local" value={periodStart} onChange={e=>setPeriodStart(e.target.value)} className="rounded-lg border px-3 py-2" style={card}/>
+          <input required type="datetime-local" value={periodEnd} onChange={e=>setPeriodEnd(e.target.value)} className="rounded-lg border px-3 py-2" style={card}/>
+          <input required value={statementOpening} onChange={e=>setStatementOpening(e.target.value)} inputMode="decimal" placeholder={t('finance.statementOpening')} className="rounded-lg border px-3 py-2" style={card}/>
+          <input required value={statementClosing} onChange={e=>setStatementClosing(e.target.value)} inputMode="decimal" placeholder={t('finance.statementClosing')} className="rounded-lg border px-3 py-2" style={card}/>
+        </div>
+        <div><p className="mb-2 text-sm font-medium">{t('finance.bankTransactions')}</p>
+          {bankTransactions.length===0 ? <p className="text-sm" style={{color:colors.muted}}>{t('finance.noBankTransactions')}</p> : <div className="max-h-64 space-y-2 overflow-y-auto rounded-lg border p-3" style={{borderColor:colors.border}}>
+            {bankTransactions.map(tx=><label key={tx.id} className="flex items-center justify-between gap-3 text-sm"><span className="flex min-w-0 items-center gap-2"><input type="checkbox" checked={selectedBankTxIds.includes(tx.id)} onChange={e=>setSelectedBankTxIds(ids=>e.target.checked?[...ids,tx.id]:ids.filter(id=>id!==tx.id))}/><span className="truncate">{tx.transaction_number} · {tx.description}</span></span><strong className="shrink-0">{tx.direction==='in'?'+':'−'}{fmt(tx.amount_minor)}</strong></label>)}
+          </div>}
+        </div>
+        <button disabled={busy||selectedBankTxIds.length===0} className="rounded-lg px-4 py-2 text-sm" style={button}>{t('finance.reconcile')}</button>
+      </form>
+      <div><p className="mb-2 text-sm font-medium">{t('finance.reconciliationHistory')}</p>{reconciliations.slice(0,10).map(item=><div key={item.id} className="flex justify-between gap-3 border-t py-2 text-sm" style={{borderColor:colors.border}}><span>{item.reconciliation_number}</span><span>{fmt(item.statement_closing_minor)}</span></div>)}</div>
+    </section>}
     {can('fx.manage') && <form onSubmit={submitFx} className="rounded-2xl border p-4 space-y-3" style={card}>
       <h2 className="font-semibold">{t('finance.exchangeRates')}</h2>
       <div className="grid gap-3 md:grid-cols-3">

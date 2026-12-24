@@ -362,6 +362,18 @@ const en = {
   'finance.closeDay': "Close today’s financial summary",
   'finance.dailyClosingPosted': "Daily closing snapshot saved.",
   'finance.dailyClosingFailed': "Could not create the daily closing snapshot.",
+  'finance.bankReconciliation': "Bank reconciliation",
+  'finance.reconciliationNumber': "Reconciliation number",
+  'finance.periodStart': "Statement period start",
+  'finance.periodEnd': "Statement period end",
+  'finance.statementOpening': "Statement opening balance (DZD)",
+  'finance.statementClosing': "Statement closing balance (DZD)",
+  'finance.bankTransactions': "Unreconciled bank transactions",
+  'finance.noBankTransactions': "No unreconciled bank transactions.",
+  'finance.reconcile': "Reconcile selected transactions",
+  'finance.reconciliationPosted': "Bank reconciliation posted and locked.",
+  'finance.reconciliationFailed': "Reconciliation failed. Check the period, selected transactions and statement movement.",
+  'finance.reconciliationHistory': "Reconciliation history",
 } as const
 
 export default en
