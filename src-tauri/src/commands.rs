@@ -968,12 +968,12 @@ mod customer_command_tests {
 
             let fetched = get_customer(startup.clone(), session.token.clone(), created.id.clone())
                 .await
-            .expect("get command should return the created customer");
+                .expect("get command should return the created customer");
             assert_eq!(fetched.customer_number, "C-CMD-001");
 
             let active = list_customers(startup.clone(), session.token.clone(), false, 50, 0)
                 .await
-            .expect("list command should return active customers");
+                .expect("list command should return active customers");
             assert_eq!(active.len(), 1);
             assert_eq!(active[0].id, created.id);
 
@@ -1026,12 +1026,12 @@ mod customer_command_tests {
             let active_after_archive =
                 list_customers(startup.clone(), session.token.clone(), false, 50, 0)
                     .await
-            .expect("active list should remain readable");
+                    .expect("active list should remain readable");
             assert!(active_after_archive.is_empty());
 
             let archived = list_customers(startup.clone(), session.token.clone(), true, 50, 0)
                 .await
-            .expect("including archived should retain historical customer rows");
+                .expect("including archived should retain historical customer rows");
             assert_eq!(archived.len(), 1);
             assert!(archived[0].is_archived);
             assert_eq!(archived[0].version, 3);
