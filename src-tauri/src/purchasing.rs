@@ -58,8 +58,6 @@ fn supplier_from_row(row: sqlx::sqlite::SqliteRow) -> Result<SupplierRecord, sql
     })
 }
 
-const SUPPLIER_SELECT: &str = "SELECT id, supplier_code, name, phone, email, address, notes, is_active, created_at_utc, updated_at_utc, version FROM suppliers";
-
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateSupplierInput {
     pub supplier_code: String,
@@ -131,7 +129,7 @@ pub async fn create_supplier(startup: State<'_, AppStartupState>, token: String,
         .bind(input.notes.as_deref().map(str::trim).filter(|v| !v.is_empty()))
         .execute(&mut *tx).await?;
     auth_service::insert_audit(&mut tx, Some(&session.user.id), None, "purchasing.supplier.create", "supplier", Some(&id), "success", None).await?;
-    let row = sqlx::query(&format!("{} WHERE id = ?", SUPPLIER_SELECT)).bind(&id).fetch_one(&mut *tx).await?;
+    let row = sqlx::query("SELECT id, supplier_code, name, phone, email, address, notes, is_active, created_at_utc, updated_at_utc, version FROM suppliers WHERE id = ?").bind(&id).fetch_one(&mut *tx).await?;
     let record = supplier_from_row(row)?;
     tx.commit().await?;
     Ok(record)
@@ -156,7 +154,7 @@ pub async fn update_supplier(startup: State<'_, AppStartupState>, token: String,
         .bind(&input.supplier_id).bind(input.expected_version).execute(&mut *tx).await?;
     if result.rows_affected() != 1 { tx.rollback().await?; return Err(AppError::invalid_input()); }
     auth_service::insert_audit(&mut tx, Some(&session.user.id), None, "purchasing.supplier.update", "supplier", Some(&input.supplier_id), "success", None).await?;
-    let row = sqlx::query(&format!("{SUPPLIER_SELECT} WHERE id = ?")).bind(&input.supplier_id).fetch_one(&mut *tx).await?;
+    let row = sqlx::query("SELECT id, supplier_code, name, phone, email, address, notes, is_active, created_at_utc, updated_at_utc, version FROM suppliers WHERE id = ?").bind(&input.supplier_id).fetch_one(&mut *tx).await?;
     let record = supplier_from_row(row)?;
     tx.commit().await?;
     Ok(record)
@@ -174,7 +172,7 @@ pub async fn set_supplier_active(startup: State<'_, AppStartupState>, token: Str
         .bind(i64::from(active)).bind(&supplier_id).bind(expected_version).execute(&mut *tx).await?;
     if result.rows_affected() != 1 { tx.rollback().await?; return Err(AppError::invalid_input()); }
     auth_service::insert_audit(&mut tx, Some(&session.user.id), None, if active { "purchasing.supplier.activate" } else { "purchasing.supplier.deactivate" }, "supplier", Some(&supplier_id), "success", None).await?;
-    let row = sqlx::query(&format!("{SUPPLIER_SELECT} WHERE id = ?")).bind(&supplier_id).fetch_one(&mut *tx).await?;
+    let row = sqlx::query("SELECT id, supplier_code, name, phone, email, address, notes, is_active, created_at_utc, updated_at_utc, version FROM suppliers WHERE id = ?").bind(&supplier_id).fetch_one(&mut *tx).await?;
     let record = supplier_from_row(row)?;
     tx.commit().await?;
     Ok(record)
