@@ -1723,12 +1723,11 @@ pub async fn create_repair_order(
             .await
             .map_err(AppError::from_auth)?;
     let mut tx = operation.connection().begin().await?;
-    let device_customer_id: Option<String> = sqlx::query_scalar(
-        "SELECT customer_id FROM devices WHERE id = ?",
-    )
-    .bind(&input.device_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let device_customer_id: Option<String> =
+        sqlx::query_scalar("SELECT customer_id FROM devices WHERE id = ?")
+            .bind(&input.device_id)
+            .fetch_optional(&mut *tx)
+            .await?;
     if device_customer_id.as_deref() != Some(input.customer_id.as_str()) {
         tx.rollback().await?;
         return Err(AppError::invalid_input());
