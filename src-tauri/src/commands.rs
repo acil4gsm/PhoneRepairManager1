@@ -1304,7 +1304,10 @@ pub async fn record_inventory_movement(
             .bind(&input.inventory_item_id)
             .fetch_one(&mut *tx)
             .await?;
-    if current_quantity.checked_add(input.quantity_delta).is_none_or(|next| next < 0) {
+    if current_quantity
+        .checked_add(input.quantity_delta)
+        .is_none_or(|next| next < 0)
+    {
         tx.rollback().await?;
         return Err(AppError::invalid_input());
     }
