@@ -23,6 +23,13 @@ fn new_id() -> Result<String, AppError> {
     ))
 }
 
+fn receipt_sql_error(error: sqlx::Error, stage: &str) -> AppError {
+    #[cfg(test)]
+    eprintln!("purchase receipt creation failed at {stage}: {error:?}");
+    let _ = stage;
+    AppError::from(error)
+}
+
 fn valid_text(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.trim().chars().count() <= max
 }
@@ -337,15 +344,15 @@ pub async fn create_purchase_receipt(startup:State<'_,AppStartupState>,token:Str
  let token=Zeroizing::new(token);let database=startup.database().ok_or_else(AppError::database_unavailable)?;let mut operation=database.acquire_operation().await?;
  let session=auth_service::require_permission(operation.connection(),&token,"purchasing.manage").await.map_err(AppError::from_auth)?;
  let id=new_id()?;let mut tx=operation.connection().begin().await?;
- let po_status:String=sqlx::query_scalar("SELECT status FROM purchase_orders WHERE id=?").bind(&input.purchase_order_id).fetch_one(&mut *tx).await.map_err(|error| { tracing::error!(error = ?error, "failed to read purchase order before receipt creation"); AppError::from(error) })?;
+ let po_status:String=sqlx::query_scalar("SELECT status FROM purchase_orders WHERE id=?").bind(&input.purchase_order_id).fetch_one(&mut *tx).await.map_err(|error| receipt_sql_error(error, "read purchase order"))?;
  if !matches!(po_status.as_str(),"ordered"|"partially_received"){tx.rollback().await?;return Err(AppError::invalid_input());}
- sqlx::query("INSERT INTO purchase_receipts(id,receipt_number,purchase_order_id,notes,created_by_user_id) VALUES(?,?,?,?,?)").bind(&id).bind(input.receipt_number.trim()).bind(&input.purchase_order_id).bind(input.notes.as_deref()).bind(&session.user.id).execute(&mut *tx).await.map_err(|error| { tracing::error!(error = ?error, "failed to insert purchase receipt header"); AppError::from(error) })?;
+ sqlx::query("INSERT INTO purchase_receipts(id,receipt_number,purchase_order_id,notes,created_by_user_id) VALUES(?,?,?,?,?)").bind(&id).bind(input.receipt_number.trim()).bind(&input.purchase_order_id).bind(input.notes.as_deref()).bind(&session.user.id).execute(&mut *tx).await.map_err(|error| receipt_sql_error(error, "insert receipt header"))?;
  for line in &input.lines {
   if line.purchase_order_line_id.len()!=36||line.received_quantity<1||line.unit_cost_minor<0{tx.rollback().await?;return Err(AppError::invalid_input());}
   let line_id=new_id()?;
-  sqlx::query("INSERT INTO purchase_receipt_lines(id,receipt_id,purchase_order_line_id,received_quantity,unit_cost_minor) VALUES(?,?,?,?,?)").bind(line_id).bind(&id).bind(&line.purchase_order_line_id).bind(line.received_quantity).bind(line.unit_cost_minor).execute(&mut *tx).await.map_err(|error| { tracing::error!(error = ?error, "failed to insert purchase receipt line"); AppError::from(error) })?;
+  sqlx::query("INSERT INTO purchase_receipt_lines(id,receipt_id,purchase_order_line_id,received_quantity,unit_cost_minor) VALUES(?,?,?,?,?)").bind(line_id).bind(&id).bind(&line.purchase_order_line_id).bind(line.received_quantity).bind(line.unit_cost_minor).execute(&mut *tx).await.map_err(|error| receipt_sql_error(error, "insert receipt line"))?;
  }
- auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.receipt.create","purchase_receipt",Some(&id),"success",None).await.map_err(|error| { tracing::error!(error = ?error, "failed to audit purchase receipt creation"); AppError::from(error) })?;
+ auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.receipt.create","purchase_receipt",Some(&id),"success",None).await.map_err(|error| receipt_sql_error(error, "insert audit record"))?;
  let record=load_receipt(&mut *tx,&id).await?;tx.commit().await?;Ok(record)
 }
 
