@@ -1,6 +1,17 @@
 # Inventory and Purchasing — V1.0 Design
 
-**Status:** Design only; no schema change or stock operation is implemented.
+**Status:** Partial V1.0 inventory foundation implemented; supplier purchasing and advanced stock workflows remain design-only. No new migration was introduced for the implemented subset.
+
+## Implemented inventory foundation
+- Inventory catalog backed by the existing `inventory_items` table: SKU, optional unique barcode, name, category, brand/compatibility metadata, reorder level, integer minor-unit cost and sale prices, active state, and optimistic versioning.
+- Permission-checked, bounded inventory listing with search, category, low-stock, and inactive-item filters; create, update, activate/deactivate operations are audited.
+- Append-only `inventory_movements` ledger. Insert triggers update the on-hand projection and version; database constraints reject negative stock. Movement creation and its audit event share a transaction.
+- Implemented movement entry currently supports opening stock, purchase receipt entry, customer return, and manual adjustment. Sale and repair consumption are intentionally withheld until their POS/repair posting flows can create movements atomically.
+- Frontend inventory page is connected to the application navigation and inventory read/manage permissions, with Arabic, English, and French UI.
+- Automated tests cover catalog creation/update/deactivation, movement history, audit events, permission/session checks, and rejection of a movement that would make stock negative.
+
+## Not yet implemented
+Supplier records, purchase orders, partial receiving, supplier returns, reservations, transfers, serialised stock, stock-count approval, weighted-average valuation, idempotency keys, and cross-terminal sale/repair concurrency workflows remain future work. The design below describes target behavior, not currently available functionality.
 
 ## Catalog
 A product has stable identity, category, SKU, display name, optional compatibility, unit of measure, quantity precision, active/discontinued state and reorder metadata. Barcode values are unique within the shop where required. Serialised devices use per-unit identity; bulk accessories use quantity stock. Compatibility is advisory metadata.
