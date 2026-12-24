@@ -80,7 +80,8 @@ pub fn run() {
             purchasing::create_supplier_return,
             purchasing::list_supplier_returns,
             purchasing::post_supplier_return,
-            purchasing::cancel_supplier_return
+            purchasing::cancel_supplier_return,
+            purchasing::adjust_purchase_order_line_quantity
         ])
         .setup(|app| {
             // Always register a startup state so initialization failures can be
