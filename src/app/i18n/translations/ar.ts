@@ -252,6 +252,8 @@ const ar: Record<keyof typeof en, string> = {
   'purchasing.editOrder': 'تعديل مسودة أمر الشراء',
   'purchasing.postDraft': 'ترحيل المسودة',
   'purchasing.cancelDraft': 'إلغاء المسودة',
+  'purchasing.editDraft': 'تعديل المسودة',
+  'purchasing.updateAndPostReceipt': 'حفظ وترحيل الاستلام',
 }
 
 export default ar
