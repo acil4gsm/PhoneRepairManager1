@@ -76,7 +76,11 @@ pub fn run() {
             purchasing::list_purchase_receipts,
             purchasing::post_purchase_receipt,
             purchasing::cancel_purchase_order,
-            purchasing::cancel_purchase_receipt
+            purchasing::cancel_purchase_receipt,
+            purchasing::create_supplier_return,
+            purchasing::list_supplier_returns,
+            purchasing::post_supplier_return,
+            purchasing::cancel_supplier_return
         ])
         .setup(|app| {
             // Always register a startup state so initialization failures can be
