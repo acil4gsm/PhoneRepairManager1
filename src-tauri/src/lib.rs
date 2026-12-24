@@ -81,10 +81,10 @@ pub fn run() {
 
             app.manage(startup_state);
             app.manage(backup_recovery::RecoverySetupState::default());
-            if app.state::<AppStartupState>().database().is_some() {
-                if let Ok(app_data_dir) = app.path().app_data_dir() {
-                    backup_automation::start(app.handle().clone(), app_data_dir);
-                }
+            if app.state::<AppStartupState>().database().is_some()
+                && let Ok(app_data_dir) = app.path().app_data_dir()
+            {
+                backup_automation::start(app.handle().clone(), app_data_dir);
             }
             Ok(())
         });
