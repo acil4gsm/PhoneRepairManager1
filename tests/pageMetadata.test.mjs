@@ -9,6 +9,7 @@ const expectedPages = [
   'Repair Orders',
   'Customers',
   'Devices',
+  'Employees',
   'Inventory',
   'Suppliers',
   'Invoices',
@@ -17,7 +18,7 @@ const expectedPages = [
   'Settings',
 ]
 
-test('all ten application pages have a unique title translation mapping', () => {
+test('all eleven application pages have a unique title translation mapping', () => {
   const mappedPages = Object.keys(pageTitleTranslationKeys)
 
   assert.deepEqual([...mappedPages].sort(), [...expectedPages].sort())
