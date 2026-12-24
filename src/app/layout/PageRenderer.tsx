@@ -17,6 +17,7 @@ const Settings = lazy(() => import('../../features/settings/Settings'))
 const Customers = lazy(() => import('../../features/customers/Customers'))
 const Devices = lazy(() => import('../../features/devices/Devices'))
 const RepairOrders = lazy(() => import('../../features/repairs/RepairOrders'))
+const Inventory = lazy(() => import('../../features/inventory/Inventory'))
 
 interface PageRendererProps {
   activePage: PageId
@@ -41,6 +42,8 @@ interface PageRendererProps {
   canWriteDevices: boolean
   canReadRepairs: boolean
   canManageRepairs: boolean
+  canReadInventory: boolean
+  canManageInventory: boolean
 }
 
 export default function PageRenderer({
@@ -66,6 +69,8 @@ export default function PageRenderer({
   canWriteDevices,
   canReadRepairs,
   canManageRepairs,
+  canReadInventory,
+  canManageInventory,
 }: PageRendererProps) {
   return (
     <Suspense
@@ -109,6 +114,8 @@ export default function PageRenderer({
         <Devices token={authToken} canRead={canReadDevices} canWrite={canWriteDevices} language={language} theme={theme} colors={colors} t={t} />
       ) : activePage === 'Repair Orders' ? (
         <RepairOrders token={authToken} canRead={canReadRepairs} canWrite={canManageRepairs} language={language} theme={theme} colors={colors} t={t} />
+      ) : activePage === 'Inventory' ? (
+        <Inventory token={authToken} canRead={canReadInventory} canManage={canManageInventory} language={language} theme={theme} colors={colors} t={t} />
       ) : activePage === 'Settings' ? (
         <Settings
           themeName={themeName}
