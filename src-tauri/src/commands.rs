@@ -943,7 +943,7 @@ mod customer_command_tests {
                 "command-test-admin".to_owned(),
                 "Command Test Admin".to_owned(),
                 "test-only-password-with-sufficient-length".to_owned(),
-                Some("customer-command-test"),
+                Some("customer-command-test".to_owned()),
             )
             .await
             .expect("first-run bootstrap should create the test administrator");
