@@ -2,11 +2,13 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
+
+use sha2::{Digest, Sha256};
 
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
@@ -30,8 +32,6 @@ struct LocalDateTime {
     month: u16,
     day: u16,
     hour: u16,
-    minute: u16,
-    second: u16,
 }
 
 impl LocalDateTime {
@@ -78,8 +78,6 @@ fn local_now() -> Option<LocalDateTime> {
         month: value.month,
         day: value.day,
         hour: value.hour,
-        minute: value.minute,
-        second: value.second,
     })
 }
 
@@ -210,7 +208,7 @@ fn days_in_month(year: i32, month: u32) -> u32 {
 }
 
 fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
-    let year = year - i32::from(month <= 2);
+    let year = year - if month <= 2 { 1 } else { 0 };
     let era = year.div_euclid(400);
     let year_of_era = year - era * 400;
     let adjusted_month = month as i32 + if month > 2 { -3 } else { 9 };
@@ -219,6 +217,7 @@ fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
     (era * 146097 + day_of_era - 719468) as i64
 }
 
+#[cfg(test)]
 fn civil_from_days(days: i64) -> (i32, u32, u32) {
     let z = days + 719468;
     let era = z.div_euclid(146097);
@@ -229,7 +228,7 @@ fn civil_from_days(days: i64) -> (i32, u32, u32) {
     let month_prime = (5 * day_of_year + 2) / 153;
     let day = (day_of_year - (153 * month_prime + 2) / 5 + 1) as u32;
     let month = (month_prime + if month_prime < 10 { 3 } else { -9 }) as u32;
-    year += i32::from(month <= 2);
+    year += if month <= 2 { 1 } else { 0 };
     (year, month, day)
 }
 
@@ -339,9 +338,26 @@ async fn apply_retention(directory: &Path, database_path: &Path) -> Result<(), i
     Ok(())
 }
 
-fn copy_archive_atomically(source: &Path, destination: &Path) -> Result<(), io::Error> {
+fn file_sha256(path: &Path) -> Result<[u8; 32], io::Error> {
+    let mut file = File::open(path)?;
+    let mut digest = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = std::io::Read::read(&mut file, &mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        digest.update(&buffer[..read]);
+    }
+    Ok(digest.finalize().into())
+}
+
+fn copy_archive_atomically(source: &Path, destination: &Path) -> Result<bool, io::Error> {
     if destination.exists() {
-        return Ok(());
+        if file_sha256(source)? == file_sha256(destination)? {
+            return Ok(false);
+        }
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "external archive differs from verified internal archive"));
     }
     let parent = destination.parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing destination directory"))?;
@@ -356,8 +372,11 @@ fn copy_archive_atomically(source: &Path, destination: &Path) -> Result<(), io::
         io::copy(&mut input, &mut output)?;
         output.sync_all()?;
         drop(output);
+        if file_sha256(source)? != file_sha256(&temporary)? {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "external copy hash mismatch"));
+        }
         fs::rename(&temporary, destination)?;
-        Ok(())
+        Ok(true)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
@@ -365,17 +384,32 @@ fn copy_archive_atomically(source: &Path, destination: &Path) -> Result<(), io::
     result
 }
 
-fn mirror_pending(internal: &Path, external: &Path) -> Result<usize, io::Error> {
+async fn mirror_pending(
+    internal: &Path,
+    external: &Path,
+    database_path: &Path,
+) -> Result<usize, io::Error> {
     fs::create_dir_all(external)?;
     let mut archives = list_archives(internal)?;
     archives.sort();
     let mut copied = 0;
     for source in archives {
+        match backup::validate_backup(&source, database_path, "").await {
+            Ok(report) if report.integrity_verified && report.foreign_keys_verified => {}
+            Ok(_) => {
+                log::warn!("unverified internal automatic backup was not copied externally");
+                continue;
+            }
+            Err(error) => {
+                log::warn!("internal automatic backup could not be verified for mirroring: {error}");
+                continue;
+            }
+        }
         let Some(name) = source.file_name() else { continue };
-        let destination = external.join(name);
-        if !destination.exists() {
-            copy_archive_atomically(&source, &destination)?;
-            copied += 1;
+        match copy_archive_atomically(&source, &external.join(name)) {
+            Ok(true) => copied += 1,
+            Ok(false) => {}
+            Err(error) => log::warn!("external backup copy will be retried: {error}"),
         }
     }
     Ok(copied)
@@ -410,7 +444,7 @@ async fn run_daily_backup(
         .map_err(|error| error.to_string())?
         .external_directory
     {
-        match mirror_pending(&internal, &external) {
+        match mirror_pending(&internal, &external, &database_path).await {
             Ok(copied) => external_changed = copied > 0,
             Err(error) => log::warn!("external automatic backup mirror will be retried: {error}"),
         }
@@ -475,8 +509,8 @@ mod tests {
 
     #[test]
     fn daily_filename_is_stable_for_one_local_day() {
-        let first = LocalDateTime { year: 2026, month: 12, day: 24, hour: 2, minute: 0, second: 0 };
-        let later = LocalDateTime { hour: 23, minute: 59, second: 59, ..first };
+        let first = LocalDateTime { year: 2026, month: 12, day: 24, hour: 2 };
+        let later = LocalDateTime { hour: 23, ..first };
         assert_eq!(first.archive_name(), later.archive_name());
     }
 
@@ -489,8 +523,22 @@ mod tests {
         let destination = root.join("destination.prmbak");
         fs::write(&source, b"verified-source").unwrap();
         fs::write(&destination, b"existing-good-copy").unwrap();
-        copy_archive_atomically(&source, &destination).unwrap();
+        assert!(!copy_archive_atomically(&source, &destination).unwrap());
         assert_eq!(fs::read(destination).unwrap(), b"existing-good-copy");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn atomic_copy_publishes_verified_bytes_without_overwriting() {
+        let root = std::env::temp_dir().join(format!("prm-auto-copy-new-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("source.prmbak");
+        let destination = root.join("destination.prmbak");
+        fs::write(&source, b"verified archive bytes").unwrap();
+        assert!(copy_archive_atomically(&source, &destination).unwrap());
+        assert_eq!(fs::read(&source).unwrap(), fs::read(&destination).unwrap());
+        assert!(!copy_archive_atomically(&source, &destination).unwrap());
         let _ = fs::remove_dir_all(root);
     }
 
