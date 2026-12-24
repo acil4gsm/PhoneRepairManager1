@@ -62,8 +62,14 @@ fn local_now() -> Option<LocalDateTime> {
         fn GetLocalTime(time: *mut SystemTime);
     }
     let mut value = SystemTime {
-        year: 0, month: 0, day_of_week: 0, day: 0,
-        hour: 0, minute: 0, second: 0, milliseconds: 0,
+        year: 0,
+        month: 0,
+        day_of_week: 0,
+        day: 0,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        milliseconds: 0,
     };
     // GetLocalTime writes a fixed-size SYSTEMTIME structure supplied by us.
     unsafe { GetLocalTime(&mut value) };
@@ -91,7 +97,11 @@ fn replace_config_file(source: &Path, destination: &Path) -> Result<(), io::Erro
     {
         use std::os::windows::ffi::OsStrExt;
         let source_wide: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
-        let destination_wide: Vec<u16> = destination.as_os_str().encode_wide().chain(Some(0)).collect();
+        let destination_wide: Vec<u16> = destination
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn MoveFileExW(existing: *const u16, new_name: *const u16, flags: u32) -> i32;
@@ -100,8 +110,11 @@ fn replace_config_file(source: &Path, destination: &Path) -> Result<(), io::Erro
         const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
         // Both paths are NUL-terminated UTF-16 buffers owned for this call.
         let result = unsafe {
-            MoveFileExW(source_wide.as_ptr(), destination_wide.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+            MoveFileExW(
+                source_wide.as_ptr(),
+                destination_wide.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
         };
         if result == 0 {
             return Err(io::Error::last_os_error());
@@ -135,7 +148,10 @@ fn save_config(app_data_dir: &Path, config: &AutomationConfig) -> Result<(), io:
     let id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
     let temporary = app_data_dir.join(format!(".{CONFIG_FILE}.{}.{}.tmp", std::process::id(), id));
     let result = (|| {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
         file.write_all(&bytes)?;
         file.sync_all()?;
         drop(file);
@@ -156,16 +172,29 @@ pub(crate) fn set_external_directory(
     let canonical = match requested {
         Some(path) => {
             if !path.is_absolute() || !path.is_dir() {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "external backup directory must exist"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "external backup directory must exist",
+                ));
             }
             let path = fs::canonicalize(path)?;
-            let internal_root = fs::canonicalize(app_data_dir).unwrap_or_else(|_| app_data_dir.to_path_buf());
+            let internal_root =
+                fs::canonicalize(app_data_dir).unwrap_or_else(|_| app_data_dir.to_path_buf());
             if path.starts_with(&internal_root) {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "external backup directory must be outside application data"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "external backup directory must be outside application data",
+                ));
             }
             let probe_id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
-            let probe = path.join(format!(".prm-write-test-{}-{probe_id}.tmp", std::process::id()));
-            let file = OpenOptions::new().write(true).create_new(true).open(&probe)?;
+            let probe = path.join(format!(
+                ".prm-write-test-{}-{probe_id}.tmp",
+                std::process::id()
+            ));
+            let file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&probe)?;
             drop(file);
             fs::remove_file(probe)?;
             Some(path)
@@ -191,7 +220,11 @@ fn archive_date(name: &str) -> Option<(i32, u32, u32)> {
     let year = digits[0..4].parse::<i32>().ok()?;
     let month = digits[4..6].parse::<u32>().ok()?;
     let day = digits[6..8].parse::<u32>().ok()?;
-    if !(1601..=9999).contains(&year) || !(1..=12).contains(&month) || day == 0 || day > days_in_month(year, month) {
+    if !(1601..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || day == 0
+        || day > days_in_month(year, month)
+    {
         return None;
     }
     Some((year, month, day))
@@ -221,7 +254,8 @@ fn civil_from_days(days: i64) -> (i32, u32, u32) {
     let z = days + 719468;
     let era = z.div_euclid(146097);
     let day_of_era = z - era * 146097;
-    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
     let mut year = (year_of_era + era * 400) as i32;
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let month_prime = (5 * day_of_year + 2) / 153;
@@ -256,18 +290,26 @@ fn retention_plan(names: &[String]) -> BTreeSet<String> {
         // 1970-01-01 was Thursday; convert to Monday-based week start.
         let weekday_from_monday = (ordinal + 3).rem_euclid(7);
         let week_start = *ordinal - weekday_from_monday;
-        weekly.entry(week_start).or_insert_with(|| (name.clone(), *ordinal));
+        weekly
+            .entry(week_start)
+            .or_insert_with(|| (name.clone(), *ordinal));
     }
     let weekly_values: Vec<(String, i64)> = weekly.into_values().rev().collect();
     for (name, _) in weekly_values.iter().take(8) {
         keep.insert(name.clone());
     }
-    let monthly_cutoff = weekly_values.iter().take(8).last()
-        .map(|item| item.1).unwrap_or(daily_cutoff);
+    let monthly_cutoff = weekly_values
+        .iter()
+        .take(8)
+        .last()
+        .map(|item| item.1)
+        .unwrap_or(daily_cutoff);
 
     let mut monthly = BTreeMap::<i32, String>::new();
     for (name, _, year, month) in dated.iter().filter(|item| item.1 < monthly_cutoff) {
-        monthly.entry(*year * 12 + *month as i32).or_insert_with(|| name.clone());
+        monthly
+            .entry(*year * 12 + *month as i32)
+            .or_insert_with(|| name.clone());
     }
     for name in monthly.into_values().rev().take(12) {
         keep.insert(name);
@@ -291,7 +333,11 @@ fn list_archives(directory: &Path) -> Result<Vec<PathBuf>, io::Error> {
         let path = entry.path();
         if path.is_file()
             && path.extension().and_then(|extension| extension.to_str()) == Some("prmbak")
-            && path.file_name().and_then(|name| name.to_str()).and_then(archive_date).is_some()
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(archive_date)
+                .is_some()
         {
             archives.push(path);
         }
@@ -307,29 +353,43 @@ async fn apply_retention(directory: &Path, database_path: &Path) -> Result<(), i
     let mut verified = Vec::new();
     for path in archives {
         match backup::validate_backup(&path, database_path, "").await {
-            Ok(report) if report.integrity_verified && report.foreign_keys_verified => verified.push(path),
-            Ok(_) => log::warn!("automatic backup failed integrity validation; retaining it for inspection"),
-            Err(error) => log::warn!("automatic backup could not be validated; retaining it for inspection: {error}"),
+            Ok(report) if report.integrity_verified && report.foreign_keys_verified => {
+                verified.push(path)
+            }
+            Ok(_) => log::warn!(
+                "automatic backup failed integrity validation; retaining it for inspection"
+            ),
+            Err(error) => log::warn!(
+                "automatic backup could not be validated; retaining it for inspection: {error}"
+            ),
         }
     }
     if verified.len() <= 50 {
         return Ok(());
     }
-    let names: Vec<String> = verified.iter()
+    let names: Vec<String> = verified
+        .iter()
         .filter_map(|path| path.file_name()?.to_str().map(str::to_owned))
         .collect();
     let keep = retention_plan(&names);
     if keep.is_empty() {
         return Ok(());
     }
-    let kept_verified = verified.iter().filter(|path| {
-        path.file_name().and_then(|value| value.to_str()).is_some_and(|name| keep.contains(name))
-    }).count();
+    let kept_verified = verified
+        .iter()
+        .filter(|path| {
+            path.file_name()
+                .and_then(|value| value.to_str())
+                .is_some_and(|name| keep.contains(name))
+        })
+        .count();
     if kept_verified == 0 {
         return Ok(());
     }
     for path in verified {
-        let Some(name) = path.file_name().and_then(|value| value.to_str()) else { continue };
+        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+            continue;
+        };
         if !keep.contains(name) {
             fs::remove_file(path)?;
         }
@@ -356,9 +416,13 @@ fn copy_archive_atomically(source: &Path, destination: &Path) -> Result<bool, io
         if file_sha256(source)? == file_sha256(destination)? {
             return Ok(false);
         }
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "external archive differs from verified internal archive"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "external archive differs from verified internal archive",
+        ));
     }
-    let parent = destination.parent()
+    let parent = destination
+        .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing destination directory"))?;
     if !parent.is_dir() {
         return Err(io::Error::new(io::ErrorKind::NotFound, "external backup directory is unavailable"));
@@ -372,7 +436,10 @@ fn copy_archive_atomically(source: &Path, destination: &Path) -> Result<bool, io
         output.sync_all()?;
         drop(output);
         if file_sha256(source)? != file_sha256(&temporary)? {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "external copy hash mismatch"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "external copy hash mismatch",
+            ));
         }
         fs::rename(&temporary, destination)?;
         Ok(true)
@@ -393,7 +460,9 @@ async fn mirror_pending(
     archives.sort();
     let mut copied = 0;
     for source in archives {
-        let Some(name) = source.file_name() else { continue };
+        let Some(name) = source.file_name() else {
+            continue;
+        };
         let destination = external.join(name);
         if destination.exists() {
             continue;
@@ -405,7 +474,9 @@ async fn mirror_pending(
                 continue;
             }
             Err(error) => {
-                log::warn!("internal automatic backup could not be verified for mirroring: {error}");
+                log::warn!(
+                    "internal automatic backup could not be verified for mirroring: {error}"
+                );
                 continue;
             }
         }
@@ -442,7 +513,10 @@ fn due_backup_date(
 fn latest_archive_date(directory: &Path) -> Result<Option<(i32, u32, u32)>, io::Error> {
     let mut latest = None;
     for path in list_archives(directory)? {
-        let date = path.file_name().and_then(|name| name.to_str()).and_then(archive_date);
+        let date = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(archive_date);
         if date > latest {
             latest = date;
         }
@@ -459,19 +533,21 @@ async fn run_daily_backup(
     fs::create_dir_all(&internal).map_err(|error| error.to_string())?;
 
     let startup = app_handle.state::<AppStartupState>();
-    let database = startup.database().ok_or_else(|| "database unavailable".to_owned())?;
+    let database = startup
+        .database()
+        .ok_or_else(|| "database unavailable".to_owned())?;
     let database_path = database.database_path().to_path_buf();
     let mut internal_changed = false;
     if let Some(date) = due_date {
         let archive = internal.join(date.archive_name());
         if !archive.exists() {
-            let mut operation = database.acquire_maintenance_operation().await
+            let mut operation = database
+                .acquire_maintenance_operation()
+                .await
                 .map_err(|error| error.to_string())?;
-            backup::create_automatic_backup(
-                operation.connection(),
-                &database_path,
-                &archive,
-            ).await.map_err(|error| error.to_string())?;
+            backup::create_automatic_backup(operation.connection(), &database_path, &archive)
+                .await
+                .map_err(|error| error.to_string())?;
             internal_changed = true;
         }
     }
@@ -487,11 +563,18 @@ async fn run_daily_backup(
         }
     }
     if internal_changed {
-        apply_retention(&internal, &database_path).await.map_err(|error| error.to_string())?;
+        apply_retention(&internal, &database_path)
+            .await
+            .map_err(|error| error.to_string())?;
     }
     if external_changed {
-        if let Some(external) = load_config(app_data_dir).map_err(|error| error.to_string())?.external_directory {
-            apply_retention(&external, &database_path).await.map_err(|error| error.to_string())?;
+        if let Some(external) = load_config(app_data_dir)
+            .map_err(|error| error.to_string())?
+            .external_directory
+        {
+            apply_retention(&external, &database_path)
+                .await
+                .map_err(|error| error.to_string())?;
         }
     }
     Ok(())
@@ -501,9 +584,14 @@ pub(crate) fn start(app_handle: tauri::AppHandle, app_data_dir: PathBuf) {
     tauri::async_runtime::spawn(async move {
         loop {
             if let Some(now) = local_now() {
-                let configured = app_handle.state::<AppStartupState>()
+                let configured = app_handle
+                    .state::<AppStartupState>()
                     .database()
-                    .and_then(|database| crate::key_manager::load_automatic_backup_master(database.database_path()).ok().flatten())
+                    .and_then(|database| {
+                        crate::key_manager::load_automatic_backup_master(database.database_path())
+                            .ok()
+                            .flatten()
+                    })
                     .is_some();
                 if configured {
                     let internal = app_data_dir.join(BACKUP_FOLDER);
@@ -513,7 +601,9 @@ pub(crate) fn start(app_handle: tauri::AppHandle, app_data_dir: PathBuf) {
                     });
                     let due = due_backup_date(now, latest);
                     if let Err(error) = run_daily_backup(&app_handle, &app_data_dir, due).await {
-                        log::error!("scheduled automatic backup failed and will be retried: {error}");
+                        log::error!(
+                            "scheduled automatic backup failed and will be retried: {error}"
+                        );
                     }
                 }
             }
@@ -550,7 +640,12 @@ mod tests {
 
     #[test]
     fn daily_filename_is_stable_for_one_local_day() {
-        let first = LocalDateTime { year: 2026, month: 12, day: 24, hour: 2 };
+        let first = LocalDateTime {
+            year: 2026,
+            month: 12,
+            day: 24,
+            hour: 2,
+        };
         let later = LocalDateTime { hour: 23, ..first };
         assert_eq!(first.archive_name(), later.archive_name());
     }
@@ -601,11 +696,21 @@ mod tests {
 
     #[test]
     fn catch_up_creates_one_missed_backup_before_the_next_daily_slot() {
-        let before = LocalDateTime { year: 2026, month: 12, day: 24, hour: 1 };
+        let before = LocalDateTime {
+            year: 2026,
+            month: 12,
+            day: 24,
+            hour: 1,
+        };
         let yesterday = Some((2026, 12, 22));
         assert_eq!(
             due_backup_date(before, yesterday),
-            Some(LocalDateTime { year: 2026, month: 12, day: 23, hour: 2 })
+            Some(LocalDateTime {
+                year: 2026,
+                month: 12,
+                day: 23,
+                hour: 2
+            })
         );
         assert_eq!(due_backup_date(before, Some((2026, 12, 23))), None);
         assert_eq!(due_backup_date(before, None), None);
