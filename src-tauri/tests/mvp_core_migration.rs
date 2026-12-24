@@ -217,6 +217,49 @@ fn inventory_movements_are_append_only_and_money_uses_integer_minor_units() {
         .await;
         assert!(overdraw.is_err(), "stock must never become negative");
 
+        // A later failure in the same transaction must roll back both the
+        // append-only movement row and the trigger-maintained stock projection.
+        let mut transaction = pool.begin().await.unwrap();
+        sqlx::query(
+            "INSERT INTO inventory_movements (id, inventory_item_id, quantity_delta, movement_type) VALUES (?, ?, ?, 'adjustment')",
+        )
+        .bind("00000000-0000-4000-8000-000000000504")
+        .bind("00000000-0000-4000-8000-000000000501")
+        .bind(-4_i64)
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+
+        let duplicate_after_movement = sqlx::query(
+            "INSERT INTO inventory_movements (id, inventory_item_id, quantity_delta, movement_type) VALUES (?, ?, ?, 'adjustment')",
+        )
+        .bind("00000000-0000-4000-8000-000000000502")
+        .bind("00000000-0000-4000-8000-000000000501")
+        .bind(1_i64)
+        .execute(&mut *transaction)
+        .await;
+        assert!(duplicate_after_movement.is_err());
+        transaction.rollback().await.unwrap();
+
+        let quantity_after_rollback: i64 = sqlx::query_scalar(
+            "SELECT quantity_on_hand FROM inventory_items WHERE sku = 'CASE-001'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            quantity_after_rollback, 10,
+            "trigger-applied quantity changes must roll back with their movement transaction"
+        );
+
+        let movement_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM inventory_movements WHERE inventory_item_id = ?")
+                .bind("00000000-0000-4000-8000-000000000501")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(movement_count, 1, "failed transaction must leave no partial movement");
+
         let update = sqlx::query(
             "UPDATE inventory_movements SET quantity_delta = 9 WHERE id = '00000000-0000-4000-8000-000000000502'",
         )
