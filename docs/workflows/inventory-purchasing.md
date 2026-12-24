@@ -1,17 +1,22 @@
 # Inventory and Purchasing — V1.0 Design
 
-**Status:** Partial V1.0 inventory foundation implemented; supplier purchasing and advanced stock workflows remain design-only. No new migration was introduced for the implemented subset.
+**Status:** Core inventory and supplier-purchasing workflows are implemented on the MVP feature branch. Additive SQL migrations `20261224000100` through `20261224000400` extend the existing schema; all migration and command tests use disposable in-memory SQLite. This is not yet a production release.
 
 ## Implemented inventory foundation
 - Inventory catalog backed by the existing `inventory_items` table: SKU, optional unique barcode, name, category, brand/compatibility metadata, reorder level, integer minor-unit cost and sale prices, active state, and optimistic versioning.
 - Permission-checked, bounded inventory listing with search, category, low-stock, and inactive-item filters; create, update, activate/deactivate operations are audited.
 - Append-only `inventory_movements` ledger. Insert triggers update the on-hand projection and version; database constraints reject negative stock. Movement creation and its audit event share a transaction.
 - Implemented movement entry currently supports opening stock, purchase receipt entry, customer return, and manual adjustment. Sale and repair consumption are intentionally withheld until their POS/repair posting flows can create movements atomically.
-- Frontend inventory page is connected to the application navigation and inventory read/manage permissions, with Arabic, English, and French UI.
-- Automated tests cover catalog creation/update/deactivation, movement history, audit events, permission/session checks, and rejection of a movement that would make stock negative.
+- Frontend inventory and supplier/purchasing workspaces are connected to navigation and permission checks, with Arabic, English, and French UI.
+- Supplier records support create, edit, activate/deactivate, search, bounded listing, optimistic version checks, and audit events.
+- Purchase orders support draft creation/editing, multiple item lines, order placement, status tracking, cancellation, and safe ordered-quantity changes that cannot reduce ordered quantity below received quantity.
+- Goods receipts support editable drafts, multiple partial receipts per order, posting, receipt history, and draft cancellation. Posting updates the immutable stock ledger, inventory balance projection, PO line received quantities, receipt status, and audit evidence in one transaction.
+- Posted receipts and their lines are immutable. Each posted receipt line has a unique stock-movement source reference, preventing duplicate inventory posting. Over-receipt is rejected both by database triggers and transactional posting checks.
+- Supplier returns support draft creation, posting, history, and draft cancellation. Posting records negative stock adjustments and audit evidence atomically; the database stock constraint prevents returning more than on-hand quantity.
+- Automated tests cover migration compatibility, supplier/PO/receipt/return constraints, partial receipt posting, duplicate-post rejection, immutable documents, and stock guards.
 
 ## Not yet implemented
-Supplier records, purchase orders, partial receiving, supplier returns, reservations, transfers, serialised stock, stock-count approval, weighted-average valuation, idempotency keys, and cross-terminal sale/repair concurrency workflows remain future work. The design below describes target behavior, not currently available functionality.
+Reservations, transfers, serialised stock, stock-count approval workflows, weighted-average valuation, and cross-terminal sale/repair concurrency workflows remain future work. POS sale and repair consumption movements are intentionally withheld until those workflows can post their stock changes atomically. The design below contains target behavior beyond the implemented purchasing subset.
 
 ## Catalog
 A product has stable identity, category, SKU, display name, optional compatibility, unit of measure, quantity precision, active/discontinued state and reorder metadata. Barcode values are unique within the shop where required. Serialised devices use per-unit identity; bulk accessories use quantity stock. Compatibility is advisory metadata.
