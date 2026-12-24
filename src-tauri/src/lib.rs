@@ -9,6 +9,7 @@ mod database;
 mod key_manager;
 mod lifecycle;
 mod process_lock;
+mod purchasing;
 mod startup;
 
 use startup::{AppStartupState, StartupErrorCode};
@@ -60,7 +61,19 @@ pub fn run() {
             commands::update_inventory_item,
             commands::set_inventory_item_active,
             commands::record_inventory_movement,
-            commands::list_inventory_movements
+            commands::list_inventory_movements,
+            purchasing::list_suppliers,
+            purchasing::create_supplier,
+            purchasing::update_supplier,
+            purchasing::set_supplier_active,
+            purchasing::create_purchase_order,
+            purchasing::update_purchase_order,
+            purchasing::list_purchase_orders,
+            purchasing::place_purchase_order,
+            purchasing::create_purchase_receipt,
+            purchasing::post_purchase_receipt,
+            purchasing::cancel_purchase_order,
+            purchasing::cancel_purchase_receipt
         ])
         .setup(|app| {
             // Always register a startup state so initialization failures can be
