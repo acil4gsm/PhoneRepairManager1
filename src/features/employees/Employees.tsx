@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { ThemeColors } from '../../app/config/theme'
-import type { Language, TranslationKey } from '../../app/i18n'
+import type { TranslationKey } from '../../app/i18n'
 
 interface Employee {
   id: string
@@ -20,7 +21,6 @@ interface Props {
   canRead: boolean
   canManage: boolean
   canManageRoles: boolean
-  language: Language
   colors: ThemeColors
   t: (key: TranslationKey) => string
 }
@@ -55,7 +55,7 @@ export default function Employees({ token, canRead, canManage, canManageRoles, c
 
   useEffect(() => { void refresh() }, [refresh])
 
-  async function createEmployee(event: React.FormEvent<HTMLFormElement>) {
+  async function createEmployee(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!token || !canManage || !canManageRoles) return
     setSaving(true)
@@ -102,7 +102,7 @@ export default function Employees({ token, canRead, canManage, canManageRoles, c
     }
   }
 
-  async function resetPassword(event: React.FormEvent<HTMLFormElement>) {
+  async function resetPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!token || !canManage || !resetTarget) return
     setSaving(true)
