@@ -161,6 +161,10 @@ pub(crate) fn set_external_directory(
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "external backup directory must exist"));
             }
             let path = fs::canonicalize(path)?;
+            let internal_root = fs::canonicalize(app_data_dir).unwrap_or_else(|_| app_data_dir.to_path_buf());
+            if path.starts_with(&internal_root) {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "external backup directory must be outside application data"));
+            }
             let probe_id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
             let probe = path.join(format!(".prm-write-test-{}-{probe_id}.tmp", std::process::id()));
             let file = OpenOptions::new().write(true).create_new(true).open(&probe)?;
@@ -457,8 +461,7 @@ mod tests {
             })
             .collect();
         let keep = retention_plan(&names);
-        assert!(keep.len() >= 30);
-        assert!(keep.len() <= 50);
+        assert_eq!(keep.len(), 50);
         assert!(names.iter().any(|name| keep.contains(name)));
     }
 
