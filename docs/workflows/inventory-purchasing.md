@@ -66,5 +66,16 @@ All changes are forward-only and additive. Existing migrations are not rewritten
 ### Explicit V1.0 exclusions
 Reservations, transfers, serialised stock, stock-count approval, weighted-average valuation, tax/freight/discount allocation, and sale/repair consumption remain outside this implementation. POS sale and repair consumption movements must be integrated atomically with their respective workflows before being enabled. Supplier returns currently use a single inventory item line per document in the UI; the backend schema supports multiple lines, but the UI should not be represented as a multi-line return editor.
 
-### Verification still required
-A green frontend job alone is not sufficient for phase acceptance. Rust migration/integration tests, Clippy, and the Windows x64 desktop compile must all complete successfully on the current PR head. Then review the resulting test evidence and the final PR diff. This branch is not a production release and must not be merged to `main` without the user's separate approval.
+### Verification completed on the feature branch
+
+The required CI checks completed successfully on commit `8fc5a48de756fb01d3d0303bb2a6d6ff01a85fe7`:
+- Rust tests: passed.
+- Clippy: passed.
+- Frontend checks and production build: passed.
+- Windows x64 Tauri desktop compilation: passed.
+
+The purchasing command integration test exercises supplier create/edit, purchase-order draft create/edit/place, two partial receipt postings, duplicate receipt-post rejection, safe ordered-quantity adjustment, supplier-return posting, and rejection of a return that would make stock negative. Migration tests apply the complete migration chain to disposable in-memory SQLite and verify the resulting schema version and core constraints.
+
+This is successful CI verification of the current V1.0 purchasing subset, not a claim that every possible lifecycle/error/concurrency scenario has a dedicated automated test. Additional focused tests for cancellation paths, permission-denial cases, posted-document immutability, and multi-line rollback remain worthwhile hardening before production release.
+
+No production database, encryption key, or real customer data is used by CI. The branch remains unmerged; the final PR diff and release readiness still require their own review, and merging to `main` requires the user's separate explicit approval.
