@@ -252,13 +252,17 @@ fn inventory_movements_are_append_only_and_money_uses_integer_minor_units() {
             "trigger-applied quantity changes must roll back with their movement transaction"
         );
 
-        let movement_count: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM inventory_movements WHERE inventory_item_id = ?")
-                .bind("00000000-0000-4000-8000-000000000501")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(movement_count, 1, "failed transaction must leave no partial movement");
+        let movement_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM inventory_movements WHERE inventory_item_id = ?",
+        )
+        .bind("00000000-0000-4000-8000-000000000501")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            movement_count, 1,
+            "failed transaction must leave no partial movement"
+        );
 
         let update = sqlx::query(
             "UPDATE inventory_movements SET quantity_delta = 9 WHERE id = '00000000-0000-4000-8000-000000000502'",
