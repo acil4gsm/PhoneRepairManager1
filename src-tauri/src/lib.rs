@@ -2,6 +2,7 @@ mod app_error;
 pub mod auth;
 mod auth_service;
 mod backup;
+mod backup_automation;
 pub mod backup_recovery;
 mod commands;
 mod database;
@@ -35,6 +36,8 @@ pub fn run() {
             commands::get_current_session,
             commands::create_backup,
             commands::create_automatic_backup,
+            commands::get_automatic_backup_external_directory,
+            commands::set_automatic_backup_external_directory,
             commands::validate_backup,
             commands::stage_backup_restore,
             commands::get_automatic_backup_setup_status,
@@ -78,6 +81,11 @@ pub fn run() {
 
             app.manage(startup_state);
             app.manage(backup_recovery::RecoverySetupState::default());
+            if app.state::<AppStartupState>().database().is_some() {
+                if let Ok(app_data_dir) = app.path().app_data_dir() {
+                    backup_automation::start(app.handle().clone(), app_data_dir);
+                }
+            }
             Ok(())
         });
 
