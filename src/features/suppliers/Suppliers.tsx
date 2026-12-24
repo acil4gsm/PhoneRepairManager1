@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { Check, Plus, RefreshCw, Truck, X } from 'lucide-react'
 import type { ThemeColors, ThemeConfig } from '../../app/config/theme'
@@ -46,6 +46,7 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
   const [returnQuantity, setReturnQuantity] = useState('1')
   const [returnCost, setReturnCost] = useState('')
   const [selectedOrder, setSelectedOrder] = useState<PurchaseOrder | null>(null)
+  const loadGeneration = useRef(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [supplierCode, setSupplierCode] = useState('')
@@ -64,7 +65,7 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
 
   const refresh = useCallback(async () => {
     if (!token || !canRead || !isTauri()) return
-    setError(null)
+    const generation = ++loadGeneration.current
     try {
       const [supplierRows, itemRows, orderRows, returnRows] = await Promise.all([
         invoke<Supplier[]>('list_suppliers', { token, search: null, includeInactive: false, limit: 100, offset: 0 }),
@@ -72,16 +73,22 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
         invoke<PurchaseOrder[]>('list_purchase_orders', { token, status: null, limit: 100, offset: 0 }),
         invoke<SupplierReturn[]>('list_supplier_returns', { token, supplierId: null, limit: 100, offset: 0 }),
       ])
+      if (generation !== loadGeneration.current) return
+      setError(null)
       setSuppliers(supplierRows)
       setItems(itemRows)
       setOrders(orderRows)
       setSupplierReturns(returnRows)
     } catch {
-      setError(t('purchasing.error'))
+      if (generation === loadGeneration.current) setError(t('purchasing.error'))
     }
   }, [token, canRead, t])
 
-  useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => {
+    let active = true
+    void Promise.resolve().then(() => { if (active) void refresh() })
+    return () => { active = false; loadGeneration.current += 1 }
+  }, [refresh])
 
   function resetSupplierForm() {
     setEditingSupplier(null); setSupplierCode(''); setSupplierName(''); setSupplierPhone(''); setSupplierEmail('')
