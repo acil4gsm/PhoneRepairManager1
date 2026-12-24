@@ -245,6 +245,10 @@ const ar: Record<keyof typeof en, string> = {
   'purchasing.statusReceived': 'تم الاستلام بالكامل',
   'purchasing.statusCancelled': 'ملغى',
   'purchasing.statusPosted': 'مرحّل',
+  'purchasing.supplierReturns': 'مرتجعات الموردين',
+  'purchasing.returnNumber': 'رقم مرتجع المورد',
+  'purchasing.postReturn': 'ترحيل المرتجع',
+  'purchasing.noReturns': 'لا توجد مرتجعات للموردين بعد.',
 }
 
 export default ar
