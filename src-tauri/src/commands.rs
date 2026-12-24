@@ -8,6 +8,7 @@ use crate::{
     app_error::AppError,
     auth_service::{self, AuthenticatedSession, SessionContext},
     backup::{self, BackupReport, BackupValidationReport, RestoreStagingReport},
+    backup_automation,
     startup::{AppStartupState, StartupErrorCode, StartupStatus},
 };
 
@@ -335,6 +336,76 @@ pub async fn create_automatic_backup(
                 "failure",
             )
             .await;
+            Err(AppError::backup_failed())
+        }
+    }
+}
+
+
+/// Returns the configured external automatic-backup directory for an authorized user.
+#[tauri::command]
+pub async fn get_automatic_backup_external_directory(
+    startup: State<'_, AppStartupState>,
+    token: String,
+) -> Result<Option<String>, AppError> {
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::validate_session(operation.connection(), &token)
+        .await
+        .map_err(AppError::from_auth)?;
+    if !session.user.is_super_admin && !session.permissions.iter().any(|permission| permission == "backup.manage") {
+        return Err(AppError::permission_denied());
+    }
+    let app_data_dir = database.database_path().parent()
+        .ok_or_else(AppError::backup_failed)?;
+    backup_automation::external_directory(app_data_dir)
+        .map(|path| path.map(|value| value.to_string_lossy().into_owned()))
+        .map_err(|error| {
+            log::error!("automatic backup settings could not be read: {error}");
+            AppError::backup_failed()
+        })
+}
+
+/// Configures or clears the removable/external destination used for automatic backup copies.
+#[tauri::command]
+pub async fn set_automatic_backup_external_directory(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    external_directory: Option<String>,
+) -> Result<Option<String>, AppError> {
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::validate_session(operation.connection(), &token)
+        .await
+        .map_err(AppError::from_auth)?;
+    if !session.user.is_super_admin && !session.permissions.iter().any(|permission| permission == "backup.manage") {
+        return Err(AppError::permission_denied());
+    }
+    let app_data_dir = database.database_path().parent()
+        .ok_or_else(AppError::backup_failed)?;
+    let requested = external_directory
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from);
+    match backup_automation::set_external_directory(app_data_dir, requested.as_deref()) {
+        Ok(path) => {
+            record_backup_audit(
+                operation.connection(),
+                &session.user.id,
+                "backup.automatic.external_directory.configure",
+                "success",
+            ).await?;
+            Ok(path.map(|value| value.to_string_lossy().into_owned()))
+        }
+        Err(error) => {
+            log::error!("automatic backup external directory configuration failed: {error}");
+            let _ = record_backup_audit(
+                operation.connection(),
+                &session.user.id,
+                "backup.automatic.external_directory.configure",
+                "failure",
+            ).await;
             Err(AppError::backup_failed())
         }
     }
