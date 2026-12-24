@@ -54,7 +54,13 @@ pub fn run() {
             commands::list_repair_orders,
             commands::create_repair_order,
             commands::update_repair_details,
-            commands::transition_repair_status
+            commands::transition_repair_status,
+            commands::list_inventory_items,
+            commands::create_inventory_item,
+            commands::update_inventory_item,
+            commands::set_inventory_item_active,
+            commands::record_inventory_movement,
+            commands::list_inventory_movements
         ])
         .setup(|app| {
             // Always register a startup state so initialization failures can be
