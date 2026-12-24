@@ -115,7 +115,7 @@ export default function PageRenderer({
       ) : activePage === 'Repair Orders' ? (
         <RepairOrders token={authToken} canRead={canReadRepairs} canWrite={canManageRepairs} language={language} theme={theme} colors={colors} t={t} />
       ) : activePage === 'Inventory' ? (
-        <Inventory token={authToken} canRead={canReadInventory} canManage={canManageInventory} language={language} theme={theme} colors={colors} t={t} />
+        <Inventory key={`${authToken ?? 'signed-out'}:${canReadInventory}`} token={authToken} canRead={canReadInventory} canManage={canManageInventory} language={language} theme={theme} colors={colors} t={t} />
       ) : activePage === 'Settings' ? (
         <Settings
           themeName={themeName}
