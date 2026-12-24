@@ -158,13 +158,9 @@ pub async fn get_automatic_backup_setup_status(
         .database()
         .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(
-        operation.connection(),
-        &token,
-        "backup.manage",
-    )
-    .await
-    .map_err(AppError::from_auth)?;
+    let session = auth_service::require_permission(operation.connection(), &token, "backup.manage")
+        .await
+        .map_err(AppError::from_auth)?;
     let configured = crate::key_manager::load_automatic_backup_master(database.database_path())
         .map_err(|_| AppError::backup_failed())?
         .is_some();
@@ -184,13 +180,9 @@ pub async fn begin_automatic_backup_setup(
         .database()
         .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(
-        operation.connection(),
-        &token,
-        "backup.manage",
-    )
-    .await
-    .map_err(AppError::from_auth)?;
+    let session = auth_service::require_permission(operation.connection(), &token, "backup.manage")
+        .await
+        .map_err(AppError::from_auth)?;
     if crate::key_manager::load_automatic_backup_master(database.database_path())
         .map_err(|_| AppError::backup_failed())?
         .is_some()
@@ -217,13 +209,9 @@ pub async fn confirm_automatic_backup_setup(
         .database()
         .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(
-        operation.connection(),
-        &token,
-        "backup.manage",
-    )
-    .await
-    .map_err(AppError::from_auth)?;
+    let session = auth_service::require_permission(operation.connection(), &token, "backup.manage")
+        .await
+        .map_err(AppError::from_auth)?;
     if crate::key_manager::load_automatic_backup_master(database.database_path())
         .map_err(|_| AppError::backup_failed())?
         .is_some()
@@ -260,13 +248,9 @@ pub async fn create_backup(
         .database()
         .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_maintenance_operation().await?;
-    let session = auth_service::require_permission(
-        operation.connection(),
-        &token,
-        "backup.manage",
-    )
-    .await
-    .map_err(AppError::from_auth)?;
+    let session = auth_service::require_permission(operation.connection(), &token, "backup.manage")
+        .await
+        .map_err(AppError::from_auth)?;
 
     let destination = PathBuf::from(destination_path);
     match backup::create_backup(operation.connection(), &destination, &recovery_password).await {
@@ -306,13 +290,9 @@ pub async fn create_automatic_backup(
         .database()
         .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_maintenance_operation().await?;
-    let session = auth_service::require_permission(
-        operation.connection(),
-        &token,
-        "backup.manage",
-    )
-    .await
-    .map_err(AppError::from_auth)?;
+    let session = auth_service::require_permission(operation.connection(), &token, "backup.manage")
+        .await
+        .map_err(AppError::from_auth)?;
 
     let destination = PathBuf::from(destination_path);
     match backup::create_automatic_backup(
@@ -357,13 +337,9 @@ pub async fn get_automatic_backup_external_directory(
         .database()
         .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(
-        operation.connection(),
-        &token,
-        "backup.manage",
-    )
-    .await
-    .map_err(AppError::from_auth)?;
+    let session = auth_service::require_permission(operation.connection(), &token, "backup.manage")
+        .await
+        .map_err(AppError::from_auth)?;
     let app_data_dir = database
         .database_path()
         .parent()
@@ -388,13 +364,9 @@ pub async fn set_automatic_backup_external_directory(
         .database()
         .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(
-        operation.connection(),
-        &token,
-        "backup.manage",
-    )
-    .await
-    .map_err(AppError::from_auth)?;
+    let session = auth_service::require_permission(operation.connection(), &token, "backup.manage")
+        .await
+        .map_err(AppError::from_auth)?;
     let app_data_dir = database
         .database_path()
         .parent()
@@ -441,13 +413,9 @@ pub async fn validate_backup(
         .database()
         .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_maintenance_operation().await?;
-    let session = auth_service::require_permission(
-        operation.connection(),
-        &token,
-        "backup.manage",
-    )
-    .await
-    .map_err(AppError::from_auth)?;
+    let session = auth_service::require_permission(operation.connection(), &token, "backup.manage")
+        .await
+        .map_err(AppError::from_auth)?;
 
     let path = PathBuf::from(archive_path);
     match backup::validate_backup(&path, database.database_path(), &recovery_password).await {
@@ -489,13 +457,9 @@ pub async fn stage_backup_restore(
     if let Some(database) = startup.database() {
         let token = Zeroizing::new(token.ok_or_else(AppError::invalid_session)?);
         let mut operation = database.acquire_maintenance_operation().await?;
-        let session = auth_service::require_permission(
-            operation.connection(),
-            &token,
-            "backup.manage",
-        )
-        .await
-        .map_err(AppError::from_auth)?;
+        let session = auth_service::require_permission(operation.connection(), &token, "backup.manage")
+            .await
+            .map_err(AppError::from_auth)?;
 
         match backup::stage_restore(&archive, database.database_path(), &recovery_password).await {
             Ok(report) => {
