@@ -100,6 +100,7 @@ impl AppError {
                 Self::invalid_input()
             }
             AuthServiceError::InvalidSession => Self::invalid_session(),
+            AuthServiceError::PermissionDenied => Self::permission_denied(),
             AuthServiceError::RandomSourceUnavailable | AuthServiceError::PasswordHashFailure => {
                 Self::internal()
             }
