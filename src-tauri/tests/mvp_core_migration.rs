@@ -81,7 +81,7 @@ fn core_mvp_tables_are_created_by_additive_migrations() {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(schema_version, 11);
+        assert_eq!(schema_version, 12);
         pool.close().await;
     });
 }

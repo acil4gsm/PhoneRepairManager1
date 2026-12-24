@@ -16,6 +16,7 @@ const REVENUE_ACCOUNT: &str = "4000";
 const RETURNS_ACCOUNT: &str = "4100";
 const COGS_ACCOUNT: &str = "5000";
 const EXPENSE_ACCOUNT: &str = "6000";
+const CASH_OVER_SHORT_ACCOUNT: &str = "6200";
 
 fn new_id() -> Result<String, AppError> {
     let mut b = [0_u8; 16];
@@ -322,8 +323,20 @@ pub async fn close_cash_register(startup:State<'_,AppStartupState>,token:String,
  let opening:i64=row.try_get("opening_cash_minor")?;let version:i64=row.try_get("version")?;if version!=expected_version{tx.rollback().await?;return Err(AppError::invalid_input());}
  let delta:i64=sqlx::query_scalar("SELECT COALESCE(SUM(CASE WHEN transaction_type='cash_in' THEN amount_minor WHEN transaction_type='cash_out' THEN -amount_minor ELSE 0 END),0) FROM cash_register_transactions WHERE session_id=?").bind(&session_id).fetch_one(&mut *tx).await?;
  let expected=opening.checked_add(delta).ok_or_else(AppError::invalid_input)?;if expected<0{tx.rollback().await?;return Err(AppError::invalid_input());}
+ let difference=actual_cash_minor.checked_sub(expected).ok_or_else(AppError::invalid_input)?;
+ if difference!=0{
+  let adjustment=difference.checked_abs().ok_or_else(AppError::invalid_input)?;
+  let note=if difference>0{"Cash overage at close"}else{"Cash shortage at close"};
+  add_cash_tx(&mut tx,&session_id,"adjustment",adjustment,"cash_session_adjustment",&session_id,Some(note),&s.user.id).await?;
+  let lines=if difference>0{
+   vec![JournalLine{code:CASH_ACCOUNT,debit:adjustment,credit:0,memo:"Cash overage"},JournalLine{code:CASH_OVER_SHORT_ACCOUNT,debit:0,credit:adjustment,memo:"Cash overage offset"}]
+  }else{
+   vec![JournalLine{code:CASH_OVER_SHORT_ACCOUNT,debit:adjustment,credit:0,memo:"Cash shortage"},JournalLine{code:CASH_ACCOUNT,debit:0,credit:adjustment,memo:"Cash shortage offset"}]
+  };
+  post_journal(&mut tx,&format!("J-CASH-CLOSE-{}",session_id),"cash_session_close",&session_id,"Cash register over/short adjustment",&s.user.id,&lines).await?;
+ }
  sqlx::query("UPDATE cash_register_sessions SET status='closed',closed_by_user_id=?,closed_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'),expected_cash_minor=?,actual_cash_minor=?,difference_minor=?,version=version+1 WHERE id=? AND status='open' AND version=?")
- .bind(&s.user.id).bind(expected).bind(actual_cash_minor).bind(actual_cash_minor-expected).bind(&session_id).bind(expected_version).execute(&mut *tx).await?;
+ .bind(&s.user.id).bind(expected).bind(actual_cash_minor).bind(difference).bind(&session_id).bind(expected_version).execute(&mut *tx).await?;
  auth_service::insert_audit(&mut tx,Some(&s.user.id),None,"cash.session.close","cash_session",Some(&session_id),"success",None).await?;
  tx.commit().await?;Ok(expected)
 }

@@ -66,7 +66,7 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
   const buttonStyle = { background: theme.primary, color: '#fff' }
   const format = (n: number) => money(n, language)
   const rateFor = (code: string) => fxRates.find(rate => rate.currency_code === code)?.rate_micros
-  const toCurrency = useCallback((amount: number) => currency === 'DZD' ? amount : rateFor(currency) ? Number(BigInt(amount) * 1_000_000n / BigInt(rateFor(currency)!)) : 0, [currency, fxRates])
+  const toCurrency = useCallback((amount: number) => { const rate = fxRates.find(value => value.currency_code === currency)?.rate_micros; return currency === 'DZD' ? amount : rate ? Number(BigInt(amount) * 1_000_000n / BigInt(rate)) : 0 }, [currency, fxRates])
   const formatFor = (amount: number, code: string) => formatCurrencyMinorUnits(amount, localeFor[language], code)
 
   const loadSales = useCallback(async () => {
@@ -109,7 +109,7 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
   const cartTotal = useMemo(() => cart.reduce((sum, line) => {
     const item = items.find(value => value.id === line.itemId)
     return sum + (item ? toCurrency(item.sale_price_minor) * line.quantity : 0)
-  }, 0), [cart, items])
+  }, 0), [cart, items, toCurrency])
 
   function addToCart(item: Item) {
     setCart(current => {
