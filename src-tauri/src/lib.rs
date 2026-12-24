@@ -9,6 +9,7 @@ mod database;
 mod key_manager;
 mod lifecycle;
 mod process_lock;
+#[rustfmt::skip]
 mod purchasing;
 mod startup;
 
