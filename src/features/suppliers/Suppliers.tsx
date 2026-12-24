@@ -232,8 +232,8 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
     setBusy(true)
     try {
       await invoke('post_purchase_receipt', { token, receiptId: receipt.id, expectedVersion: receipt.version })
+      setSelectedOrder(null)
       await refresh()
-      if (selectedOrder) await openReceiving(selectedOrder)
     } catch { setError(t('purchasing.error')) }
     finally { setBusy(false) }
   }
