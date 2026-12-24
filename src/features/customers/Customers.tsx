@@ -96,7 +96,10 @@ export default function Customers({
   }, [token, canRead, includeArchived, offset, t])
 
   useEffect(() => {
-    void loadCustomers()
+    const timer = window.setTimeout(() => {
+      void loadCustomers()
+    }, 0)
+    return () => window.clearTimeout(timer)
   }, [loadCustomers])
 
   const filteredCustomers = useMemo(() => {
