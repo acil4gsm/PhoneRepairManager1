@@ -443,7 +443,7 @@ fn purchasing_receipts_reject_over_receipt_and_posted_edits() {
             .await
             .unwrap();
         sqlx::query(
-            "INSERT INTO purchase_orders (id, po_number, supplier_id, status) VALUES (?, ?, ?, 'ordered')",
+            "INSERT INTO purchase_orders (id, po_number, supplier_id, status) VALUES (?, ?, ?, 'draft')",
         )
         .bind("00000000-0000-4000-8000-000000000603")
         .bind("PO-1")
@@ -464,6 +464,11 @@ fn purchasing_receipts_reject_over_receipt_and_posted_edits() {
         .execute(&pool)
         .await
         .unwrap();
+        sqlx::query("UPDATE purchase_orders SET status = 'ordered' WHERE id = ?")
+            .bind("00000000-0000-4000-8000-000000000603")
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::query(
             "INSERT INTO purchase_receipts (id, receipt_number, purchase_order_id) VALUES (?, ?, ?)",
         )
