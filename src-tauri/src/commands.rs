@@ -2671,4 +2671,109 @@ mod inventory_command_tests {
             }
         });
     }
+
+    #[test]
+    fn inventory_movement_history_paginates_without_duplicate_rows() {
+        run(async {
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .expect("isolated in-memory database should open");
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let database = DatabaseState::from_test_pool(pool);
+            let app = tauri::test::mock_app();
+            assert!(app.manage(AppStartupState::ready(database)));
+            let startup = app.state::<AppStartupState>();
+            let session = bootstrap_super_admin(
+                startup.clone(),
+                "inventory-pagination-admin".to_owned(),
+                "Inventory Pagination Admin".to_owned(),
+                "test-only-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("test super admin should be created");
+
+            let item = create_inventory_item(
+                startup.clone(),
+                session.token.clone(),
+                CreateInventoryItemInput {
+                    sku: "PAGE-001".to_owned(),
+                    barcode: None,
+                    name: "Pagination Test Item".to_owned(),
+                    category: "Tests".to_owned(),
+                    brand: None,
+                    compatible_models: None,
+                    reorder_level: 0,
+                    cost_minor: 100,
+                    sale_price_minor: 200,
+                },
+            )
+            .await
+            .expect("test item should be created");
+
+            for index in 0..52 {
+                record_inventory_movement(
+                    startup.clone(),
+                    session.token.clone(),
+                    RecordInventoryMovementInput {
+                        inventory_item_id: item.id.clone(),
+                        quantity_delta: 1,
+                        movement_type: if index == 0 { "opening" } else { "purchase" }.to_owned(),
+                        unit_cost_minor: Some(100),
+                        note: None,
+                    },
+                )
+                .await
+                .expect("test stock movement should be posted");
+            }
+
+            let first_page = list_inventory_movements(
+                startup.clone(),
+                session.token.clone(),
+                item.id.clone(),
+                51,
+                0,
+            )
+            .await
+            .expect("first history page should be readable");
+            let second_page = list_inventory_movements(
+                startup.clone(),
+                session.token.clone(),
+                item.id.clone(),
+                51,
+                51,
+            )
+            .await
+            .expect("second history page should be readable");
+
+            assert_eq!(first_page.len(), 51);
+            assert_eq!(second_page.len(), 1);
+            assert!(
+                first_page
+                    .iter()
+                    .all(|first| second_page.iter().all(|second| first.id != second.id)),
+                "history pages must not contain duplicate movement rows"
+            );
+
+            let listed = list_inventory_items(
+                startup.clone(),
+                session.token.clone(),
+                None,
+                None,
+                false,
+                false,
+                10,
+                0,
+            )
+            .await
+            .expect("inventory should remain readable");
+            assert_eq!(listed[0].quantity_on_hand, 52);
+
+            if let Some(database) = startup.database() {
+                database.shutdown().await;
+            }
+        });
+    }
 }
