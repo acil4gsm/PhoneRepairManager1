@@ -900,7 +900,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod customer_command_tests {
     use super::*;
@@ -967,23 +966,13 @@ mod customer_command_tests {
             assert_eq!(created.version, 1);
             assert!(!created.is_archived);
 
-            let fetched = get_customer(
-                startup.clone(),
-                session.token.clone(),
-                created.id.clone(),
-            )
-            .await
+            let fetched = get_customer(startup.clone(), session.token.clone(), created.id.clone())
+                .await
             .expect("get command should return the created customer");
             assert_eq!(fetched.customer_number, "C-CMD-001");
 
-            let active = list_customers(
-                startup.clone(),
-                session.token.clone(),
-                false,
-                50,
-                0,
-            )
-            .await
+            let active = list_customers(startup.clone(), session.token.clone(), false, 50, 0)
+                .await
             .expect("list command should return active customers");
             assert_eq!(active.len(), 1);
             assert_eq!(active[0].id, created.id);
@@ -1034,25 +1023,14 @@ mod customer_command_tests {
             .await
             .expect("archive command should soft-archive the customer");
 
-            let active_after_archive = list_customers(
-                startup.clone(),
-                session.token.clone(),
-                false,
-                50,
-                0,
-            )
-            .await
+            let active_after_archive =
+                list_customers(startup.clone(), session.token.clone(), false, 50, 0)
+                    .await
             .expect("active list should remain readable");
             assert!(active_after_archive.is_empty());
 
-            let archived = list_customers(
-                startup.clone(),
-                session.token.clone(),
-                true,
-                50,
-                0,
-            )
-            .await
+            let archived = list_customers(startup.clone(), session.token.clone(), true, 50, 0)
+                .await
             .expect("including archived should retain historical customer rows");
             assert_eq!(archived.len(), 1);
             assert!(archived[0].is_archived);
@@ -1070,7 +1048,9 @@ mod customer_command_tests {
             assert_eq!(unauthorized.code, AppErrorCode::InvalidSession);
 
             let audit_count: i64 = {
-                let database = startup.database().expect("test database should remain ready");
+                let database = startup
+                    .database()
+                    .expect("test database should remain ready");
                 let mut operation = database
                     .acquire_operation()
                     .await
