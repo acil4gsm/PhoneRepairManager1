@@ -42,7 +42,12 @@ pub fn run() {
             commands::stage_backup_restore,
             commands::get_automatic_backup_setup_status,
             commands::begin_automatic_backup_setup,
-            commands::confirm_automatic_backup_setup
+            commands::confirm_automatic_backup_setup,
+            commands::list_customers,
+            commands::get_customer,
+            commands::create_customer,
+            commands::update_customer,
+            commands::archive_customer
         ])
         .setup(|app| {
             // Always register a startup state so initialization failures can be
