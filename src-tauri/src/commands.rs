@@ -2935,6 +2935,9 @@ pub async fn set_employee_active(
     let mut operation = database.acquire_operation().await?;
     let actor = auth_service::require_permission(operation.connection(), &token, "users.manage")
         .await.map_err(AppError::from_auth)?;
+    if actor.user.id == employee_id {
+        return Err(AppError::invalid_input());
+    }
     let mut transaction = operation.connection().begin().await?;
     let result = sqlx::query(
         "UPDATE users SET is_active=?, updated_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'), version=version+1 WHERE id=? AND version=? AND is_super_admin=0 AND archived_at_utc IS NULL",
@@ -3026,6 +3029,9 @@ pub async fn set_employee_roles(
     let mut operation = database.acquire_operation().await?;
     let actor = auth_service::require_permission(operation.connection(), &token, "roles.manage")
         .await.map_err(AppError::from_auth)?;
+    if actor.user.id == employee_id {
+        return Err(AppError::invalid_input());
+    }
     if role_codes.iter().any(|code| code == "administrator") && !actor.user.is_super_admin {
         return Err(AppError::invalid_input());
     }
