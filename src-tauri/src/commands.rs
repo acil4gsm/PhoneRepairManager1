@@ -223,18 +223,25 @@ pub async fn list_customers(
     if !(1..=100).contains(&limit) || offset < 0 {
         return Err(AppError::invalid_input());
     }
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
     auth_service::require_permission(operation.connection(), &token, "customers.read")
-        .await.map_err(AppError::from_auth)?;
+        .await
+        .map_err(AppError::from_auth)?;
     let rows = sqlx::query(
         "SELECT id, customer_number, full_name, phone, email, address, notes, is_archived, created_at_utc, updated_at_utc, version FROM customers WHERE (? = 1 OR is_archived = 0) ORDER BY full_name COLLATE NOCASE, customer_number LIMIT ? OFFSET ?",
     )
     .bind(if include_archived { 1_i64 } else { 0_i64 })
     .bind(limit)
     .bind(offset)
-    .fetch_all(operation.connection()).await?;
-    rows.into_iter().map(customer_from_row).collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+    .fetch_all(operation.connection())
+    .await?;
+    rows.into_iter()
+        .map(customer_from_row)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(AppError::from)
 }
 
 /// Retrieve one customer by its stable ID.
@@ -245,15 +252,22 @@ pub async fn get_customer(
     customer_id: String,
 ) -> Result<CustomerRecord, AppError> {
     let token = Zeroizing::new(token);
-    if customer_id.len() != 36 { return Err(AppError::invalid_input()); }
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    if customer_id.len() != 36 {
+        return Err(AppError::invalid_input());
+    }
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
     auth_service::require_permission(operation.connection(), &token, "customers.read")
-        .await.map_err(AppError::from_auth)?;
+        .await
+        .map_err(AppError::from_auth)?;
     let row = sqlx::query(
         "SELECT id, customer_number, full_name, phone, email, address, notes, is_archived, created_at_utc, updated_at_utc, version FROM customers WHERE id = ?",
     )
-    .bind(&customer_id).fetch_optional(operation.connection()).await?
+    .bind(&customer_id)
+    .fetch_optional(operation.connection())
+    .await?
     .ok_or_else(AppError::invalid_input)?;
     customer_from_row(row).map_err(AppError::from)
 }
@@ -271,26 +285,53 @@ pub async fn create_customer(
     notes: Option<String>,
 ) -> Result<CustomerRecord, AppError> {
     let token = Zeroizing::new(token);
-    validate_customer_fields(&customer_number, &full_name, &phone, email.as_deref(), address.as_deref(), notes.as_deref())?;
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    validate_customer_fields(
+        &customer_number,
+        &full_name,
+        &phone,
+        email.as_deref(),
+        address.as_deref(),
+        notes.as_deref(),
+    )?;
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(operation.connection(), &token, "customers.write")
-        .await.map_err(AppError::from_auth)?;
+    let session =
+        auth_service::require_permission(operation.connection(), &token, "customers.write")
+            .await
+            .map_err(AppError::from_auth)?;
     let id = new_customer_id()?;
     let mut transaction = operation.connection().begin().await?;
     sqlx::query(
         "INSERT INTO customers (id, customer_number, full_name, phone, email, address, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(&id).bind(customer_number.trim()).bind(full_name.trim()).bind(phone.trim())
+    .bind(&id)
+    .bind(customer_number.trim())
+    .bind(full_name.trim())
+    .bind(phone.trim())
     .bind(email.as_deref().map(str::trim).filter(|v| !v.is_empty()))
     .bind(address.as_deref().map(str::trim).filter(|v| !v.is_empty()))
     .bind(notes.as_deref().map(str::trim).filter(|v| !v.is_empty()))
-    .execute(&mut *transaction).await?;
-    auth_service::insert_audit(&mut transaction, Some(&session.user.id), None, "customer.create", "customer", Some(&id), "success", None).await?;
+    .execute(&mut *transaction)
+    .await?;
+    auth_service::insert_audit(
+        &mut transaction,
+        Some(&session.user.id),
+        None,
+        "customer.create",
+        "customer",
+        Some(&id),
+        "success",
+        None,
+    )
+    .await?;
     let row = sqlx::query(
         "SELECT id, customer_number, full_name, phone, email, address, notes, is_archived, created_at_utc, updated_at_utc, version FROM customers WHERE id = ?",
     )
-    .bind(&id).fetch_one(&mut *transaction).await?;
+    .bind(&id)
+    .fetch_one(&mut *transaction)
+    .await?;
     let customer = customer_from_row(row)?;
     transaction.commit().await?;
     Ok(customer)
@@ -311,31 +352,60 @@ pub async fn update_customer(
     notes: Option<String>,
 ) -> Result<CustomerRecord, AppError> {
     let token = Zeroizing::new(token);
-    if customer_id.len() != 36 || expected_version < 1 { return Err(AppError::invalid_input()); }
-    validate_customer_fields(&customer_number, &full_name, &phone, email.as_deref(), address.as_deref(), notes.as_deref())?;
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    if customer_id.len() != 36 || expected_version < 1 {
+        return Err(AppError::invalid_input());
+    }
+    validate_customer_fields(
+        &customer_number,
+        &full_name,
+        &phone,
+        email.as_deref(),
+        address.as_deref(),
+        notes.as_deref(),
+    )?;
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(operation.connection(), &token, "customers.write")
-        .await.map_err(AppError::from_auth)?;
+    let session =
+        auth_service::require_permission(operation.connection(), &token, "customers.write")
+            .await
+            .map_err(AppError::from_auth)?;
     let mut transaction = operation.connection().begin().await?;
     let result = sqlx::query(
         "UPDATE customers SET customer_number = ?, full_name = ?, phone = ?, email = ?, address = ?, notes = ?, updated_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), version = version + 1 WHERE id = ? AND version = ? AND is_archived = 0",
     )
-    .bind(customer_number.trim()).bind(full_name.trim()).bind(phone.trim())
+    .bind(customer_number.trim())
+    .bind(full_name.trim())
+    .bind(phone.trim())
     .bind(email.as_deref().map(str::trim).filter(|v| !v.is_empty()))
     .bind(address.as_deref().map(str::trim).filter(|v| !v.is_empty()))
     .bind(notes.as_deref().map(str::trim).filter(|v| !v.is_empty()))
-    .bind(&customer_id).bind(expected_version)
-    .execute(&mut *transaction).await?;
+    .bind(&customer_id)
+    .bind(expected_version)
+    .execute(&mut *transaction)
+    .await?;
     if result.rows_affected() != 1 {
         transaction.rollback().await?;
         return Err(AppError::invalid_input());
     }
-    auth_service::insert_audit(&mut transaction, Some(&session.user.id), None, "customer.update", "customer", Some(&customer_id), "success", None).await?;
+    auth_service::insert_audit(
+        &mut transaction,
+        Some(&session.user.id),
+        None,
+        "customer.update",
+        "customer",
+        Some(&customer_id),
+        "success",
+        None,
+    )
+    .await?;
     let row = sqlx::query(
         "SELECT id, customer_number, full_name, phone, email, address, notes, is_archived, created_at_utc, updated_at_utc, version FROM customers WHERE id = ?",
     )
-    .bind(&customer_id).fetch_one(&mut *transaction).await?;
+    .bind(&customer_id)
+    .fetch_one(&mut *transaction)
+    .await?;
     let customer = customer_from_row(row)?;
     transaction.commit().await?;
     Ok(customer)
@@ -350,22 +420,40 @@ pub async fn archive_customer(
     expected_version: i64,
 ) -> Result<(), AppError> {
     let token = Zeroizing::new(token);
-    if customer_id.len() != 36 || expected_version < 1 { return Err(AppError::invalid_input()); }
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    if customer_id.len() != 36 || expected_version < 1 {
+        return Err(AppError::invalid_input());
+    }
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(operation.connection(), &token, "customers.write")
-        .await.map_err(AppError::from_auth)?;
+    let session =
+        auth_service::require_permission(operation.connection(), &token, "customers.write")
+            .await
+            .map_err(AppError::from_auth)?;
     let mut transaction = operation.connection().begin().await?;
     let result = sqlx::query(
         "UPDATE customers SET is_archived = 1, updated_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), version = version + 1 WHERE id = ? AND version = ? AND is_archived = 0",
     )
-    .bind(&customer_id).bind(expected_version)
-    .execute(&mut *transaction).await?;
+    .bind(&customer_id)
+    .bind(expected_version)
+    .execute(&mut *transaction)
+    .await?;
     if result.rows_affected() != 1 {
         transaction.rollback().await?;
         return Err(AppError::invalid_input());
     }
-    auth_service::insert_audit(&mut transaction, Some(&session.user.id), None, "customer.archive", "customer", Some(&customer_id), "success", None).await?;
+    auth_service::insert_audit(
+        &mut transaction,
+        Some(&session.user.id),
+        None,
+        "customer.archive",
+        "customer",
+        Some(&customer_id),
+        "success",
+        None,
+    )
+    .await?;
     transaction.commit().await?;
     Ok(())
 }
