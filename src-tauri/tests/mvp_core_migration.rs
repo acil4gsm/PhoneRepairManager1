@@ -42,6 +42,8 @@ fn core_mvp_tables_are_created_by_additive_migrations() {
             "purchase_order_lines",
             "purchase_receipts",
             "purchase_receipt_lines",
+            "supplier_returns",
+            "supplier_return_lines",
         ] {
             let exists: i64 = sqlx::query_scalar(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
