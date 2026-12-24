@@ -1,7 +1,6 @@
 //! Supplier and purchasing commands. Every posting is atomic with stock and audit updates.
 use serde::{Deserialize, Serialize};
 use sqlx::{Connection, Row};
-use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::State;
 use zeroize::Zeroizing;
 
@@ -11,14 +10,12 @@ use crate::{
     startup::AppStartupState,
 };
 
-static ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 fn new_id() -> Result<String, AppError> {
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| AppError::internal())?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let _ = ID_COUNTER.fetch_add(1, Ordering::Relaxed);
     Ok(format!(
         "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
         bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
@@ -113,7 +110,7 @@ pub async fn list_suppliers(
     let pattern = search.as_deref().map(|v| format!("%{}%", v.trim())).filter(|v| v != "%%");
     let rows = sqlx::query(&format!("{SUPPLIER_SELECT} WHERE (? IS NULL OR supplier_code LIKE ? COLLATE NOCASE OR name LIKE ? COLLATE NOCASE OR phone LIKE ?) AND (? = 1 OR is_active = 1) ORDER BY name COLLATE NOCASE, supplier_code LIMIT ? OFFSET ?"))
         .bind(pattern.as_deref()).bind(pattern.as_deref()).bind(pattern.as_deref()).bind(pattern.as_deref())
-        .bind(i64::from(include_inactive)).bind(limit).bind(offset).fetch_all(operation.connection()).await?;
+        .bind(if include_inactive { 1_i64 } else { 0_i64 }).bind(limit).bind(offset).fetch_all(operation.connection()).await?;
     rows.into_iter().map(supplier_from_row).collect::<Result<Vec<_>, _>>().map_err(AppError::from)
 }
 
