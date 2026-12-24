@@ -388,7 +388,7 @@ pub async fn cancel_purchase_order(startup:State<'_,AppStartupState>,token:Strin
  let token=Zeroizing::new(token);let database=startup.database().ok_or_else(AppError::database_unavailable)?;let mut operation=database.acquire_operation().await?;
  let session=auth_service::require_permission(operation.connection(),&token,"purchasing.manage").await.map_err(AppError::from_auth)?;
  let mut tx=operation.connection().begin().await?;
- let result=sqlx::query("UPDATE purchase_orders SET status='cancelled',updated_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'),version=version+1 WHERE id=? AND version=? AND status IN ('ordered','partially_received')")
+ let result=sqlx::query("UPDATE purchase_orders SET status='cancelled',updated_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'),version=version+1 WHERE id=? AND version=? AND status IN ('draft','ordered','partially_received')")
   .bind(&purchase_order_id).bind(expected_version).execute(&mut *tx).await?;
  if result.rows_affected()!=1{tx.rollback().await?;return Err(AppError::invalid_input());}
  auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.order.cancel","purchase_order",Some(&purchase_order_id),"success",None).await?;
