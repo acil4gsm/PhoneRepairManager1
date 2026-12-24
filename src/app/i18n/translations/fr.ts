@@ -255,6 +255,8 @@ const fr: Record<keyof typeof en, string> = {
   'purchasing.editDraft': 'Modifier le brouillon',
   'purchasing.updateAndPostReceipt': 'Enregistrer et valider la réception',
   'purchasing.updateAndPostReturn': 'Enregistrer et valider le retour',
+  'common.cancel': 'Annuler',
+  'common.close': 'Fermer',
 }
 
 export default fr
