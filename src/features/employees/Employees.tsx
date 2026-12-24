@@ -41,19 +41,21 @@ export default function Employees({ token, canRead, canManage, canManageRoles, c
 
   const refresh = useCallback(async () => {
     if (!token || !isTauri()) return
-    setLoading(true)
-    setError('')
     try {
       const result = await invoke<Employee[]>('list_employees', { token, limit: 100, offset: 0 })
       setEmployees(result)
     } catch {
       setError(t('employees.error'))
-    } finally {
-      setLoading(false)
     }
   }, [token, t])
 
-  useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => { void refresh() }, [refresh, t])
+
+  async function handleRefresh() {
+    setLoading(true)
+    await refresh()
+    setLoading(false)
+  }
 
   async function createEmployee(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -134,7 +136,7 @@ export default function Employees({ token, canRead, canManage, canManageRoles, c
           <h2 className="text-xl font-bold">{t('page.employees')}</h2>
           <p className="mt-1 text-sm" style={{ color: colors.muted }}>{t('employees.description')}</p>
         </div>
-        <button type="button" onClick={() => void refresh()} disabled={loading} className="rounded-xl border px-4 py-2 text-sm font-semibold" style={{ borderColor: colors.border }}>{t('employees.refresh')}</button>
+        <button type="button" onClick={() => void handleRefresh()} disabled={loading} className="rounded-xl border px-4 py-2 text-sm font-semibold" style={{ borderColor: colors.border }}>{t('employees.refresh')}</button>
       </div>
 
       {error && <p role="alert" className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
