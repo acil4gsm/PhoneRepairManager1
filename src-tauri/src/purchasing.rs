@@ -1298,3 +1298,91 @@ pub async fn adjust_purchase_order_line_quantity(
     tx.commit().await?;
     Ok(record)
 }
+
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateSupplierReturnInput {
+    pub return_id: String,
+    pub expected_version: i64,
+    pub notes: Option<String>,
+    pub lines: Vec<SupplierReturnLineInput>,
+}
+
+#[tauri::command]
+pub async fn update_supplier_return(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    input: UpdateSupplierReturnInput,
+) -> Result<SupplierReturnRecord, AppError> {
+    if input.return_id.len() != 36
+        || input.expected_version < 1
+        || input.lines.is_empty()
+        || input.lines.len() > 200
+        || input.notes.as_deref().is_some_and(|value| value.chars().count() > 2000)
+    {
+        return Err(AppError::invalid_input());
+    }
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::require_permission(
+        operation.connection(),
+        &token,
+        "purchasing.manage",
+    )
+    .await
+    .map_err(AppError::from_auth)?;
+    let mut tx = operation.connection().begin().await?;
+    let result = sqlx::query("UPDATE supplier_returns SET notes = ?, version = version + 1 WHERE id = ? AND status = 'draft' AND version = ?")
+        .bind(input.notes.as_deref())
+        .bind(&input.return_id)
+        .bind(input.expected_version)
+        .execute(&mut *tx)
+        .await?;
+    if result.rows_affected() != 1 {
+        tx.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
+    sqlx::query("DELETE FROM supplier_return_lines WHERE supplier_return_id = ?")
+        .bind(&input.return_id)
+        .execute(&mut *tx)
+        .await?;
+    for line in &input.lines {
+        if line.inventory_item_id.len() != 36
+            || line.returned_quantity < 1
+            || line.unit_cost_minor < 0
+        {
+            tx.rollback().await?;
+            return Err(AppError::invalid_input());
+        }
+        let item = sqlx::query("SELECT sku, name FROM inventory_items WHERE id = ?")
+            .bind(&line.inventory_item_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let line_id = new_id()?;
+        sqlx::query("INSERT INTO supplier_return_lines (id, supplier_return_id, inventory_item_id, sku_snapshot, name_snapshot, returned_quantity, unit_cost_minor) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            .bind(line_id)
+            .bind(&input.return_id)
+            .bind(&line.inventory_item_id)
+            .bind(item.try_get::<String, _>("sku")?)
+            .bind(item.try_get::<String, _>("name")?)
+            .bind(line.returned_quantity)
+            .bind(line.unit_cost_minor)
+            .execute(&mut *tx)
+            .await?;
+    }
+    auth_service::insert_audit(
+        &mut tx,
+        Some(&session.user.id),
+        None,
+        "purchasing.supplier_return.update",
+        "supplier_return",
+        Some(&input.return_id),
+        "success",
+        None,
+    )
+    .await?;
+    let record = load_supplier_return(&mut *tx, &input.return_id).await?;
+    tx.commit().await?;
+    Ok(record)
+}
