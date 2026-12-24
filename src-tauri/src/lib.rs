@@ -102,7 +102,8 @@ pub fn run() {
             finance::list_supplier_bills,
             finance::list_invoice_lines,
             finance::list_payments,
-            finance::allocate_customer_credit
+            finance::allocate_customer_credit,
+            finance::list_fx_rates
         ])
         .setup(|app| {
             // Always register a startup state so initialization failures can be

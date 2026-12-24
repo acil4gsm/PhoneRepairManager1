@@ -479,13 +479,13 @@ pub async fn list_invoice_lines(startup:State<'_,AppStartupState>,token:String,i
  rows.into_iter().map(|r|{let qty:i64=r.try_get("quantity")?;let returned:i64=r.try_get("returned")?;Ok(InvoiceLineRecord{id:r.try_get("id")?,sku_snapshot:r.try_get("sku_snapshot")?,name_snapshot:r.try_get("name_snapshot")?,quantity:qty,returned_quantity:returned,available_return_quantity:qty.saturating_sub(returned),unit_price_minor:r.try_get("unit_price_minor")?})}).collect::<Result<Vec<_>,sqlx::Error>>().map_err(AppError::from)
 }
 #[derive(Debug,Clone,Serialize)]
-pub struct PaymentListRecord{pub id:String,pub payment_number:String,pub customer_id:Option<String>,pub customer_name:Option<String>,pub amount_minor:i64,pub base_amount_minor:i64,pub currency_code:String,pub method:String,pub allocated_base_minor:i64,pub refunded_base_minor:i64,pub refundable_base_minor:i64,pub created_at_utc:String}
+pub struct PaymentListRecord{pub id:String,pub payment_number:String,pub customer_id:Option<String>,pub customer_name:Option<String>,pub amount_minor:i64,pub base_amount_minor:i64,pub currency_code:String,pub method:String,pub allocated_base_minor:i64,pub refunded_base_minor:i64,pub unallocated_base_minor:i64,pub refundable_base_minor:i64,pub created_at_utc:String}
 #[tauri::command]
 pub async fn list_payments(startup:State<'_,AppStartupState>,token:String,limit:i64,offset:i64)->Result<Vec<PaymentListRecord>,AppError>{
  let token=Zeroizing::new(token);if !(1..=100).contains(&limit)||offset<0{return Err(AppError::invalid_input());}
  let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;auth_service::require_permission(op.connection(),&token,"payments.read").await.map_err(AppError::from_auth)?;
  let rows=sqlx::query("SELECT p.id,p.payment_number,p.customer_id,c.full_name AS customer_name,p.amount_minor,p.base_amount_minor,p.currency_code,p.method,p.created_at_utc,COALESCE((SELECT SUM(a.amount_base_minor) FROM payment_allocations a WHERE a.payment_id=p.id),0) AS allocated,COALESCE((SELECT SUM(r.amount_base_minor) FROM payment_refunds r WHERE r.payment_id=p.id),0) AS refunded FROM payments p LEFT JOIN customers c ON c.id=p.customer_id ORDER BY p.created_at_utc DESC LIMIT ? OFFSET ?").bind(limit).bind(offset).fetch_all(op.connection()).await?;
- rows.into_iter().map(|r|{let base:i64=r.try_get("base_amount_minor")?;let allocated:i64=r.try_get("allocated")?;let refunded:i64=r.try_get("refunded")?;Ok(PaymentListRecord{id:r.try_get("id")?,payment_number:r.try_get("payment_number")?,customer_id:r.try_get("customer_id")?,customer_name:r.try_get("customer_name")?,amount_minor:r.try_get("amount_minor")?,base_amount_minor:base,currency_code:r.try_get("currency_code")?,method:r.try_get("method")?,allocated_base_minor:allocated,refunded_base_minor:refunded,refundable_base_minor:base.saturating_sub(refunded),created_at_utc:r.try_get("created_at_utc")?})}).collect::<Result<Vec<_>,sqlx::Error>>().map_err(AppError::from)
+ rows.into_iter().map(|r|{let base:i64=r.try_get("base_amount_minor")?;let allocated:i64=r.try_get("allocated")?;let refunded:i64=r.try_get("refunded")?;Ok(PaymentListRecord{id:r.try_get("id")?,payment_number:r.try_get("payment_number")?,customer_id:r.try_get("customer_id")?,customer_name:r.try_get("customer_name")?,amount_minor:r.try_get("amount_minor")?,base_amount_minor:base,currency_code:r.try_get("currency_code")?,method:r.try_get("method")?,allocated_base_minor:allocated,refunded_base_minor:refunded,unallocated_base_minor:base.saturating_sub(allocated).saturating_sub(refunded),refundable_base_minor:base.saturating_sub(refunded),created_at_utc:r.try_get("created_at_utc")?})}).collect::<Result<Vec<_>,sqlx::Error>>().map_err(AppError::from)
 }
 #[derive(Debug,Clone,Deserialize)]
 pub struct AllocateCustomerCreditInput{pub payment_id:String,pub invoice_id:String,pub amount_base_minor:i64}
@@ -512,4 +512,14 @@ pub async fn allocate_customer_credit(startup:State<'_,AppStartupState>,token:St
  JournalLine{code:AR_ACCOUNT,debit:0,credit:input.amount_base_minor,memo:"Settle invoice"}]).await?;
  auth_service::insert_audit(&mut tx,Some(&s.user.id),None,"payments.allocate_credit","payment_allocation",Some(&allocation_id),"success",None).await?;
  tx.commit().await?;Ok(())
+}
+
+#[derive(Debug,Clone,Serialize)]
+pub struct FxRateRecord{pub id:String,pub currency_code:String,pub effective_at_utc:String,pub rate_micros:i64,pub source_note:Option<String>}
+#[tauri::command]
+pub async fn list_fx_rates(startup:State<'_,AppStartupState>,token:String,limit:i64)->Result<Vec<FxRateRecord>,AppError>{
+ let token=Zeroizing::new(token);if !(1..=100).contains(&limit){return Err(AppError::invalid_input());}
+ let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;auth_service::require_permission(op.connection(),&token,"sales.read").await.map_err(AppError::from_auth)?;
+ let rows=sqlx::query("SELECT id,currency_code,effective_at_utc,rate_micros,source_note FROM fx_rates ORDER BY effective_at_utc DESC LIMIT ?").bind(limit).fetch_all(op.connection()).await?;
+ rows.into_iter().map(|r|Ok(FxRateRecord{id:r.try_get("id")?,currency_code:r.try_get("currency_code")?,effective_at_utc:r.try_get("effective_at_utc")?,rate_micros:r.try_get("rate_micros")?,source_note:r.try_get("source_note")?})).collect::<Result<Vec<_>,sqlx::Error>>().map_err(AppError::from)
 }
