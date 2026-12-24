@@ -79,7 +79,7 @@ const ar: Record<keyof typeof en, string> = {
   'settings.backup.automaticDescription': 'أنشئ رمز استرداد يُعرض مرة واحدة قبل تفعيل النسخ المشفّرة المجدولة. احفظ الرمز خارج هذا الحاسوب.',
   'settings.backup.automaticConfigured': 'تم إعداد استرداد النسخ التلقائية بأمان في حساب Windows هذا.',
   'settings.backup.createAutomaticNow': 'إنشاء نسخة احتياطية تلقائية الآن',
-  'settings.backup.dailySchedule': 'عند إعداد الاسترداد، ينشئ التطبيق نسخة مشفّرة يومياً عند الساعة 02:00 بالتوقيت المحلي. إذا كان التطبيق مغلقاً وقتها، ينشئ نسخة تعويضية واحدة بعد تشغيله لاحقاً.',
+  'settings.backup.dailySchedule': 'أثناء تشغيل التطبيق وبعد إعداد الاسترداد، تُنشأ نسخة مشفّرة يومياً عند الساعة 02:00 بالتوقيت المحلي. إذا كان التطبيق مغلقاً وقتها، ينشئ نسخة تعويضية واحدة بعد تشغيله لاحقاً.',
   'settings.backup.externalDirectory': 'مجلد النسخ الخارجي (اختياري)',
   'settings.backup.externalDirectoryHint': 'مثال: E:\\PhoneRepairManagerBackups',
   'settings.backup.externalDirectoryDescription': 'تُنشأ النسخة الداخلية المتحقق منها أولاً دائماً. تُنسخ بعدها إلى هذا المجلد عند توفر القرص، وتُعاد المحاولة تلقائياً عند تعذر النسخ. اختر مجلداً خارج مجلد بيانات التطبيق.',
