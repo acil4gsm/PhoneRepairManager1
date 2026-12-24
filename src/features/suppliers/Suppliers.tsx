@@ -3,7 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { Check, Plus, RefreshCw, Truck, X } from 'lucide-react'
 import type { ThemeColors, ThemeConfig } from '../../app/config/theme'
 import type { Language, TranslationKey } from '../../app/i18n'
-import { parseMinorUnits } from '../inventory/money'
+import { formatMinorUnits, parseMinorUnits } from '../inventory/money'
 
 interface Supplier {
   id: string; supplier_code: string; name: string; phone: string | null; email: string | null
@@ -154,7 +154,7 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
     setSelectedOrder(order)
     setReceiptNumber('')
     setReceiptQuantities(Object.fromEntries(order.lines.map(line => [line.id, '0'])))
-    setReceiptCosts(Object.fromEntries(order.lines.map(line => [line.id, String(line.unit_cost_minor / 100)])))
+    setReceiptCosts(Object.fromEntries(order.lines.map(line => [line.id, formatMinorUnits(line.unit_cost_minor)])))
     try {
       if (token) setReceipts(await invoke<PurchaseReceipt[]>('list_purchase_receipts', { token, purchaseOrderId: order.id, limit: 100, offset: 0 }))
     } catch { setError(t('purchasing.error')) }
