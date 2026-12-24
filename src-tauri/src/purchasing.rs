@@ -1027,6 +1027,16 @@ pub async fn post_supplier_return(
         let item_id: String = line.try_get("inventory_item_id")?;
         let quantity: i64 = line.try_get("returned_quantity")?;
         let cost: i64 = line.try_get("unit_cost_minor")?;
+        let current_quantity: i64 = sqlx::query_scalar(
+            "SELECT quantity_on_hand FROM inventory_items WHERE id = ?",
+        )
+        .bind(&item_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if current_quantity.checked_sub(quantity).is_none_or(|next| next < 0) {
+            tx.rollback().await?;
+            return Err(AppError::invalid_input());
+        }
         let movement_id = new_id()?;
         sqlx::query("INSERT INTO inventory_movements (id, inventory_item_id, quantity_delta, movement_type, reference_type, reference_id, unit_cost_minor, note, created_by_user_id) VALUES (?, ?, ?, 'adjustment', 'supplier_return_line', ?, ?, ?, ?)")
             .bind(movement_id)
