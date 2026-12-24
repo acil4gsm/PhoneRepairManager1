@@ -628,7 +628,7 @@ mod purchasing_command_tests {
                 session.token.clone(),
                 CreatePurchaseOrderInput {
                     po_number: "PO-TEST-1".to_owned(),
-                    supplier_id: supplier.id,
+                    supplier_id: supplier.id.clone(),
                     notes: None,
                     lines: vec![PurchaseOrderLineInput {
                         inventory_item_id: item.id.clone(),
@@ -747,6 +747,45 @@ mod purchasing_command_tests {
             .expect("purchase orders should be readable");
             assert_eq!(orders[0].status, "received");
             assert_eq!(orders[0].lines[0].received_quantity, 10);
+
+            let return_draft = create_supplier_return(
+                startup.clone(),
+                session.token.clone(),
+                CreateSupplierReturnInput {
+                    return_number: "SR-TEST-1".to_owned(),
+                    supplier_id: supplier.id,
+                    notes: None,
+                    lines: vec![SupplierReturnLineInput {
+                        inventory_item_id: item.id.clone(),
+                        returned_quantity: 2,
+                        unit_cost_minor: 460,
+                    }],
+                },
+            )
+            .await
+            .expect("supplier return draft should be created");
+            post_supplier_return(
+                startup.clone(),
+                session.token.clone(),
+                return_draft.id,
+                return_draft.version,
+            )
+            .await
+            .expect("supplier return should post");
+
+            let items = list_inventory_items(
+                startup.clone(),
+                session.token.clone(),
+                None,
+                None,
+                false,
+                false,
+                100,
+                0,
+            )
+            .await
+            .expect("inventory should remain readable after supplier return");
+            assert_eq!(items[0].quantity_on_hand, 8);
         });
     }
 }
