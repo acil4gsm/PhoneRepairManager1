@@ -310,6 +310,8 @@ function App() {
             canManageRepairs={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('repairs.manage'))}
             canReadInventory={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('inventory.read'))}
             canManageInventory={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('inventory.manage'))}
+            canReadPurchasing={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('purchasing.read'))}
+            canManagePurchasing={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('purchasing.manage'))}
           />
 
           <footer
