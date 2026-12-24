@@ -106,7 +106,7 @@ pub async fn list_suppliers(
     let mut operation = database.acquire_operation().await?;
     auth_service::require_permission(operation.connection(), &token, "purchasing.read").await.map_err(AppError::from_auth)?;
     let pattern = search.as_deref().map(|v| format!("%{}%", v.trim())).filter(|v| v != "%%");
-    let rows = sqlx::query(&format!("{SUPPLIER_SELECT} WHERE (? IS NULL OR supplier_code LIKE ? COLLATE NOCASE OR name LIKE ? COLLATE NOCASE OR phone LIKE ?) AND (? = 1 OR is_active = 1) ORDER BY name COLLATE NOCASE, supplier_code LIMIT ? OFFSET ?"))
+    let rows = sqlx::query("SELECT id, supplier_code, name, phone, email, address, notes, is_active, created_at_utc, updated_at_utc, version FROM suppliers WHERE (? IS NULL OR supplier_code LIKE ? COLLATE NOCASE OR name LIKE ? COLLATE NOCASE OR phone LIKE ?) AND (? = 1 OR is_active = 1) ORDER BY name COLLATE NOCASE, supplier_code LIMIT ? OFFSET ?")
         .bind(pattern.as_deref()).bind(pattern.as_deref()).bind(pattern.as_deref()).bind(pattern.as_deref())
         .bind(if include_inactive { 1_i64 } else { 0_i64 }).bind(limit).bind(offset).fetch_all(operation.connection()).await?;
     rows.into_iter().map(supplier_from_row).collect::<Result<Vec<_>, _>>().map_err(AppError::from)
