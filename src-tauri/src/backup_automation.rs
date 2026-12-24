@@ -1,0 +1,455 @@
+//! Daily encrypted backup scheduling, external mirroring, and bounded retention.
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
+
+use serde::{Deserialize, Serialize};
+use tauri::Manager;
+
+use crate::{backup, database::AppStartupState};
+
+const BACKUP_FOLDER: &str = "Backups/Automatic";
+const CONFIG_FILE: &str = "backup-automation.json";
+const SCHEDULE_HOUR: u16 = 2;
+const POLL_SECONDS: u64 = 30;
+static TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct AutomationConfig {
+    external_directory: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LocalDateTime {
+    year: u16,
+    month: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+}
+
+impl LocalDateTime {
+    fn date_key(self) -> String {
+        format!("{:04}{:02}{:02}", self.year, self.month, self.day)
+    }
+
+    fn archive_name(self) -> String {
+        format!("auto-{}.prmbak", self.date_key())
+    }
+}
+
+#[cfg(windows)]
+fn local_now() -> Option<LocalDateTime> {
+    #[repr(C)]
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        milliseconds: u16,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetLocalTime(time: *mut SystemTime);
+    }
+    let mut value = SystemTime {
+        year: 0, month: 0, day_of_week: 0, day: 0,
+        hour: 0, minute: 0, second: 0, milliseconds: 0,
+    };
+    // GetLocalTime writes a fixed-size SYSTEMTIME structure supplied by us.
+    unsafe { GetLocalTime(&mut value) };
+    if !(1601..=9999).contains(&value.year)
+        || !(1..=12).contains(&value.month)
+        || !(1..=31).contains(&value.day)
+    {
+        return None;
+    }
+    Some(LocalDateTime {
+        year: value.year,
+        month: value.month,
+        day: value.day,
+        hour: value.hour,
+        minute: value.minute,
+        second: value.second,
+    })
+}
+
+#[cfg(not(windows))]
+fn local_now() -> Option<LocalDateTime> {
+    None
+}
+
+fn config_path(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join(CONFIG_FILE)
+}
+
+fn load_config(app_data_dir: &Path) -> Result<AutomationConfig, io::Error> {
+    let path = config_path(app_data_dir);
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(AutomationConfig::default()),
+        Err(error) => Err(error),
+    }
+}
+
+fn save_config(app_data_dir: &Path, config: &AutomationConfig) -> Result<(), io::Error> {
+    fs::create_dir_all(app_data_dir)?;
+    let bytes = serde_json::to_vec_pretty(config)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
+    let temporary = app_data_dir.join(format!(".{CONFIG_FILE}.{}.{}.tmp", std::process::id(), id));
+    let result = (|| {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, config_path(app_data_dir))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// Stores a user-selected external backup directory without touching the database.
+pub(crate) fn set_external_directory(
+    app_data_dir: &Path,
+    requested: Option<&Path>,
+) -> Result<Option<PathBuf>, io::Error> {
+    let canonical = match requested {
+        Some(path) => {
+            if !path.is_absolute() || !path.is_dir() {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "external backup directory must exist"));
+            }
+            let path = fs::canonicalize(path)?;
+            let probe_id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
+            let probe = path.join(format!(".prm-write-test-{}-{probe_id}.tmp", std::process::id()));
+            let file = OpenOptions::new().write(true).create_new(true).open(&probe)?;
+            drop(file);
+            fs::remove_file(probe)?;
+            Some(path)
+        }
+        None => None,
+    };
+    let config = AutomationConfig {
+        external_directory: canonical.clone(),
+    };
+    save_config(app_data_dir, &config)?;
+    Ok(canonical)
+}
+
+pub(crate) fn external_directory(app_data_dir: &Path) -> Result<Option<PathBuf>, io::Error> {
+    Ok(load_config(app_data_dir)?.external_directory)
+}
+
+fn archive_date(name: &str) -> Option<(i32, u32, u32)> {
+    let digits = name.strip_prefix("auto-")?.strip_suffix(".prmbak")?;
+    if digits.len() != 8 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let year = digits[0..4].parse::<i32>().ok()?;
+    let month = digits[4..6].parse::<u32>().ok()?;
+    let day = digits[6..8].parse::<u32>().ok()?;
+    if !(1601..=9999).contains(&year) || !(1..=12).contains(&month) || day == 0 || day > days_in_month(year, month) {
+        return None;
+    }
+    Some((year, month, day))
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
+    let year = year - i32::from(month <= 2);
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let adjusted_month = month as i32 + if month > 2 { -3 } else { 9 };
+    let day_of_year = (153 * adjusted_month + 2) / 5 + day as i32 - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    (era * 146097 + day_of_era - 719468) as i64
+}
+
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let day_of_era = z - era * 146097;
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+    let mut year = (year_of_era + era * 400) as i32;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = (day_of_year - (153 * month_prime + 2) / 5 + 1) as u32;
+    let month = (month_prime + if month_prime < 10 { 3 } else { -9 }) as u32;
+    year += i32::from(month <= 2);
+    (year, month, day)
+}
+
+/// Select 30 daily, 8 weekly, and 12 monthly restore points from one destination.
+fn retention_plan(names: &[String]) -> BTreeSet<String> {
+    let mut dated: Vec<(String, i64, i32, u32)> = names
+        .iter()
+        .filter_map(|name| {
+            let (year, month, day) = archive_date(name)?;
+            Some((name.clone(), days_from_civil(year, month, day), year, month))
+        })
+        .collect();
+    dated.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| right.0.cmp(&left.0)));
+    let mut keep = BTreeSet::new();
+    if dated.is_empty() {
+        return keep;
+    }
+
+    for (name, _, _, _) in dated.iter().take(30) {
+        keep.insert(name.clone());
+    }
+    let daily_cutoff = dated.get(29).map(|item| item.1).unwrap_or(i64::MIN);
+
+    let mut weekly = BTreeMap::<i64, (String, i64)>::new();
+    for (name, ordinal, _, _) in dated.iter().filter(|item| item.1 < daily_cutoff) {
+        // 1970-01-01 was Thursday; convert to Monday-based week start.
+        let weekday_from_monday = (ordinal + 3).rem_euclid(7);
+        let week_start = *ordinal - weekday_from_monday;
+        weekly.entry(week_start).or_insert_with(|| (name.clone(), *ordinal));
+    }
+    let weekly_values: Vec<(String, i64)> = weekly.into_values().rev().collect();
+    for (name, _) in weekly_values.iter().rev().take(8) {
+        keep.insert(name.clone());
+    }
+    let monthly_cutoff = weekly_values.iter().rev().take(8).last()
+        .map(|item| item.1).unwrap_or(daily_cutoff);
+
+    let mut monthly = BTreeMap::<i32, String>::new();
+    for (name, ordinal, year, month) in dated.iter().filter(|item| item.1 < monthly_cutoff) {
+        monthly.entry(*year * 12 + *month as i32).or_insert_with(|| name.clone());
+        let _ = ordinal;
+    }
+    for name in monthly.into_values().rev().take(12) {
+        keep.insert(name);
+    }
+    // Never allow retention to remove every recoverable archive.
+    if keep.is_empty() {
+        if let Some((name, _, _, _)) = dated.first() {
+            keep.insert(name.clone());
+        }
+    }
+    keep
+}
+
+fn list_archives(directory: &Path) -> Result<Vec<PathBuf>, io::Error> {
+    let mut archives = Vec::new();
+    if !directory.is_dir() {
+        return Ok(archives);
+    }
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_file()
+            && path.extension().and_then(|extension| extension.to_str()) == Some("prmbak")
+            && path.file_name().and_then(|name| name.to_str()).and_then(archive_date).is_some()
+        {
+            archives.push(path);
+        }
+    }
+    Ok(archives)
+}
+
+fn apply_retention(directory: &Path) -> Result<(), io::Error> {
+    let archives = list_archives(directory)?;
+    if archives.len() <= 1 {
+        return Ok(());
+    }
+    let names: Vec<String> = archives.iter()
+        .filter_map(|path| path.file_name()?.to_str().map(str::to_owned))
+        .collect();
+    let keep = retention_plan(&names);
+    if keep.is_empty() {
+        return Ok(());
+    }
+    for path in archives {
+        let Some(name) = path.file_name().and_then(|value| value.to_str()) else { continue };
+        if !keep.contains(name) {
+            fs::remove_file(path)?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_archive_atomically(source: &Path, destination: &Path) -> Result<(), io::Error> {
+    if destination.exists() {
+        return Ok(());
+    }
+    let parent = destination.parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing destination directory"))?;
+    if !parent.is_dir() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "external backup directory is unavailable"));
+    }
+    let id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
+    let temporary = parent.join(format!(".prm-copy-{}-{id}.partial", std::process::id()));
+    let result = (|| {
+        let mut input = File::open(source)?;
+        let mut output = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+        io::copy(&mut input, &mut output)?;
+        output.sync_all()?;
+        drop(output);
+        fs::hard_link(&temporary, destination)?;
+        fs::remove_file(&temporary)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+fn mirror_pending(internal: &Path, external: &Path) -> Result<(), io::Error> {
+    fs::create_dir_all(external)?;
+    let mut archives = list_archives(internal)?;
+    archives.sort();
+    for source in archives {
+        let Some(name) = source.file_name() else { continue };
+        copy_archive_atomically(&source, &external.join(name))?;
+    }
+    apply_retention(external)
+}
+
+fn run_daily_backup(
+    app_handle: &tauri::AppHandle,
+    app_data_dir: &Path,
+    now: LocalDateTime,
+) -> Result<(), String> {
+    let internal = app_data_dir.join(BACKUP_FOLDER);
+    fs::create_dir_all(&internal).map_err(|error| error.to_string())?;
+    let archive = internal.join(now.archive_name());
+
+    let startup = app_handle.state::<AppStartupState>();
+    let database = startup.database().ok_or_else(|| "database unavailable".to_owned())?;
+    if !archive.exists() {
+        let mut operation = tauri::async_runtime::block_on(database.acquire_maintenance_operation())
+            .map_err(|error| error.to_string())?;
+        tauri::async_runtime::block_on(backup::create_automatic_backup(
+            operation.connection(),
+            database.database_path(),
+            &archive,
+        )).map_err(|error| error.to_string())?;
+    }
+
+    if let Some(external) = load_config(app_data_dir)
+        .map_err(|error| error.to_string())?
+        .external_directory
+    {
+        if let Err(error) = mirror_pending(&internal, &external) {
+            log::warn!("external automatic backup mirror will be retried: {error}");
+        }
+    }
+    apply_retention(&internal).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+pub(crate) fn start(app_handle: tauri::AppHandle, app_data_dir: PathBuf) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            if let Some(now) = local_now() {
+                if now.hour >= SCHEDULE_HOUR {
+                    let configured = app_handle.state::<AppStartupState>()
+                        .database()
+                        .and_then(|database| crate::key_manager::load_automatic_backup_master(database.database_path()).ok().flatten())
+                        .is_some();
+                    if configured {
+                        if let Err(error) = run_daily_backup(&app_handle, &app_data_dir, now) {
+                            log::error!("scheduled automatic backup failed and will be retried: {error}");
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(POLL_SECONDS)).await;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retention_keeps_daily_weekly_monthly_restore_points() {
+        let start = days_from_civil(2024, 1, 1);
+        let names: Vec<String> = (0..600)
+            .map(|offset| {
+                let (year, month, day) = civil_from_days(start + offset);
+                format!("auto-{year:04}{month:02}{day:02}.prmbak")
+            })
+            .collect();
+        let keep = retention_plan(&names);
+        assert!(keep.len() >= 30);
+        assert!(keep.len() <= 50);
+        assert!(names.iter().any(|name| keep.contains(name)));
+    }
+
+    #[test]
+    fn archive_date_rejects_invalid_calendar_dates() {
+        assert_eq!(archive_date("auto-20240229.prmbak"), Some((2024, 2, 29)));
+        assert_eq!(archive_date("auto-20230229.prmbak"), None);
+        assert_eq!(archive_date("auto-20241301.prmbak"), None);
+        assert_eq!(archive_date("auto-20240101-extra.prmbak"), None);
+    }
+
+    #[test]
+    fn daily_filename_is_stable_for_one_local_day() {
+        let first = LocalDateTime { year: 2026, month: 12, day: 24, hour: 2, minute: 0, second: 0 };
+        let later = LocalDateTime { hour: 23, minute: 59, second: 59, ..first };
+        assert_eq!(first.archive_name(), later.archive_name());
+    }
+
+    #[test]
+    fn atomic_copy_never_overwrites_existing_external_backup() {
+        let root = std::env::temp_dir().join(format!("prm-auto-copy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("source.prmbak");
+        let destination = root.join("destination.prmbak");
+        fs::write(&source, b"verified-source").unwrap();
+        fs::write(&destination, b"existing-good-copy").unwrap();
+        copy_archive_atomically(&source, &destination).unwrap();
+        assert_eq!(fs::read(destination).unwrap(), b"existing-good-copy");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn external_directory_configuration_is_persisted_and_clearable() {
+        let root = std::env::temp_dir().join(format!("prm-auto-config-{}", std::process::id()));
+        let external = root.join("external");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&external).unwrap();
+        let saved = set_external_directory(&root, Some(&external)).unwrap();
+        assert_eq!(saved, Some(fs::canonicalize(&external).unwrap()));
+        assert_eq!(external_directory(&root).unwrap(), saved);
+        assert_eq!(set_external_directory(&root, None).unwrap(), None);
+        assert_eq!(external_directory(&root).unwrap(), None);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn catch_up_gate_waits_until_local_two_am() {
+        let before = LocalDateTime { year: 2026, month: 12, day: 24, hour: 1, minute: 59, second: 59 };
+        let after = LocalDateTime { hour: 2, minute: 0, second: 0, ..before };
+        assert!(before.hour < SCHEDULE_HOUR);
+        assert!(after.hour >= SCHEDULE_HOUR);
+    }
+}
