@@ -1,6 +1,6 @@
 # Inventory and Purchasing — V1.0 Design
 
-**Status:** Core inventory and supplier-purchasing workflows are implemented on the MVP feature branch. Additive SQL migrations `20261224000100` through `20261224000400` extend the existing schema; all migration and command tests use disposable in-memory SQLite. This is not yet a production release.
+**Status:** Core inventory and supplier-purchasing workflows are implemented on the MVP feature branch. Additive SQL migrations `20261224000100` through `20261224000500` extend the existing schema; all migration and command tests use disposable in-memory SQLite. This is not yet a production release.
 
 ## Implemented inventory foundation
 - Inventory catalog backed by the existing `inventory_items` table: SKU, optional unique barcode, name, category, brand/compatibility metadata, reorder level, integer minor-unit cost and sale prices, active state, and optimistic versioning.
