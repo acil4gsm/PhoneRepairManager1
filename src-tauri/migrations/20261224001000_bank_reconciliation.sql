@@ -1,4 +1,23 @@
 -- Phase 6: auditable bank statement reconciliation. A bank transaction can be cleared once only.
+-- Bank transactions are the immutable book-side source records for statement matching.
+CREATE TABLE IF NOT EXISTS bank_transactions (
+  id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36),
+  transaction_number TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  direction TEXT NOT NULL CHECK(direction IN ('in','out')),
+  amount_minor INTEGER NOT NULL CHECK(amount_minor>0),
+  description TEXT NOT NULL,
+  reference_text TEXT,
+  created_by_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  created_at_utc TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_bank_transactions_created ON bank_transactions(created_at_utc DESC);
+CREATE TRIGGER IF NOT EXISTS trg_bank_transactions_immutable_update
+BEFORE UPDATE ON bank_transactions
+BEGIN SELECT RAISE(ABORT,'bank_transactions_are_immutable'); END;
+CREATE TRIGGER IF NOT EXISTS trg_bank_transactions_immutable_delete
+BEFORE DELETE ON bank_transactions
+BEGIN SELECT RAISE(ABORT,'bank_transactions_are_retained'); END;
+
 CREATE TABLE IF NOT EXISTS bank_reconciliations (
   id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36),
   reconciliation_number TEXT NOT NULL UNIQUE COLLATE NOCASE,

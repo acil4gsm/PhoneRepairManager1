@@ -49,6 +49,7 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
   const [expenseMethod, setExpenseMethod] = useState('cash')
   const [supplierId, setSupplierId] = useState('')
   const [billNumber, setBillNumber] = useState('')
+  const [billPaymentAmounts, setBillPaymentAmounts] = useState<Record<string,string>>({})
   const [billDescription, setBillDescription] = useState('')
   const [billAmount, setBillAmount] = useState('')
   const [billDueDate, setBillDueDate] = useState('')
@@ -222,10 +223,13 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
 
   async function payBill(bill: SupplierBill) {
     if (!token || bill.balance_base_minor <= 0) return
+    const entered = billPaymentAmounts[bill.id]
+    const amount = entered ? parseMinorUnits(entered) : bill.balance_base_minor
+    if (amount === null || amount <= 0 || amount > bill.balance_base_minor) { setError(t('finance.invalidAmount')); return }
     setBusy(true); setError('')
     try {
-      await invoke('record_supplier_payment', { token, input: { operation_uuid: crypto.randomUUID(), payment_number: `SPAY-${crypto.randomUUID()}`, supplier_id: bill.supplier_id, amount_base_minor: bill.balance_base_minor, method: 'bank_transfer', reference_text: null, allocations: [{ supplier_bill_id: bill.id, amount_base_minor: bill.balance_base_minor }] } })
-      setMessage(t('finance.supplierPaymentPosted')); await loadBills()
+      await invoke('record_supplier_payment', { token, input: { operation_uuid: crypto.randomUUID(), payment_number: `SPAY-${crypto.randomUUID()}`, supplier_id: bill.supplier_id, amount_base_minor: amount, method: paymentMethod, reference_text: null, allocations: [{ supplier_bill_id: bill.id, amount_base_minor: amount }] } })
+      setMessage(t('finance.supplierPaymentPosted')); setBillPaymentAmounts(values=>({...values,[bill.id]:''})); await loadBills()
     } catch { setError(t('finance.supplierPaymentFailed')) }
     finally { setBusy(false) }
   }
@@ -304,7 +308,7 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
             <div className="grid gap-3 md:grid-cols-2"><select required value={supplierId} onChange={e=>setSupplierId(e.target.value)} className="rounded-lg border px-3 py-2" style={cardStyle}><option value="">{t('finance.selectSupplier')}</option>{suppliers.map(s=><option key={s.id} value={s.id}>{s.name} · {s.supplier_code}</option>)}</select><input required value={billNumber} onChange={e=>setBillNumber(e.target.value)} placeholder={t('finance.billNumber')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required value={billDescription} onChange={e=>setBillDescription(e.target.value)} placeholder={t('finance.descriptionField')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required value={billAmount} onChange={e=>setBillAmount(e.target.value)} inputMode="decimal" placeholder={t('finance.amount')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input type="date" value={billDueDate} onChange={e=>setBillDueDate(e.target.value)} className="rounded-lg border px-3 py-2" style={cardStyle}/></div>
             <button disabled={busy} className="rounded-xl px-4 py-2 text-sm" style={buttonStyle}>{t('finance.postBill')}</button>
           </form>}
-          {canReadBills && <section className="rounded-2xl border p-4" style={cardStyle}><h2 className="mb-3 font-semibold">{t('finance.supplierBills')}</h2><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr style={{color:colors.muted}}><th className="p-2 text-start">{t('finance.billNumber')}</th><th className="p-2 text-start">{t('finance.supplier')}</th><th className="p-2 text-end">{t('finance.balance')}</th><th className="p-2 text-end">{t('finance.status')}</th><th/></tr></thead><tbody>{bills.map(b=><tr key={b.id} className="border-t" style={{borderColor:colors.border}}><td className="p-2">{b.bill_number}</td><td className="p-2">{b.supplier_name}</td><td className="p-2 text-end">{format(b.balance_base_minor)}</td><td className="p-2 text-end">{t(`finance.billStatus.${b.status}` as TranslationKey)}</td><td className="p-2 text-end">{canManageBills&&b.balance_base_minor>0?<button onClick={()=>void payBill(b)} disabled={busy} className="underline">{t('finance.payBill')}</button>:null}</td></tr>)}</tbody></table></div></section>}
+          {canReadBills && <section className="rounded-2xl border p-4" style={cardStyle}><h2 className="mb-3 font-semibold">{t('finance.supplierBills')}</h2><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr style={{color:colors.muted}}><th className="p-2 text-start">{t('finance.billNumber')}</th><th className="p-2 text-start">{t('finance.supplier')}</th><th className="p-2 text-end">{t('finance.balance')}</th><th className="p-2 text-end">{t('finance.status')}</th><th/></tr></thead><tbody>{bills.map(b=><tr key={b.id} className="border-t" style={{borderColor:colors.border}}><td className="p-2">{b.bill_number}</td><td className="p-2">{b.supplier_name}</td><td className="p-2 text-end">{format(b.balance_base_minor)}</td><td className="p-2 text-end">{t(`finance.billStatus.${b.status}` as TranslationKey)}</td><td className="p-2 text-end">{canManageBills&&b.balance_base_minor>0?<div className="flex items-center justify-end gap-2"><input aria-label={t('finance.partialPaymentAmount')} value={billPaymentAmounts[b.id]??''} onChange={e=>setBillPaymentAmounts(values=>({...values,[b.id]:e.target.value}))} inputMode="decimal" placeholder={format(b.balance_base_minor)} className="w-28 rounded-lg border px-2 py-1 text-end" style={cardStyle}/><button onClick={()=>void payBill(b)} disabled={busy} className="underline">{t('finance.payBill')}</button></div>:null}</td></tr>)}</tbody></table></div></section>}
         </>
       )}
 

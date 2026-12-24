@@ -387,6 +387,7 @@ const en = {
   'finance.periodExpenses': "Expenses (period)",
   'finance.periodSupplierPayments': "Supplier payments (period)",
   'finance.netCashFlow': "Net cash flow",
+  'finance.partialPaymentAmount': "Partial payment amount (DZD; blank = full balance)",
 } as const
 
 export default en

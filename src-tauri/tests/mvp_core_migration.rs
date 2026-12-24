@@ -65,6 +65,7 @@ fn core_mvp_tables_are_created_by_additive_migrations() {
             "supplier_payment_allocations",
             "bank_transactions",
             "daily_closings",
+            "bank_transactions",
             "bank_reconciliations",
             "bank_reconciliation_items",
         ] {
@@ -819,6 +820,15 @@ fn phase_six_bank_reconciliation_matches_statement_and_locks_cleared_transaction
             .execute(&pool)
             .await
             .unwrap();
+        let immutable_bank_transaction =
+            sqlx::query("UPDATE bank_transactions SET amount_minor=151 WHERE id=?")
+                .bind(incoming)
+                .execute(&pool)
+                .await;
+        assert!(
+            immutable_bank_transaction.is_err(),
+            "bank book transactions must be immutable"
+        );
 
         let reconciliation = "00000000-0000-4000-8000-000000000924";
         sqlx::query("INSERT INTO bank_reconciliations(id,reconciliation_number,period_start_utc,period_end_utc,statement_opening_minor,statement_closing_minor,statement_movement_minor,book_movement_minor,created_by_user_id) VALUES(?,'BR-TEST-1','2026-12-24T00:00:00.000Z','2026-12-25T00:00:00.000Z',1000,1100,100,100,?)")

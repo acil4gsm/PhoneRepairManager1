@@ -389,6 +389,7 @@ const ar: Record<keyof typeof en, string> = {
   'finance.periodExpenses': "المصروفات خلال الفترة",
   'finance.periodSupplierPayments': "مدفوعات الموردين خلال الفترة",
   'finance.netCashFlow': "صافي التدفق النقدي",
+  'finance.partialPaymentAmount': "مبلغ الدفعة الجزئية (دج؛ اتركه فارغاً لدفع الرصيد كاملاً)",
 }
 
 export default ar

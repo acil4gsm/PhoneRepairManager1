@@ -389,6 +389,7 @@ const fr: Record<keyof typeof en, string> = {
   'finance.periodExpenses': "Dépenses (période)",
   'finance.periodSupplierPayments': "Paiements fournisseurs (période)",
   'finance.netCashFlow': "Flux de trésorerie net",
+  'finance.partialPaymentAmount': "Montant du paiement partiel (DZD ; vide = solde total)",
 }
 
 export default fr
