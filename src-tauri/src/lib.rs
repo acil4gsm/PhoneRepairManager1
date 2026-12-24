@@ -47,7 +47,14 @@ pub fn run() {
             commands::get_customer,
             commands::create_customer,
             commands::update_customer,
-            commands::archive_customer
+            commands::archive_customer,
+            commands::list_devices,
+            commands::create_device,
+            commands::update_device,
+            commands::list_repair_orders,
+            commands::create_repair_order,
+            commands::update_repair_details,
+            commands::transition_repair_status
         ])
         .setup(|app| {
             // Always register a startup state so initialization failures can be
