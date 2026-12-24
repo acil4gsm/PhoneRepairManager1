@@ -35,6 +35,7 @@ interface DraftLine { inventory_item_id: string; ordered_quantity: string; unit_
 
 export default function Suppliers({ token, canRead, canManage, language, theme, colors, t }: Props) {
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
+  const [supplierSearch, setSupplierSearch] = useState('')
   const [items, setItems] = useState<InventoryItem[]>([])
   const [orders, setOrders] = useState<PurchaseOrder[]>([])
   const [receipts, setReceipts] = useState<PurchaseReceipt[]>([])
@@ -68,7 +69,7 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
     const generation = ++loadGeneration.current
     try {
       const [supplierRows, itemRows, orderRows, returnRows] = await Promise.all([
-        invoke<Supplier[]>('list_suppliers', { token, search: null, includeInactive: false, limit: 100, offset: 0 }),
+        invoke<Supplier[]>('list_suppliers', { token, search: supplierSearch.trim() || null, includeInactive: false, limit: 100, offset: 0 }),
         invoke<InventoryItem[]>('list_inventory_items', { token, search: null, category: null, lowStockOnly: false, includeInactive: false, limit: 100, offset: 0 }),
         invoke<PurchaseOrder[]>('list_purchase_orders', { token, status: null, limit: 100, offset: 0 }),
         invoke<SupplierReturn[]>('list_supplier_returns', { token, supplierId: null, limit: 100, offset: 0 }),
@@ -82,7 +83,7 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
     } catch {
       if (generation === loadGeneration.current) setError(t('purchasing.error'))
     }
-  }, [token, canRead, t])
+  }, [token, canRead, supplierSearch, t])
 
   useEffect(() => {
     let active = true
@@ -346,6 +347,16 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
               {editingSupplier && <button type="button" onClick={resetSupplierForm} className="rounded-xl border px-4 py-2 text-sm" style={{ borderColor: colors.border }}>{t('common.cancel')}</button>}
             </div>
           </form>}
+          <input
+            type="search"
+            maxLength={120}
+            value={supplierSearch}
+            onChange={event => setSupplierSearch(event.target.value)}
+            placeholder={t('purchasing.searchSuppliers')}
+            aria-label={t('purchasing.searchSuppliers')}
+            className="mb-3 w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+            style={{ borderColor: colors.border }}
+          />
           <div className="space-y-2">
             {suppliers.length === 0 && <p className="py-4 text-sm" style={{ color: colors.muted }}>{t('purchasing.noSuppliers')}</p>}
             {suppliers.map(supplier => <div key={supplier.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3" style={{ borderColor: colors.border }}>
