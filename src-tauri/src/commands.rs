@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{Connection, Row};
 use std::path::PathBuf;
 use tauri::State;
@@ -157,6 +157,28 @@ pub struct CustomerRecord {
     pub version: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CreateCustomerInput {
+    pub customer_number: String,
+    pub full_name: String,
+    pub phone: String,
+    pub email: Option<String>,
+    pub address: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct UpdateCustomerInput {
+    pub customer_id: String,
+    pub expected_version: i64,
+    pub customer_number: String,
+    pub full_name: String,
+    pub phone: String,
+    pub email: Option<String>,
+    pub address: Option<String>,
+    pub notes: Option<String>,
+}
+
 fn customer_from_row(row: sqlx::sqlite::SqliteRow) -> Result<CustomerRecord, sqlx::Error> {
     Ok(CustomerRecord {
         id: row.try_get("id")?,
@@ -290,13 +312,11 @@ pub async fn get_customer(
 pub async fn create_customer(
     startup: State<'_, AppStartupState>,
     token: String,
-    customer_number: String,
-    full_name: String,
-    phone: String,
-    email: Option<String>,
-    address: Option<String>,
-    notes: Option<String>,
+    input: CreateCustomerInput,
 ) -> Result<CustomerRecord, AppError> {
+    let CreateCustomerInput {
+        customer_number, full_name, phone, email, address, notes,
+    } = input;
     let token = Zeroizing::new(token);
     validate_customer_fields(
         &customer_number,
@@ -355,15 +375,11 @@ pub async fn create_customer(
 pub async fn update_customer(
     startup: State<'_, AppStartupState>,
     token: String,
-    customer_id: String,
-    expected_version: i64,
-    customer_number: String,
-    full_name: String,
-    phone: String,
-    email: Option<String>,
-    address: Option<String>,
-    notes: Option<String>,
+    input: UpdateCustomerInput,
 ) -> Result<CustomerRecord, AppError> {
+    let UpdateCustomerInput {
+        customer_id, expected_version, customer_number, full_name, phone, email, address, notes,
+    } = input;
     let token = Zeroizing::new(token);
     if customer_id.len() != 36 || expected_version < 1 {
         return Err(AppError::invalid_input());
