@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { Archive, Check, Plus, RefreshCw, Truck, X } from 'lucide-react'
+import { Check, Plus, RefreshCw, Truck, X } from 'lucide-react'
 import type { ThemeColors, ThemeConfig } from '../../app/config/theme'
 import type { Language, TranslationKey } from '../../app/i18n'
-import { formatCurrencyMinorUnits, parseMinorUnits } from '../inventory/money'
+import { parseMinorUnits } from '../inventory/money'
 
 interface Supplier {
   id: string; supplier_code: string; name: string; phone: string | null; email: string | null
