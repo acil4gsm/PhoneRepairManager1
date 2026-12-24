@@ -759,7 +759,11 @@ fn phase_six_payment_allocations_cannot_overpay_invoice() {
             .bind(sale).bind("phase6-operation-0001").bind("SALE-TEST-1").bind(user).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO invoices(id,invoice_number,sale_id,currency_code,fx_rate_micros,subtotal_minor,discount_minor,total_minor,base_total_minor,issued_by_user_id) VALUES(?,?,?,'DZD',1000000,100,0,100,100,?)")
             .bind(invoice).bind("INV-TEST-1").bind(sale).bind(user).execute(&pool).await.unwrap();
-        sqlx::query("UPDATE invoices SET status='issued' WHERE id=?").bind(invoice).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE invoices SET status='issued' WHERE id=?")
+            .bind(invoice)
+            .execute(&pool)
+            .await
+            .unwrap();
 
         let payment1 = "00000000-0000-4000-8000-000000000914";
         sqlx::query("INSERT INTO payments(id,operation_uuid,payment_number,currency_code,fx_rate_micros,amount_minor,base_amount_minor,method,created_by_user_id) VALUES(?,?,?,'DZD',1000000,80,80,'other',?)")
@@ -772,7 +776,10 @@ fn phase_six_payment_allocations_cannot_overpay_invoice() {
             .bind(payment2).bind("phase6-payment-0002").bind("PAY-TEST-2").bind(user).execute(&pool).await.unwrap();
         let overpayment = sqlx::query("INSERT INTO payment_allocations(id,payment_id,invoice_id,amount_base_minor) VALUES(?,?,?,30)")
             .bind("00000000-0000-4000-8000-000000000917").bind(payment2).bind(invoice).execute(&pool).await;
-        assert!(overpayment.is_err(), "invoice allocations must never exceed the remaining invoice balance");
+        assert!(
+            overpayment.is_err(),
+            "invoice allocations must never exceed the remaining invoice balance"
+        );
         pool.close().await;
     });
 }
