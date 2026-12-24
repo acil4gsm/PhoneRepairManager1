@@ -72,6 +72,8 @@ pub fn run() {
             purchasing::list_purchase_orders,
             purchasing::place_purchase_order,
             purchasing::create_purchase_receipt,
+            purchasing::update_purchase_receipt,
+            purchasing::list_purchase_receipts,
             purchasing::post_purchase_receipt,
             purchasing::cancel_purchase_order,
             purchasing::cancel_purchase_receipt
