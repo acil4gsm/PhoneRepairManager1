@@ -249,10 +249,24 @@ pub async fn record_payment(startup:State<'_,AppStartupState>,token:String,input
  let session=auth_service::require_permission(op.connection(),&token,"payments.manage").await.map_err(AppError::from_auth)?;
  let rate=fx_rate(op.connection(),&input.currency_code).await?;let base=convert_to_base(input.amount_minor,rate)?;
  let mut tx=op.connection().begin().await?;
- if let Some(existing)=sqlx::query("SELECT id,payment_number,customer_id,amount_minor,base_amount_minor,currency_code,method FROM payments WHERE operation_uuid=?").bind(&input.operation_uuid).fetch_optional(&mut *tx).await?{
+ if let Some(existing)=sqlx::query("SELECT id,payment_number,customer_id,amount_minor,base_amount_minor,currency_code,method,reference_text FROM payments WHERE operation_uuid=?").bind(&input.operation_uuid).fetch_optional(&mut *tx).await?{
   let id:String=existing.try_get("id")?;let existing_number:String=existing.try_get("payment_number")?;let existing_customer:Option<String>=existing.try_get("customer_id")?;
   let existing_amount:i64=existing.try_get("amount_minor")?;let existing_currency:String=existing.try_get("currency_code")?;let existing_method:String=existing.try_get("method")?;
-  if existing_number!=input.payment_number.trim()||existing_customer!=input.customer_id||existing_amount!=input.amount_minor||existing_currency!=input.currency_code||existing_method!=input.method{tx.rollback().await?;return Err(AppError::invalid_input());}
+  let existing_reference:Option<String>=existing.try_get("reference_text")?;
+  let mut existing_allocations:Vec<(String,i64)>=sqlx::query_as("SELECT invoice_id,amount_base_minor FROM payment_allocations WHERE payment_id=? ORDER BY invoice_id,amount_base_minor")
+      .bind(&id).fetch_all(&mut *tx).await?;
+  let mut requested_allocations:Vec<(String,i64)>=input.allocations.iter()
+      .map(|allocation|(allocation.invoice_id.clone(),allocation.amount_base_minor)).collect();
+  existing_allocations.sort();
+  requested_allocations.sort();
+  if existing_number!=input.payment_number.trim()
+      ||existing_customer!=input.customer_id
+      ||existing_amount!=input.amount_minor
+      ||existing_currency!=input.currency_code
+      ||existing_method!=input.method
+      ||existing_reference!=input.reference_text
+      ||existing_allocations!=requested_allocations
+  {tx.rollback().await?;return Err(AppError::invalid_input());}
   let existing_base:i64=existing.try_get("base_amount_minor")?;let allocated:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM payment_allocations WHERE payment_id=?").bind(&id).fetch_one(&mut *tx).await?;
   let refunded:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM payment_refunds WHERE payment_id=?").bind(&id).fetch_one(&mut *tx).await?;
   let record=PaymentRecord{id,payment_number:existing_number,amount_minor:existing_amount,base_amount_minor:existing_base,currency_code:existing_currency,method:existing_method,unallocated_base_minor:existing_base.saturating_sub(allocated).saturating_sub(refunded)};
