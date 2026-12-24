@@ -60,7 +60,7 @@ fn core_mvp_tables_are_created_by_additive_migrations() {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(schema_version, 7);
+        assert_eq!(schema_version, 8);
         pool.close().await;
     });
 }
@@ -627,6 +627,63 @@ fn supplier_return_documents_are_immutable_and_cannot_overdraw_stock() {
             .execute(&pool)
             .await;
         assert!(overdraw.is_err(), "supplier returns must never allow negative stock");
+        pool.close().await;
+    });
+}
+
+
+#[test]
+fn purchase_order_lifecycle_and_submitted_terms_are_guarded() {
+    run(async {
+        let pool = migrated_pool().await;
+        sqlx::query("INSERT INTO suppliers (id, supplier_code, name) VALUES (?, ?, ?)")
+            .bind("00000000-0000-4000-8000-000000000801")
+            .bind("SUP-STATE")
+            .bind("Lifecycle Supplier")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO purchase_orders (id, po_number, supplier_id) VALUES (?, ?, ?)")
+            .bind("00000000-0000-4000-8000-000000000802")
+            .bind("PO-STATE")
+            .bind("00000000-0000-4000-8000-000000000801")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let invalid_skip = sqlx::query(
+            "UPDATE purchase_orders SET status = 'received' WHERE id = ?",
+        )
+        .bind("00000000-0000-4000-8000-000000000802")
+        .execute(&pool)
+        .await;
+        assert!(invalid_skip.is_err());
+
+        sqlx::query("UPDATE purchase_orders SET status = 'ordered' WHERE id = ?")
+            .bind("00000000-0000-4000-8000-000000000802")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let rewrite_terms = sqlx::query(
+            "UPDATE purchase_orders SET po_number = 'PO-REWRITTEN' WHERE id = ?",
+        )
+        .bind("00000000-0000-4000-8000-000000000802")
+        .execute(&pool)
+        .await;
+        assert!(rewrite_terms.is_err());
+
+        sqlx::query("UPDATE purchase_orders SET status = 'cancelled' WHERE id = ?")
+            .bind("00000000-0000-4000-8000-000000000802")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let reopen = sqlx::query(
+            "UPDATE purchase_orders SET status = 'ordered' WHERE id = ?",
+        )
+        .bind("00000000-0000-4000-8000-000000000802")
+        .execute(&pool)
+        .await;
+        assert!(reopen.is_err());
         pool.close().await;
     });
 }
