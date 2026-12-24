@@ -26,7 +26,7 @@ interface PurchaseReceipt {
   id: string; receipt_number: string; purchase_order_id: string; status: string
   received_at_utc: string | null; notes: string | null; version: number; lines: ReceiptLine[]
 }
-interface SupplierReturn { id: string; return_number: string; supplier_name: string; status: string; version: number; lines: { sku_snapshot: string; returned_quantity: number }[] }
+interface SupplierReturn { id: string; return_number: string; supplier_id: string; supplier_name: string; status: string; notes: string | null; version: number; lines: { id: string; inventory_item_id: string; sku_snapshot: string; name_snapshot: string; returned_quantity: number; unit_cost_minor: number }[] }
 interface Props {
   token: string | null; canRead: boolean; canManage: boolean; language: Language
   theme: ThemeConfig; colors: ThemeColors; t: (key: TranslationKey) => string
@@ -39,6 +39,7 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
   const [orders, setOrders] = useState<PurchaseOrder[]>([])
   const [receipts, setReceipts] = useState<PurchaseReceipt[]>([])
   const [supplierReturns, setSupplierReturns] = useState<SupplierReturn[]>([])
+  const [editingReturn, setEditingReturn] = useState<SupplierReturn | null>(null)
   const [returnNumber, setReturnNumber] = useState('')
   const [returnSupplierId, setReturnSupplierId] = useState('')
   const [returnItemId, setReturnItemId] = useState('')
@@ -235,9 +236,18 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
     if (!Number.isSafeInteger(quantity) || quantity < 1 || unitCost === null) { setError(t('purchasing.invalidInput')); return }
     setBusy(true); setError(null)
     try {
-      const draft = await invoke<SupplierReturn>('create_supplier_return', { token, input: { return_number: returnNumber.trim(), supplier_id: returnSupplierId, notes: null, lines: [{ inventory_item_id: returnItemId, returned_quantity: quantity, unit_cost_minor: unitCost }] } })
+      const draft = editingReturn
+        ? await invoke<SupplierReturn>('update_supplier_return', {
+            token,
+            input: { return_id: editingReturn.id, expected_version: editingReturn.version, notes: editingReturn.notes, lines: [{ inventory_item_id: returnItemId, returned_quantity: quantity, unit_cost_minor: unitCost }] },
+          })
+        : await invoke<SupplierReturn>('create_supplier_return', {
+            token,
+            input: { return_number: returnNumber.trim(), supplier_id: returnSupplierId, notes: null, lines: [{ inventory_item_id: returnItemId, returned_quantity: quantity, unit_cost_minor: unitCost }] },
+          })
       const posted = await invoke<SupplierReturn>('post_supplier_return', { token, returnId: draft.id, expectedVersion: draft.version })
-      setSupplierReturns(rows => [posted, ...rows])
+      setSupplierReturns(rows => [posted, ...rows.filter(row => row.id !== posted.id)])
+      setEditingReturn(null)
       setReturnNumber(''); setReturnItemId(''); setReturnQuantity('1'); setReturnCost('')
       await refresh()
     } catch { setError(t('purchasing.error')) } finally { setBusy(false) }
@@ -263,11 +273,23 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
     finally { setBusy(false) }
   }
 
+  function editExistingReturn(row: SupplierReturn) {
+    const line = row.lines[0]
+    if (!line) return
+    setEditingReturn(row)
+    setReturnNumber(row.return_number)
+    setReturnSupplierId(row.supplier_id)
+    setReturnItemId(line.inventory_item_id)
+    setReturnQuantity(String(line.returned_quantity))
+    setReturnCost(formatMinorUnits(line.unit_cost_minor))
+  }
+
   async function postExistingReturn(row: SupplierReturn) {
     if (!token || !canManage) return
     setBusy(true)
     try {
       await invoke('post_supplier_return', { token, returnId: row.id, expectedVersion: row.version })
+      setEditingReturn(null)
       await refresh()
     } catch { setError(t('purchasing.error')) }
     finally { setBusy(false) }
@@ -278,6 +300,7 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
     setBusy(true)
     try {
       await invoke('cancel_supplier_return', { token, returnId: row.id, expectedVersion: row.version })
+      if (editingReturn?.id === row.id) setEditingReturn(null)
       await refresh()
     } catch { setError(t('purchasing.error')) }
     finally { setBusy(false) }
@@ -348,13 +371,13 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
       <section className="rounded-2xl border p-4 sm:p-5" style={{ background: colors.surface, borderColor: colors.border }}>
         <h3 className="mb-4 font-bold">{t('purchasing.supplierReturns')}</h3>
         {canManage && <form onSubmit={createReturn} className="mb-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
-          <input required maxLength={40} value={returnNumber} onChange={e => setReturnNumber(e.target.value)} placeholder={t('purchasing.returnNumber')} className="rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }} />
-          <select required value={returnSupplierId} onChange={e => setReturnSupplierId(e.target.value)} className="rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }}><option value="">{t('purchasing.selectSupplier')}</option>{suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+          <input required maxLength={40} value={returnNumber} onChange={e => setReturnNumber(e.target.value)} disabled={Boolean(editingReturn)} placeholder={t('purchasing.returnNumber')} className="rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }} />
+          <select required value={returnSupplierId} onChange={e => setReturnSupplierId(e.target.value)} disabled={Boolean(editingReturn)} className="rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }}><option value="">{t('purchasing.selectSupplier')}</option>{suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
           <select required value={returnItemId} onChange={e => setReturnItemId(e.target.value)} className="rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }}><option value="">{t('purchasing.selectItem')}</option>{items.map(item => <option key={item.id} value={item.id}>{item.sku} — {item.name} ({item.quantity_on_hand})</option>)}</select>
           <input required type="number" min="1" step="1" value={returnQuantity} onChange={e => setReturnQuantity(e.target.value)} aria-label={t('purchasing.quantity')} className="rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }} />
-          <div className="flex gap-2"><input required inputMode="decimal" value={returnCost} onChange={e => setReturnCost(e.target.value)} placeholder={t('purchasing.unitCost')} className="min-w-0 flex-1 rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }} /><button disabled={busy} className="rounded-xl px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" style={{ background: theme.primary }}>{t('purchasing.postReturn')}</button></div>
+          <div className="flex gap-2"><input required inputMode="decimal" value={returnCost} onChange={e => setReturnCost(e.target.value)} placeholder={t('purchasing.unitCost')} className="min-w-0 flex-1 rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }} /><button disabled={busy} className="rounded-xl px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" style={{ background: theme.primary }}>{t(editingReturn ? 'purchasing.updateAndPostReturn' : 'purchasing.postReturn')}</button></div>
         </form>}
-        {supplierReturns.length === 0 ? <p className="text-sm" style={{ color: colors.muted }}>{t('purchasing.noReturns')}</p> : <div className="space-y-2">{supplierReturns.map(row => <div key={row.id} className="flex flex-wrap justify-between gap-2 rounded-xl border p-3 text-sm" style={{ borderColor: colors.border }}><span>{row.return_number} · {row.supplier_name} · {row.lines.map(line => line.sku_snapshot + ' × ' + line.returned_quantity).join(', ')}</span><span className="flex items-center gap-2">{statusLabel(row.status)}{canManage && row.status === 'draft' && <><button type="button" onClick={() => void postExistingReturn(row)} disabled={busy} className="rounded-lg border px-2 py-1 text-xs" style={{ borderColor: colors.border }}>{t('purchasing.postDraft')}</button><button type="button" onClick={() => void cancelExistingReturn(row)} disabled={busy} className="rounded-lg border px-2 py-1 text-xs" style={{ borderColor: colors.border }}>{t('purchasing.cancelDraft')}</button></>}</span></div>)}</div>}
+        {supplierReturns.length === 0 ? <p className="text-sm" style={{ color: colors.muted }}>{t('purchasing.noReturns')}</p> : <div className="space-y-2">{supplierReturns.map(row => <div key={row.id} className="flex flex-wrap justify-between gap-2 rounded-xl border p-3 text-sm" style={{ borderColor: colors.border }}><span>{row.return_number} · {row.supplier_name} · {row.lines.map(line => line.sku_snapshot + ' × ' + line.returned_quantity).join(', ')}</span><span className="flex items-center gap-2">{statusLabel(row.status)}{canManage && row.status === 'draft' && <><button type="button" onClick={() => void postExistingReturn(row)} disabled={busy} className="rounded-lg border px-2 py-1 text-xs" style={{ borderColor: colors.border }}>{t('purchasing.postDraft')}</button><button type="button" onClick={() => editExistingReturn(row)} disabled={busy} className="rounded-lg border px-2 py-1 text-xs" style={{ borderColor: colors.border }}>{t('purchasing.editDraft')}</button><button type="button" onClick={() => void cancelExistingReturn(row)} disabled={busy} className="rounded-lg border px-2 py-1 text-xs" style={{ borderColor: colors.border }}>{t('purchasing.cancelDraft')}</button></>}</span></div>)}</div>}
       </section>
       <section className="rounded-2xl border p-4 sm:p-5" style={{ background: colors.surface, borderColor: colors.border }}>
         <h3 className="mb-4 font-bold">{t('purchasing.orders')}</h3>
