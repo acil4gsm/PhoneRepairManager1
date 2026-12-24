@@ -1262,7 +1262,10 @@ mod customer_command_tests {
             .await
             .expect("repair details should update with the current version");
             assert_eq!(details.version, 2);
-            assert_eq!(details.diagnosis.as_deref(), Some("Charging connector damaged"));
+            assert_eq!(
+                details.diagnosis.as_deref(),
+                Some("Charging connector damaged")
+            );
 
             let diagnosing = transition_repair_status(
                 startup.clone(),
@@ -1291,7 +1294,9 @@ mod customer_command_tests {
 
             let history_count: i64 = {
                 let database = startup.database().expect("test database should be ready");
-                let mut operation = database.acquire_operation().await
+                let mut operation = database
+                    .acquire_operation()
+                    .await
                     .expect("test database should allow history verification");
                 sqlx::query_scalar(
                     "SELECT COUNT(*) FROM repair_order_status_history WHERE repair_order_id = ?",
@@ -1301,14 +1306,16 @@ mod customer_command_tests {
                 .await
                 .expect("repair history should be queryable")
             };
-            assert_eq!(history_count, 2, "creation and transition must both be recorded");
+            assert_eq!(
+                history_count, 2,
+                "creation and transition must both be recorded"
+            );
 
             if let Some(database) = startup.database() {
                 database.shutdown().await;
             }
         });
     }
-
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
