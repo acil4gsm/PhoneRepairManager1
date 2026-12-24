@@ -46,6 +46,7 @@ impl LocalDateTime {
 
 #[cfg(windows)]
 fn local_now() -> Option<LocalDateTime> {
+    #[allow(dead_code)]
     #[repr(C)]
     struct SystemTime {
         year: u16,
@@ -558,27 +559,35 @@ async fn run_daily_backup(
         }
     }
 
-    let mut external_changed = false;
-    if let Some(external) = load_config(app_data_dir)
+    let external = load_config(app_data_dir)
         .map_err(|error| error.to_string())?
-        .external_directory
-    {
-        match mirror_pending(&internal, &external, &database_path).await {
+        .external_directory;
+    let mut external_changed = false;
+    if let Some(external_directory) = external.as_deref() {
+        match mirror_pending(&internal, external_directory, &database_path).await {
             Ok(copied) => external_changed = copied > 0,
             Err(error) => log::warn!("external automatic backup mirror will be retried: {error}"),
         }
     }
-    if internal_changed {
+
+    let internal_count = list_archives(&internal)
+        .map_err(|error| error.to_string())?
+        .len();
+    if internal_changed || internal_count > 50 {
         apply_retention(&internal, &database_path)
             .await
             .map_err(|error| error.to_string())?;
     }
-    if external_changed {
-        if let Some(external) = load_config(app_data_dir)
-            .map_err(|error| error.to_string())?
-            .external_directory
-        {
-            apply_retention(&external, &database_path)
+    if let Some(external_directory) = external.as_deref() {
+        let external_count = if external_directory.is_dir() {
+            list_archives(external_directory)
+                .map_err(|error| error.to_string())?
+                .len()
+        } else {
+            0
+        };
+        if external_changed || external_count > 50 {
+            apply_retention(external_directory, &database_path)
                 .await
                 .map_err(|error| error.to_string())?;
         }
@@ -681,6 +690,31 @@ mod tests {
         assert!(copy_archive_atomically(&source, &destination).unwrap());
         assert_eq!(fs::read(&source).unwrap(), fs::read(&destination).unwrap());
         assert!(!copy_archive_atomically(&source, &destination).unwrap());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn external_directory_cannot_be_inside_application_data() {
+        let root = std::env::temp_dir().join(format!("prm-auto-path-{}", std::process::id()));
+        let app_data = root.join("app-data");
+        let nested = app_data.join("nested");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&nested).unwrap();
+        assert!(set_external_directory(&app_data, Some(&nested)).is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn unavailable_external_destination_does_not_remove_internal_archive() {
+        let root = std::env::temp_dir().join(format!("prm-auto-unavailable-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("source.prmbak");
+        let unavailable = root.join("missing").join("copy.prmbak");
+        fs::write(&source, b"internal verified archive").unwrap();
+        assert!(copy_archive_atomically(&source, &unavailable).is_err());
+        assert!(source.exists());
+        assert_eq!(fs::read(&source).unwrap(), b"internal verified archive");
         let _ = fs::remove_dir_all(root);
     }
 
