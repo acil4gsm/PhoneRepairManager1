@@ -1143,6 +1143,7 @@ mod customer_command_tests {
                     .await
                     .expect("customer count should be queryable");
                 assert_eq!(count, 0, "invalid input must not create a partial customer");
+                drop(operation);
                 database.shutdown().await;
             }
         });
