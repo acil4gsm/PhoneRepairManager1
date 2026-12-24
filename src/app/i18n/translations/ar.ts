@@ -249,6 +249,7 @@ const ar: Record<keyof typeof en, string> = {
   'purchasing.returnNumber': 'رقم مرتجع المورد',
   'purchasing.postReturn': 'ترحيل المرتجع',
   'purchasing.noReturns': 'لا توجد مرتجعات للموردين بعد.',
+  'purchasing.editOrder': 'تعديل مسودة أمر الشراء',
 }
 
 export default ar
