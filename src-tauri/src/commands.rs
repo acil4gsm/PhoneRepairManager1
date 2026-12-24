@@ -900,7 +900,6 @@ mod tests {
     }
 }
 
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InventoryItemRecord {
     pub id: String,
@@ -972,7 +971,9 @@ pub struct RecordInventoryMovementInput {
 
 const INVENTORY_ITEM_COLUMNS: &str = "id, sku, barcode, name, category, brand, compatible_models, quantity_on_hand, reorder_level, cost_minor, sale_price_minor, is_active, created_at_utc, updated_at_utc, version";
 
-fn inventory_item_from_row(row: sqlx::sqlite::SqliteRow) -> Result<InventoryItemRecord, sqlx::Error> {
+fn inventory_item_from_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<InventoryItemRecord, sqlx::Error> {
     Ok(InventoryItemRecord {
         id: row.try_get("id")?,
         sku: row.try_get("sku")?,
@@ -993,11 +994,19 @@ fn inventory_item_from_row(row: sqlx::sqlite::SqliteRow) -> Result<InventoryItem
 }
 
 fn validate_inventory_fields(
-    sku: &str, barcode: Option<&str>, name: &str, category: &str,
-    brand: Option<&str>, compatible_models: Option<&str>,
-    reorder_level: i64, cost_minor: i64, sale_price_minor: i64,
+    sku: &str,
+    barcode: Option<&str>,
+    name: &str,
+    category: &str,
+    brand: Option<&str>,
+    compatible_models: Option<&str>,
+    reorder_level: i64,
+    cost_minor: i64,
+    sale_price_minor: i64,
 ) -> Result<(), AppError> {
-    let optional_valid = |value: Option<&str>, max: usize| value.is_none_or(|v| v.trim().is_empty() || v.len() <= max);
+    let optional_valid = |value: Option<&str>, max: usize| {
+        value.is_none_or(|v| v.trim().is_empty() || v.len() <= max)
+    };
     if !(1..=64).contains(&sku.trim().len())
         || !(1..=160).contains(&name.trim().len())
         || !(1..=80).contains(&category.trim().len())
@@ -1005,7 +1014,9 @@ fn validate_inventory_fields(
         || barcode.is_some_and(|v| !v.trim().is_empty() && v.trim().len() < 4)
         || !optional_valid(brand, 80)
         || !optional_valid(compatible_models, 1000)
-        || reorder_level < 0 || cost_minor < 0 || sale_price_minor < 0
+        || reorder_level < 0
+        || cost_minor < 0
+        || sale_price_minor < 0
     {
         return Err(AppError::invalid_input());
     }
@@ -1015,42 +1026,83 @@ fn validate_inventory_fields(
 /// Inventory reads are permission-checked and bounded to a maximum of 100 rows.
 #[tauri::command]
 pub async fn list_inventory_items(
-    startup: State<'_, AppStartupState>, token: String, search: Option<String>,
-    category: Option<String>, low_stock_only: bool, include_inactive: bool,
-    limit: i64, offset: i64,
+    startup: State<'_, AppStartupState>,
+    token: String,
+    search: Option<String>,
+    category: Option<String>,
+    low_stock_only: bool,
+    include_inactive: bool,
+    limit: i64,
+    offset: i64,
 ) -> Result<Vec<InventoryItemRecord>, AppError> {
     let token = Zeroizing::new(token);
-    if !(1..=100).contains(&limit) || offset < 0
+    if !(1..=100).contains(&limit)
+        || offset < 0
         || search.as_ref().is_some_and(|v| v.len() > 120)
-        || category.as_ref().is_some_and(|v| v.len() > 80) {
+        || category.as_ref().is_some_and(|v| v.len() > 80)
+    {
         return Err(AppError::invalid_input());
     }
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    auth_service::require_permission(operation.connection(), &token, "inventory.read").await.map_err(AppError::from_auth)?;
-    let pattern = search.as_deref().map(|v| format!("%{}%", v.trim())).filter(|v| v != "%%");
-    let query = format!("SELECT {INVENTORY_ITEM_COLUMNS} FROM inventory_items WHERE (? IS NULL OR sku LIKE ? COLLATE NOCASE OR barcode LIKE ? OR name LIKE ? COLLATE NOCASE OR brand LIKE ? COLLATE NOCASE) AND (? IS NULL OR category = ?) AND (? = 1 OR is_active = 1) AND (? = 0 OR quantity_on_hand <= reorder_level) ORDER BY name COLLATE NOCASE, sku LIMIT ? OFFSET ?");
+    auth_service::require_permission(operation.connection(), &token, "inventory.read")
+        .await
+        .map_err(AppError::from_auth)?;
+    let pattern = search
+        .as_deref()
+        .map(|v| format!("%{}%", v.trim()))
+        .filter(|v| v != "%%");
+    let query = format!(
+        "SELECT {INVENTORY_ITEM_COLUMNS} FROM inventory_items WHERE (? IS NULL OR sku LIKE ? COLLATE NOCASE OR barcode LIKE ? OR name LIKE ? COLLATE NOCASE OR brand LIKE ? COLLATE NOCASE) AND (? IS NULL OR category = ?) AND (? = 1 OR is_active = 1) AND (? = 0 OR quantity_on_hand <= reorder_level) ORDER BY name COLLATE NOCASE, sku LIMIT ? OFFSET ?"
+    );
     let rows = sqlx::query(&query)
-        .bind(pattern.as_deref()).bind(pattern.as_deref()).bind(pattern.as_deref())
-        .bind(pattern.as_deref()).bind(pattern.as_deref())
-        .bind(category.as_deref()).bind(category.as_deref())
-        .bind(if include_inactive {1_i64} else {0_i64})
-        .bind(if low_stock_only {1_i64} else {0_i64})
-        .bind(limit).bind(offset).fetch_all(operation.connection()).await?;
-    rows.into_iter().map(inventory_item_from_row).collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+        .bind(pattern.as_deref())
+        .bind(pattern.as_deref())
+        .bind(pattern.as_deref())
+        .bind(pattern.as_deref())
+        .bind(pattern.as_deref())
+        .bind(category.as_deref())
+        .bind(category.as_deref())
+        .bind(if include_inactive { 1_i64 } else { 0_i64 })
+        .bind(if low_stock_only { 1_i64 } else { 0_i64 })
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(operation.connection())
+        .await?;
+    rows.into_iter()
+        .map(inventory_item_from_row)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(AppError::from)
 }
 
 #[tauri::command]
 pub async fn create_inventory_item(
-    startup: State<'_, AppStartupState>, token: String, input: CreateInventoryItemInput,
+    startup: State<'_, AppStartupState>,
+    token: String,
+    input: CreateInventoryItemInput,
 ) -> Result<InventoryItemRecord, AppError> {
-    validate_inventory_fields(&input.sku, input.barcode.as_deref(), &input.name, &input.category,
-        input.brand.as_deref(), input.compatible_models.as_deref(), input.reorder_level,
-        input.cost_minor, input.sale_price_minor)?;
+    validate_inventory_fields(
+        &input.sku,
+        input.barcode.as_deref(),
+        &input.name,
+        &input.category,
+        input.brand.as_deref(),
+        input.compatible_models.as_deref(),
+        input.reorder_level,
+        input.cost_minor,
+        input.sale_price_minor,
+    )?;
     let token = Zeroizing::new(token);
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(operation.connection(), &token, "inventory.manage").await.map_err(AppError::from_auth)?;
+    let session =
+        auth_service::require_permission(operation.connection(), &token, "inventory.manage")
+            .await
+            .map_err(AppError::from_auth)?;
     let id = new_customer_id()?;
     let mut tx = operation.connection().begin().await?;
     sqlx::query("INSERT INTO inventory_items (id, sku, barcode, name, category, brand, compatible_models, reorder_level, cost_minor, sale_price_minor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -1061,9 +1113,23 @@ pub async fn create_inventory_item(
         .bind(input.compatible_models.as_deref().map(str::trim).filter(|v| !v.is_empty()))
         .bind(input.reorder_level).bind(input.cost_minor).bind(input.sale_price_minor)
         .execute(&mut *tx).await?;
-    auth_service::insert_audit(&mut tx, Some(&session.user.id), None, "inventory.item.create", "inventory_item", Some(&id), "success", None).await?;
-    let row = sqlx::query(&format!("SELECT {INVENTORY_ITEM_COLUMNS} FROM inventory_items WHERE id = ?"))
-        .bind(&id).fetch_one(&mut *tx).await?;
+    auth_service::insert_audit(
+        &mut tx,
+        Some(&session.user.id),
+        None,
+        "inventory.item.create",
+        "inventory_item",
+        Some(&id),
+        "success",
+        None,
+    )
+    .await?;
+    let row = sqlx::query(&format!(
+        "SELECT {INVENTORY_ITEM_COLUMNS} FROM inventory_items WHERE id = ?"
+    ))
+    .bind(&id)
+    .fetch_one(&mut *tx)
+    .await?;
     let item = inventory_item_from_row(row)?;
     tx.commit().await?;
     Ok(item)
@@ -1071,16 +1137,33 @@ pub async fn create_inventory_item(
 
 #[tauri::command]
 pub async fn update_inventory_item(
-    startup: State<'_, AppStartupState>, token: String, input: UpdateInventoryItemInput,
+    startup: State<'_, AppStartupState>,
+    token: String,
+    input: UpdateInventoryItemInput,
 ) -> Result<InventoryItemRecord, AppError> {
-    if input.item_id.len() != 36 || input.expected_version < 1 { return Err(AppError::invalid_input()); }
-    validate_inventory_fields(&input.sku, input.barcode.as_deref(), &input.name, &input.category,
-        input.brand.as_deref(), input.compatible_models.as_deref(), input.reorder_level,
-        input.cost_minor, input.sale_price_minor)?;
+    if input.item_id.len() != 36 || input.expected_version < 1 {
+        return Err(AppError::invalid_input());
+    }
+    validate_inventory_fields(
+        &input.sku,
+        input.barcode.as_deref(),
+        &input.name,
+        &input.category,
+        input.brand.as_deref(),
+        input.compatible_models.as_deref(),
+        input.reorder_level,
+        input.cost_minor,
+        input.sale_price_minor,
+    )?;
     let token = Zeroizing::new(token);
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(operation.connection(), &token, "inventory.manage").await.map_err(AppError::from_auth)?;
+    let session =
+        auth_service::require_permission(operation.connection(), &token, "inventory.manage")
+            .await
+            .map_err(AppError::from_auth)?;
     let mut tx = operation.connection().begin().await?;
     let result = sqlx::query("UPDATE inventory_items SET sku = ?, barcode = ?, name = ?, category = ?, brand = ?, compatible_models = ?, reorder_level = ?, cost_minor = ?, sale_price_minor = ?, updated_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), version = version + 1 WHERE id = ? AND version = ? AND is_active = 1")
         .bind(input.sku.trim()).bind(input.barcode.as_deref().map(str::trim).filter(|v| !v.is_empty()))
@@ -1089,10 +1172,27 @@ pub async fn update_inventory_item(
         .bind(input.compatible_models.as_deref().map(str::trim).filter(|v| !v.is_empty()))
         .bind(input.reorder_level).bind(input.cost_minor).bind(input.sale_price_minor)
         .bind(&input.item_id).bind(input.expected_version).execute(&mut *tx).await?;
-    if result.rows_affected() != 1 { tx.rollback().await?; return Err(AppError::invalid_input()); }
-    auth_service::insert_audit(&mut tx, Some(&session.user.id), None, "inventory.item.update", "inventory_item", Some(&input.item_id), "success", None).await?;
-    let row = sqlx::query(&format!("SELECT {INVENTORY_ITEM_COLUMNS} FROM inventory_items WHERE id = ?"))
-        .bind(&input.item_id).fetch_one(&mut *tx).await?;
+    if result.rows_affected() != 1 {
+        tx.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
+    auth_service::insert_audit(
+        &mut tx,
+        Some(&session.user.id),
+        None,
+        "inventory.item.update",
+        "inventory_item",
+        Some(&input.item_id),
+        "success",
+        None,
+    )
+    .await?;
+    let row = sqlx::query(&format!(
+        "SELECT {INVENTORY_ITEM_COLUMNS} FROM inventory_items WHERE id = ?"
+    ))
+    .bind(&input.item_id)
+    .fetch_one(&mut *tx)
+    .await?;
     let item = inventory_item_from_row(row)?;
     tx.commit().await?;
     Ok(item)
@@ -1100,21 +1200,52 @@ pub async fn update_inventory_item(
 
 #[tauri::command]
 pub async fn set_inventory_item_active(
-    startup: State<'_, AppStartupState>, token: String, item_id: String,
-    expected_version: i64, active: bool,
+    startup: State<'_, AppStartupState>,
+    token: String,
+    item_id: String,
+    expected_version: i64,
+    active: bool,
 ) -> Result<InventoryItemRecord, AppError> {
-    if item_id.len() != 36 || expected_version < 1 { return Err(AppError::invalid_input()); }
+    if item_id.len() != 36 || expected_version < 1 {
+        return Err(AppError::invalid_input());
+    }
     let token = Zeroizing::new(token);
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(operation.connection(), &token, "inventory.manage").await.map_err(AppError::from_auth)?;
+    let session =
+        auth_service::require_permission(operation.connection(), &token, "inventory.manage")
+            .await
+            .map_err(AppError::from_auth)?;
     let mut tx = operation.connection().begin().await?;
     let result = sqlx::query("UPDATE inventory_items SET is_active = ?, updated_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), version = version + 1 WHERE id = ? AND version = ?")
         .bind(if active {1_i64} else {0_i64}).bind(&item_id).bind(expected_version).execute(&mut *tx).await?;
-    if result.rows_affected() != 1 { tx.rollback().await?; return Err(AppError::invalid_input()); }
-    auth_service::insert_audit(&mut tx, Some(&session.user.id), None, if active {"inventory.item.activate"} else {"inventory.item.deactivate"}, "inventory_item", Some(&item_id), "success", None).await?;
-    let row = sqlx::query(&format!("SELECT {INVENTORY_ITEM_COLUMNS} FROM inventory_items WHERE id = ?"))
-        .bind(&item_id).fetch_one(&mut *tx).await?;
+    if result.rows_affected() != 1 {
+        tx.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
+    auth_service::insert_audit(
+        &mut tx,
+        Some(&session.user.id),
+        None,
+        if active {
+            "inventory.item.activate"
+        } else {
+            "inventory.item.deactivate"
+        },
+        "inventory_item",
+        Some(&item_id),
+        "success",
+        None,
+    )
+    .await?;
+    let row = sqlx::query(&format!(
+        "SELECT {INVENTORY_ITEM_COLUMNS} FROM inventory_items WHERE id = ?"
+    ))
+    .bind(&item_id)
+    .fetch_one(&mut *tx)
+    .await?;
     let item = inventory_item_from_row(row)?;
     tx.commit().await?;
     Ok(item)
@@ -1124,23 +1255,46 @@ pub async fn set_inventory_item_active(
 /// those must be posted by their eventual POS/repair transactions, not manually duplicated here.
 #[tauri::command]
 pub async fn record_inventory_movement(
-    startup: State<'_, AppStartupState>, token: String, input: RecordInventoryMovementInput,
+    startup: State<'_, AppStartupState>,
+    token: String,
+    input: RecordInventoryMovementInput,
 ) -> Result<InventoryMovementRecord, AppError> {
-    let allowed_type = matches!(input.movement_type.as_str(), "opening" | "purchase" | "return" | "adjustment");
-    let positive_type = matches!(input.movement_type.as_str(), "opening" | "purchase" | "return");
-    if input.inventory_item_id.len() != 36 || input.quantity_delta == 0
-        || !allowed_type || (positive_type && input.quantity_delta < 1)
+    let allowed_type = matches!(
+        input.movement_type.as_str(),
+        "opening" | "purchase" | "return" | "adjustment"
+    );
+    let positive_type = matches!(
+        input.movement_type.as_str(),
+        "opening" | "purchase" | "return"
+    );
+    if input.inventory_item_id.len() != 36
+        || input.quantity_delta == 0
+        || !allowed_type
+        || (positive_type && input.quantity_delta < 1)
         || input.unit_cost_minor.is_some_and(|v| v < 0)
         || input.note.as_deref().is_some_and(|v| v.len() > 1000)
-    { return Err(AppError::invalid_input()); }
+    {
+        return Err(AppError::invalid_input());
+    }
     let token = Zeroizing::new(token);
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(operation.connection(), &token, "inventory.manage").await.map_err(AppError::from_auth)?;
+    let session =
+        auth_service::require_permission(operation.connection(), &token, "inventory.manage")
+            .await
+            .map_err(AppError::from_auth)?;
     let mut tx = operation.connection().begin().await?;
-    let item_active: Option<i64> = sqlx::query_scalar("SELECT is_active FROM inventory_items WHERE id = ?")
-        .bind(&input.inventory_item_id).fetch_optional(&mut *tx).await?;
-    if item_active != Some(1) { tx.rollback().await?; return Err(AppError::invalid_input()); }
+    let item_active: Option<i64> =
+        sqlx::query_scalar("SELECT is_active FROM inventory_items WHERE id = ?")
+            .bind(&input.inventory_item_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if item_active != Some(1) {
+        tx.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
     let movement_id = new_customer_id()?;
     // The schema trigger projects the delta onto quantity_on_hand. Its CHECK constraint
     // rejects any movement that would make stock negative, including concurrent requests.
@@ -1149,14 +1303,28 @@ pub async fn record_inventory_movement(
         .bind(&input.movement_type).bind(input.unit_cost_minor)
         .bind(input.note.as_deref().map(str::trim).filter(|v| !v.is_empty()))
         .bind(&session.user.id).execute(&mut *tx).await?;
-    auth_service::insert_audit(&mut tx, Some(&session.user.id), None, "inventory.movement.create", "inventory_item", Some(&input.inventory_item_id), "success", None).await?;
+    auth_service::insert_audit(
+        &mut tx,
+        Some(&session.user.id),
+        None,
+        "inventory.movement.create",
+        "inventory_item",
+        Some(&input.inventory_item_id),
+        "success",
+        None,
+    )
+    .await?;
     let row = sqlx::query("SELECT id, inventory_item_id, quantity_delta, movement_type, reference_type, reference_id, unit_cost_minor, note, created_at_utc FROM inventory_movements WHERE id = ?")
         .bind(&movement_id).fetch_one(&mut *tx).await?;
     let movement = InventoryMovementRecord {
-        id: row.try_get("id")?, inventory_item_id: row.try_get("inventory_item_id")?,
-        quantity_delta: row.try_get("quantity_delta")?, movement_type: row.try_get("movement_type")?,
-        reference_type: row.try_get("reference_type")?, reference_id: row.try_get("reference_id")?,
-        unit_cost_minor: row.try_get("unit_cost_minor")?, note: row.try_get("note")?,
+        id: row.try_get("id")?,
+        inventory_item_id: row.try_get("inventory_item_id")?,
+        quantity_delta: row.try_get("quantity_delta")?,
+        movement_type: row.try_get("movement_type")?,
+        reference_type: row.try_get("reference_type")?,
+        reference_id: row.try_get("reference_id")?,
+        unit_cost_minor: row.try_get("unit_cost_minor")?,
+        note: row.try_get("note")?,
         created_at_utc: row.try_get("created_at_utc")?,
     };
     tx.commit().await?;
@@ -1165,22 +1333,41 @@ pub async fn record_inventory_movement(
 
 #[tauri::command]
 pub async fn list_inventory_movements(
-    startup: State<'_, AppStartupState>, token: String, item_id: String, limit: i64, offset: i64,
+    startup: State<'_, AppStartupState>,
+    token: String,
+    item_id: String,
+    limit: i64,
+    offset: i64,
 ) -> Result<Vec<InventoryMovementRecord>, AppError> {
     let token = Zeroizing::new(token);
-    if item_id.len() != 36 || !(1..=100).contains(&limit) || offset < 0 { return Err(AppError::invalid_input()); }
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    if item_id.len() != 36 || !(1..=100).contains(&limit) || offset < 0 {
+        return Err(AppError::invalid_input());
+    }
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    auth_service::require_permission(operation.connection(), &token, "inventory.read").await.map_err(AppError::from_auth)?;
+    auth_service::require_permission(operation.connection(), &token, "inventory.read")
+        .await
+        .map_err(AppError::from_auth)?;
     let rows = sqlx::query("SELECT id, inventory_item_id, quantity_delta, movement_type, reference_type, reference_id, unit_cost_minor, note, created_at_utc FROM inventory_movements WHERE inventory_item_id = ? ORDER BY created_at_utc DESC, id DESC LIMIT ? OFFSET ?")
         .bind(item_id).bind(limit).bind(offset).fetch_all(operation.connection()).await?;
-    rows.into_iter().map(|row| Ok(InventoryMovementRecord {
-        id: row.try_get("id")?, inventory_item_id: row.try_get("inventory_item_id")?,
-        quantity_delta: row.try_get("quantity_delta")?, movement_type: row.try_get("movement_type")?,
-        reference_type: row.try_get("reference_type")?, reference_id: row.try_get("reference_id")?,
-        unit_cost_minor: row.try_get("unit_cost_minor")?, note: row.try_get("note")?,
-        created_at_utc: row.try_get("created_at_utc")?,
-    })).collect::<Result<Vec<_>, sqlx::Error>>().map_err(AppError::from)
+    rows.into_iter()
+        .map(|row| {
+            Ok(InventoryMovementRecord {
+                id: row.try_get("id")?,
+                inventory_item_id: row.try_get("inventory_item_id")?,
+                quantity_delta: row.try_get("quantity_delta")?,
+                movement_type: row.try_get("movement_type")?,
+                reference_type: row.try_get("reference_type")?,
+                reference_id: row.try_get("reference_id")?,
+                unit_cost_minor: row.try_get("unit_cost_minor")?,
+                note: row.try_get("note")?,
+                created_at_utc: row.try_get("created_at_utc")?,
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()
+        .map_err(AppError::from)
 }
 
 #[cfg(test)]
@@ -2198,7 +2385,6 @@ pub async fn transition_repair_status(
     Ok(repair)
 }
 
-
 #[cfg(test)]
 mod inventory_command_tests {
     use super::*;
@@ -2209,90 +2395,236 @@ mod inventory_command_tests {
     static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
     fn run<F>(future: F)
-    where F: std::future::Future<Output = ()> + Send + 'static {
-        tokio::runtime::Builder::new_multi_thread().enable_all().build()
-            .expect("test runtime should initialize").block_on(future);
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime should initialize")
+            .block_on(future);
     }
 
     #[test]
     fn inventory_commands_preserve_ledger_and_reject_negative_stock() {
         run(async {
-            let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:")
-                .await.expect("isolated in-memory database should open");
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .expect("isolated in-memory database should open");
             MIGRATOR.run(&pool).await.expect("migrations should apply");
             let database = DatabaseState::from_test_pool(pool);
             let app = tauri::test::mock_app();
             assert!(app.manage(AppStartupState::ready(database)));
             let startup = app.state::<AppStartupState>();
             let session = bootstrap_super_admin(
-                startup.clone(), "inventory-test-admin".to_owned(), "Inventory Test Admin".to_owned(),
-                "test-only-password-with-sufficient-length".to_owned(), None,
-            ).await.expect("test super admin should be created");
+                startup.clone(),
+                "inventory-test-admin".to_owned(),
+                "Inventory Test Admin".to_owned(),
+                "test-only-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("test super admin should be created");
 
-            let item = create_inventory_item(startup.clone(), session.token.clone(), CreateInventoryItemInput {
-                sku:"ACC-001".to_owned(), barcode:Some("123456789012".to_owned()),
-                name:"USB-C Cable".to_owned(), category:"Cables".to_owned(), brand:Some("Test".to_owned()),
-                compatible_models:None, reorder_level:2, cost_minor:15000, sale_price_minor:25000,
-            }).await.expect("valid inventory item should be created");
+            let item = create_inventory_item(
+                startup.clone(),
+                session.token.clone(),
+                CreateInventoryItemInput {
+                    sku: "ACC-001".to_owned(),
+                    barcode: Some("123456789012".to_owned()),
+                    name: "USB-C Cable".to_owned(),
+                    category: "Cables".to_owned(),
+                    brand: Some("Test".to_owned()),
+                    compatible_models: None,
+                    reorder_level: 2,
+                    cost_minor: 15000,
+                    sale_price_minor: 25000,
+                },
+            )
+            .await
+            .expect("valid inventory item should be created");
             assert_eq!(item.quantity_on_hand, 0);
             assert_eq!(item.version, 1);
 
-            let opened = record_inventory_movement(startup.clone(), session.token.clone(), RecordInventoryMovementInput {
-                inventory_item_id:item.id.clone(), quantity_delta:5, movement_type:"opening".to_owned(),
-                unit_cost_minor:Some(15000), note:Some("Initial count".to_owned()),
-            }).await.expect("opening stock should be posted");
+            let opened = record_inventory_movement(
+                startup.clone(),
+                session.token.clone(),
+                RecordInventoryMovementInput {
+                    inventory_item_id: item.id.clone(),
+                    quantity_delta: 5,
+                    movement_type: "opening".to_owned(),
+                    unit_cost_minor: Some(15000),
+                    note: Some("Initial count".to_owned()),
+                },
+            )
+            .await
+            .expect("opening stock should be posted");
             assert_eq!(opened.quantity_delta, 5);
 
-            let updated = update_inventory_item(startup.clone(), session.token.clone(), UpdateInventoryItemInput {
-                item_id:item.id.clone(), expected_version:2, sku:"ACC-001".to_owned(), barcode:Some("123456789012".to_owned()),
-                name:"USB-C Cable 1m".to_owned(), category:"Cables".to_owned(), brand:Some("Test".to_owned()),
-                compatible_models:None, reorder_level:3, cost_minor:15000, sale_price_minor:27000,
-            }).await.expect("version-matched item update should succeed");
+            let updated = update_inventory_item(
+                startup.clone(),
+                session.token.clone(),
+                UpdateInventoryItemInput {
+                    item_id: item.id.clone(),
+                    expected_version: 2,
+                    sku: "ACC-001".to_owned(),
+                    barcode: Some("123456789012".to_owned()),
+                    name: "USB-C Cable 1m".to_owned(),
+                    category: "Cables".to_owned(),
+                    brand: Some("Test".to_owned()),
+                    compatible_models: None,
+                    reorder_level: 3,
+                    cost_minor: 15000,
+                    sale_price_minor: 27000,
+                },
+            )
+            .await
+            .expect("version-matched item update should succeed");
             assert_eq!(updated.version, 3);
             assert_eq!(updated.name, "USB-C Cable 1m");
 
-            let movements = list_inventory_movements(startup.clone(), session.token.clone(), item.id.clone(), 50, 0)
-                .await.expect("movement history should be readable");
+            let movements = list_inventory_movements(
+                startup.clone(),
+                session.token.clone(),
+                item.id.clone(),
+                50,
+                0,
+            )
+            .await
+            .expect("movement history should be readable");
             assert_eq!(movements.len(), 1);
 
-            let listed = list_inventory_items(startup.clone(), session.token.clone(), Some("USB-C".to_owned()),
-                None, false, false, 50, 0).await.expect("inventory search should work");
+            let listed = list_inventory_items(
+                startup.clone(),
+                session.token.clone(),
+                Some("USB-C".to_owned()),
+                None,
+                false,
+                false,
+                50,
+                0,
+            )
+            .await
+            .expect("inventory search should work");
             assert_eq!(listed.len(), 1);
             assert_eq!(listed[0].quantity_on_hand, 5);
 
-            let invalid_decrease = record_inventory_movement(startup.clone(), session.token.clone(), RecordInventoryMovementInput {
-                inventory_item_id:item.id.clone(), quantity_delta:-6, movement_type:"adjustment".to_owned(),
-                unit_cost_minor:None, note:Some("Should be rejected".to_owned()),
-            }).await.expect_err("negative stock must be rejected by the database constraint");
+            let invalid_decrease = record_inventory_movement(
+                startup.clone(),
+                session.token.clone(),
+                RecordInventoryMovementInput {
+                    inventory_item_id: item.id.clone(),
+                    quantity_delta: -6,
+                    movement_type: "adjustment".to_owned(),
+                    unit_cost_minor: None,
+                    note: Some("Should be rejected".to_owned()),
+                },
+            )
+            .await
+            .expect_err("negative stock must be rejected by the database constraint");
             assert_eq!(invalid_decrease.code, AppErrorCode::DatabaseUnavailable);
 
-            let current = list_inventory_items(startup.clone(), session.token.clone(), None, None, false, false, 50, 0)
-                .await.expect("inventory remains readable");
-            assert_eq!(current[0].quantity_on_hand, 5, "failed movement must not change stock");
-            assert_eq!(list_inventory_movements(startup.clone(), session.token.clone(), item.id.clone(), 50, 0)
-                .await.expect("ledger remains readable").len(), 1, "failed movement must not append a ledger row");
+            let current = list_inventory_items(
+                startup.clone(),
+                session.token.clone(),
+                None,
+                None,
+                false,
+                false,
+                50,
+                0,
+            )
+            .await
+            .expect("inventory remains readable");
+            assert_eq!(
+                current[0].quantity_on_hand, 5,
+                "failed movement must not change stock"
+            );
+            assert_eq!(
+                list_inventory_movements(
+                    startup.clone(),
+                    session.token.clone(),
+                    item.id.clone(),
+                    50,
+                    0
+                )
+                .await
+                .expect("ledger remains readable")
+                .len(),
+                1,
+                "failed movement must not append a ledger row"
+            );
 
-            set_inventory_item_active(startup.clone(), session.token.clone(), item.id.clone(), updated.version, false)
-                .await.expect("item should be deactivated");
-            let active_only = list_inventory_items(startup.clone(), session.token.clone(), None, None, false, false, 50, 0)
-                .await.expect("active inventory should be readable");
+            set_inventory_item_active(
+                startup.clone(),
+                session.token.clone(),
+                item.id.clone(),
+                updated.version,
+                false,
+            )
+            .await
+            .expect("item should be deactivated");
+            let active_only = list_inventory_items(
+                startup.clone(),
+                session.token.clone(),
+                None,
+                None,
+                false,
+                false,
+                50,
+                0,
+            )
+            .await
+            .expect("active inventory should be readable");
             assert!(active_only.is_empty());
-            let with_inactive = list_inventory_items(startup.clone(), session.token.clone(), None, None, false, true, 50, 0)
-                .await.expect("inactive inventory should be optionally visible");
+            let with_inactive = list_inventory_items(
+                startup.clone(),
+                session.token.clone(),
+                None,
+                None,
+                false,
+                true,
+                50,
+                0,
+            )
+            .await
+            .expect("inactive inventory should be optionally visible");
             assert_eq!(with_inactive.len(), 1);
 
             let audit_count: i64 = {
-                let database = startup.database().expect("test database should remain ready");
-                let mut operation = database.acquire_operation().await.expect("test database should be available");
+                let database = startup
+                    .database()
+                    .expect("test database should remain ready");
+                let mut operation = database
+                    .acquire_operation()
+                    .await
+                    .expect("test database should be available");
                 sqlx::query_scalar("SELECT COUNT(*) FROM audit_events WHERE entity_type = 'inventory_item' AND entity_id = ?")
                     .bind(&item.id).fetch_one(operation.connection()).await.expect("audit events should be queryable")
             };
-            assert_eq!(audit_count, 4, "create, movement, update and deactivate must each be audited");
+            assert_eq!(
+                audit_count, 4,
+                "create, movement, update and deactivate must each be audited"
+            );
 
-            let denied = list_inventory_items(startup.clone(), "invalid-session".to_owned(), None, None, false, false, 10, 0)
-                .await.expect_err("inventory reads must require a valid session");
+            let denied = list_inventory_items(
+                startup.clone(),
+                "invalid-session".to_owned(),
+                None,
+                None,
+                false,
+                false,
+                10,
+                0,
+            )
+            .await
+            .expect_err("inventory reads must require a valid session");
             assert_eq!(denied.code, AppErrorCode::InvalidSession);
-            if let Some(database) = startup.database() { database.shutdown().await; }
+            if let Some(database) = startup.database() {
+                database.shutdown().await;
+            }
         });
     }
 }
