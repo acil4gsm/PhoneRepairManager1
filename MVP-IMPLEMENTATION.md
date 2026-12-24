@@ -13,16 +13,18 @@ Deliver a genuinely usable Windows 10/11 x64 standalone MVP for a small or mediu
 3. Customer records.
 4. Device records linked to customers.
 5. Repair orders with status transitions and searchable job numbers.
-6. Basic inventory items and quantity adjustments.
-7. Dashboard figures derived from persisted records.
-8. Arabic, English and French UI, including RTL for Arabic.
-9. Isolated tests and a Windows NSIS preview build.
+6. Inventory catalog, immutable stock ledger, opening balances, purchases, returns and adjustments.
+7. Supplier records, editable purchase-order drafts, order placement, partial/full goods receipts, supplier returns and immutable posted documents.
+8. Dashboard figures derived from persisted records.
+9. Arabic, English and French UI, including RTL for Arabic.
+10. Isolated migration and workflow tests and a Windows x64 build.
 
 ## Implementation constraints
 
 - All authorization decisions are enforced in Rust; frontend visibility is not a security boundary.
 - Passwords and raw session tokens are never persisted or logged.
 - Money is represented as integer DZD minor units; no floating-point monetary storage.
+- Purchase receipt posting and supplier return posting atomically update stock movements, on-hand balances, source documents and audit events. Posted source documents cannot be rewritten; duplicate source movements are rejected.
 - Every business write is transactional and validated server-side.
 - The current encrypted user database, its keyring entry, backups and customer data must not be opened, migrated, replaced or otherwise touched during implementation or CI.
 - Migration tests use disposable in-memory or temporary databases only.
