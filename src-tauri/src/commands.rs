@@ -142,7 +142,6 @@ pub async fn get_current_session(
         .map_err(AppError::from_auth)
 }
 
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CustomerRecord {
     pub id: String,
