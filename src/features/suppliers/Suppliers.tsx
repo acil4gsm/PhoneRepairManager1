@@ -221,7 +221,7 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
       setReceipts(previous => [posted, ...previous.filter(row => row.id !== posted.id)])
       setEditingReceipt(null)
       setReceiptNumber('')
-      setSelectedOrder(await invoke<PurchaseOrder>('list_purchase_orders', { token, status: null, limit: 100, offset: 0 }).then(rows => rows.find(row => row.id === selectedOrder.id) ?? selectedOrder))
+      setSelectedOrder(await invoke<PurchaseOrder[]>('list_purchase_orders', { token, status: null, limit: 100, offset: 0 }).then(rows => rows.find(row => row.id === selectedOrder.id) ?? selectedOrder))
       await refresh()
     } catch { setError(t('purchasing.error')) }
     finally { setBusy(false) }
