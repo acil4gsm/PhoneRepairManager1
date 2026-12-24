@@ -288,9 +288,8 @@ fn inventory_movements_are_append_only_and_money_uses_integer_minor_units() {
     });
 }
 
-
 #[test]
-fn customer_crud_versioning_archival_pagination_and_audit_are_transactional() {
+fn customer_versioning_archival_and_audit_are_transactional() {
     run(async {
         let pool = migrated_pool().await;
         let customer_id = "00000000-0000-4000-8000-000000000710";
