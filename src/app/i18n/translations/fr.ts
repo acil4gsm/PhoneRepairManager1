@@ -245,6 +245,10 @@ const fr: Record<keyof typeof en, string> = {
   'purchasing.statusReceived': 'Entièrement reçu',
   'purchasing.statusCancelled': 'Annulé',
   'purchasing.statusPosted': 'Validé',
+  'purchasing.supplierReturns': 'Retours fournisseurs',
+  'purchasing.returnNumber': 'Numéro de retour fournisseur',
+  'purchasing.postReturn': 'Valider le retour',
+  'purchasing.noReturns': 'Aucun retour fournisseur pour le moment.',
 }
 
 export default fr
