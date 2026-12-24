@@ -2998,3 +2998,74 @@ pub async fn reset_employee_password(
     transaction.commit().await?;
     Ok(())
 }
+
+
+#[tauri::command]
+pub async fn set_employee_roles(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    employee_id: String,
+    role_codes: Vec<String>,
+    expected_version: i64,
+) -> Result<(), AppError> {
+    let token = Zeroizing::new(token);
+    if employee_id.len() != 36 || expected_version < 1
+        || role_codes.is_empty() || role_codes.len() > 7
+    {
+        return Err(AppError::invalid_input());
+    }
+    let mut unique = std::collections::HashSet::with_capacity(role_codes.len());
+    if role_codes.iter().any(|code| {
+        code.is_empty() || code.len() > 64
+            || !code.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            || !unique.insert(code.as_str())
+    }) {
+        return Err(AppError::invalid_input());
+    }
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let actor = auth_service::require_permission(operation.connection(), &token, "roles.manage")
+        .await.map_err(AppError::from_auth)?;
+    if role_codes.iter().any(|code| code == "administrator") && !actor.user.is_super_admin {
+        return Err(AppError::invalid_input());
+    }
+    let mut transaction = operation.connection().begin().await?;
+    let target_is_super_admin: Option<i64> = sqlx::query_scalar(
+        "SELECT is_super_admin FROM users WHERE id=? AND archived_at_utc IS NULL",
+    ).bind(&employee_id).fetch_optional(&mut *transaction).await?;
+    if target_is_super_admin != Some(0) {
+        transaction.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
+    let updated = sqlx::query(
+        "UPDATE users SET version=version+1, updated_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND version=? AND is_super_admin=0 AND archived_at_utc IS NULL",
+    ).bind(&employee_id).bind(expected_version).execute(&mut *transaction).await?;
+    if updated.rows_affected() != 1 {
+        transaction.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
+    let mut role_ids = Vec::with_capacity(role_codes.len());
+    for code in &role_codes {
+        let role_id: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM roles WHERE code=? AND is_active=1",
+        ).bind(code).fetch_optional(&mut *transaction).await?;
+        let Some(role_id) = role_id else {
+            transaction.rollback().await?;
+            return Err(AppError::invalid_input());
+        };
+        role_ids.push(role_id);
+    }
+    sqlx::query("DELETE FROM user_roles WHERE user_id=?")
+        .bind(&employee_id).execute(&mut *transaction).await?;
+    for role_id in role_ids {
+        sqlx::query("INSERT INTO user_roles (user_id, role_id, granted_by) VALUES (?, ?, ?)")
+            .bind(&employee_id).bind(role_id).bind(&actor.user.id)
+            .execute(&mut *transaction).await?;
+    }
+    auth_service::insert_audit(
+        &mut transaction, Some(&actor.user.id), None, "users.employee.roles_update",
+        "user", Some(&employee_id), "success", None,
+    ).await?;
+    transaction.commit().await?;
+    Ok(())
+}
