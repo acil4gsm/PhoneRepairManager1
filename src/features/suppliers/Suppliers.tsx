@@ -203,7 +203,7 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
     setBusy(true); setError(null)
     try {
       const draft = await invoke<SupplierReturn>('create_supplier_return', { token, input: { return_number: returnNumber.trim(), supplier_id: returnSupplierId, notes: null, lines: [{ inventory_item_id: returnItemId, returned_quantity: quantity, unit_cost_minor: unitCost }] } })
-      const posted = await invoke<SupplierReturn>('post_supplier_return', { token, returnId: draft.id, expectedVersion: 1 })
+      const posted = await invoke<SupplierReturn>('post_supplier_return', { token, returnId: draft.id, expectedVersion: draft.version })
       setSupplierReturns(rows => [posted, ...rows])
       setReturnNumber(''); setReturnItemId(''); setReturnQuantity('1'); setReturnCost('')
       await refresh()
