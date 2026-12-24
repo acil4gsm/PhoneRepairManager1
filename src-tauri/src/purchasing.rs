@@ -605,6 +605,22 @@ mod purchasing_command_tests {
             )
             .await
             .expect("supplier should be created");
+            let supplier = update_supplier(
+                startup.clone(),
+                session.token.clone(),
+                UpdateSupplierInput {
+                    supplier_id: supplier.id.clone(),
+                    expected_version: supplier.version,
+                    supplier_code: "SUP-TEST-EDIT".to_owned(),
+                    name: "Test Supplier Updated".to_owned(),
+                    phone: None,
+                    email: None,
+                    address: None,
+                    notes: None,
+                },
+            )
+            .await
+            .expect("supplier draft details should be editable");
             let item = create_inventory_item(
                 startup.clone(),
                 session.token.clone(),
@@ -639,6 +655,24 @@ mod purchasing_command_tests {
             )
             .await
             .expect("draft purchase order should be created");
+            let order = update_purchase_order(
+                startup.clone(),
+                session.token.clone(),
+                UpdatePurchaseOrderInput {
+                    purchase_order_id: order.id.clone(),
+                    expected_version: order.version,
+                    po_number: "PO-TEST-1-EDIT".to_owned(),
+                    supplier_id: supplier.id.clone(),
+                    notes: Some("Edited draft".to_owned()),
+                    lines: order.lines.iter().map(|line| PurchaseOrderLineInput {
+                        inventory_item_id: line.inventory_item_id.clone(),
+                        ordered_quantity: line.ordered_quantity,
+                        unit_cost_minor: line.unit_cost_minor,
+                    }).collect(),
+                },
+            )
+            .await
+            .expect("draft purchase order should be editable");
             let order = place_purchase_order(
                 startup.clone(),
                 session.token.clone(),
@@ -664,6 +698,22 @@ mod purchasing_command_tests {
             )
             .await
             .expect("partial receipt draft should be created");
+            let first_draft = update_purchase_receipt(
+                startup.clone(),
+                session.token.clone(),
+                UpdatePurchaseReceiptInput {
+                    receipt_id: first_draft.id.clone(),
+                    expected_version: first_draft.version,
+                    notes: Some("Checked against delivery".to_owned()),
+                    lines: first_draft.lines.iter().map(|line| PurchaseReceiptLineInput {
+                        purchase_order_line_id: line.purchase_order_line_id.clone(),
+                        received_quantity: line.received_quantity,
+                        unit_cost_minor: line.unit_cost_minor,
+                    }).collect(),
+                },
+            )
+            .await
+            .expect("draft receipt should be editable");
             let first_posted = post_purchase_receipt(
                 startup.clone(),
                 session.token.clone(),
