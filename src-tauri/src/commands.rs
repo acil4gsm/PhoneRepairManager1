@@ -2902,7 +2902,7 @@ pub async fn create_employee(
       .bind(display_name).bind(password_hash).execute(&mut *transaction).await;
     if let Err(error) = insert {
         transaction.rollback().await?;
-        return if matches!(error, sqlx::Error::Database(ref db) if db.is_unique_violation()) {
+        return if matches!(&error, sqlx::Error::Database(db) if db.is_unique_violation()) {
             Err(AppError::invalid_input())
         } else {
             Err(AppError::from(error))
