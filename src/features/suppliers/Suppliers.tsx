@@ -26,6 +26,7 @@ interface PurchaseReceipt {
   id: string; receipt_number: string; purchase_order_id: string; status: string
   received_at_utc: string | null; notes: string | null; version: number; lines: ReceiptLine[]
 }
+interface SupplierReturn { id: string; return_number: string; supplier_name: string; status: string; lines: { sku_snapshot: string; returned_quantity: number }[] }
 interface Props {
   token: string | null; canRead: boolean; canManage: boolean; language: Language
   theme: ThemeConfig; colors: ThemeColors; t: (key: TranslationKey) => string
@@ -37,6 +38,12 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
   const [items, setItems] = useState<InventoryItem[]>([])
   const [orders, setOrders] = useState<PurchaseOrder[]>([])
   const [receipts, setReceipts] = useState<PurchaseReceipt[]>([])
+  const [supplierReturns, setSupplierReturns] = useState<SupplierReturn[]>([])
+  const [returnNumber, setReturnNumber] = useState('')
+  const [returnSupplierId, setReturnSupplierId] = useState('')
+  const [returnItemId, setReturnItemId] = useState('')
+  const [returnQuantity, setReturnQuantity] = useState('1')
+  const [returnCost, setReturnCost] = useState('')
   const [selectedOrder, setSelectedOrder] = useState<PurchaseOrder | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -56,14 +63,16 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
     if (!token || !canRead || !isTauri()) return
     setError(null)
     try {
-      const [supplierRows, itemRows, orderRows] = await Promise.all([
+      const [supplierRows, itemRows, orderRows, returnRows] = await Promise.all([
         invoke<Supplier[]>('list_suppliers', { token, search: null, includeInactive: false, limit: 100, offset: 0 }),
         invoke<InventoryItem[]>('list_inventory_items', { token, search: null, category: null, lowStockOnly: false, includeInactive: false, limit: 100, offset: 0 }),
         invoke<PurchaseOrder[]>('list_purchase_orders', { token, status: null, limit: 100, offset: 0 }),
+        invoke<SupplierReturn[]>('list_supplier_returns', { token, supplierId: null, limit: 100, offset: 0 }),
       ])
       setSuppliers(supplierRows)
       setItems(itemRows)
       setOrders(orderRows)
+      setSupplierReturns(returnRows)
     } catch {
       setError(t('purchasing.error'))
     }
@@ -185,6 +194,21 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
     finally { setBusy(false) }
   }
 
+  async function createReturn(event: FormEvent) {
+    event.preventDefault()
+    if (!token || !canManage || !returnNumber.trim() || !returnSupplierId || !returnItemId) return
+    const quantity = Number(returnQuantity)
+    const unitCost = parseMinorUnits(returnCost)
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || unitCost === null) { setError(t('purchasing.invalidInput')); return }
+    setBusy(true); setError(null)
+    try {
+      const draft = await invoke<SupplierReturn>('create_supplier_return', { token, input: { return_number: returnNumber.trim(), supplier_id: returnSupplierId, notes: null, lines: [{ inventory_item_id: returnItemId, returned_quantity: quantity, unit_cost_minor: unitCost }] } })
+      const posted = await invoke<SupplierReturn>('post_supplier_return', { token, returnId: draft.id, expectedVersion: 1 })
+      setSupplierReturns(rows => [posted, ...rows])
+      setReturnNumber(''); setReturnItemId(''); setReturnQuantity('1'); setReturnCost('')
+      await refresh()
+    } catch { setError(t('purchasing.error')) } finally { setBusy(false) }
+  }
   const statusLabel = (status: string) => t(({
     draft: 'purchasing.statusDraft', ordered: 'purchasing.statusOrdered',
     partially_received: 'purchasing.statusPartial', received: 'purchasing.statusReceived',
@@ -247,6 +271,17 @@ export default function Suppliers({ token, canRead, canManage, language, theme, 
         </section>
       </div>
 
+      <section className="rounded-2xl border p-4 sm:p-5" style={{ background: colors.surface, borderColor: colors.border }}>
+        <h3 className="mb-4 font-bold">{t('purchasing.supplierReturns')}</h3>
+        {canManage && <form onSubmit={createReturn} className="mb-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+          <input required maxLength={40} value={returnNumber} onChange={e => setReturnNumber(e.target.value)} placeholder={t('purchasing.returnNumber')} className="rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }} />
+          <select required value={returnSupplierId} onChange={e => setReturnSupplierId(e.target.value)} className="rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }}><option value="">{t('purchasing.selectSupplier')}</option>{suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+          <select required value={returnItemId} onChange={e => setReturnItemId(e.target.value)} className="rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }}><option value="">{t('purchasing.selectItem')}</option>{items.map(item => <option key={item.id} value={item.id}>{item.sku} — {item.name} ({item.quantity_on_hand})</option>)}</select>
+          <input required type="number" min="1" step="1" value={returnQuantity} onChange={e => setReturnQuantity(e.target.value)} aria-label={t('purchasing.quantity')} className="rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }} />
+          <div className="flex gap-2"><input required inputMode="decimal" value={returnCost} onChange={e => setReturnCost(e.target.value)} placeholder={t('purchasing.unitCost')} className="min-w-0 flex-1 rounded-xl border bg-transparent px-3 py-2 text-sm" style={{ borderColor: colors.border }} /><button disabled={busy} className="rounded-xl px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" style={{ background: theme.primary }}>{t('purchasing.postReturn')}</button></div>
+        </form>}
+        {supplierReturns.length === 0 ? <p className="text-sm" style={{ color: colors.muted }}>{t('purchasing.noReturns')}</p> : <div className="space-y-2">{supplierReturns.map(row => <div key={row.id} className="flex flex-wrap justify-between gap-2 rounded-xl border p-3 text-sm" style={{ borderColor: colors.border }}><span>{row.return_number} · {row.supplier_name} · {row.lines.map(line => line.sku_snapshot + ' × ' + line.returned_quantity).join(', ')}</span><span>{statusLabel(row.status)}</span></div>)}</div>}
+      </section>
       <section className="rounded-2xl border p-4 sm:p-5" style={{ background: colors.surface, borderColor: colors.border }}>
         <h3 className="mb-4 font-bold">{t('purchasing.orders')}</h3>
         {orders.length === 0 && <p className="py-4 text-sm" style={{ color: colors.muted }}>{t('purchasing.noOrders')}</p>}
