@@ -11,7 +11,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
-use crate::{backup, database::AppStartupState};
+use crate::{backup, startup::AppStartupState};
 
 const BACKUP_FOLDER: &str = "Backups/Automatic";
 const CONFIG_FILE: &str = "backup-automation.json";
@@ -88,6 +88,34 @@ fn local_now() -> Option<LocalDateTime> {
     None
 }
 
+fn replace_config_file(source: &Path, destination: &Path) -> Result<(), io::Error> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let source_wide: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+        let destination_wide: Vec<u16> = destination.as_os_str().encode_wide().chain(Some(0)).collect();
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn MoveFileExW(existing: *const u16, new_name: *const u16, flags: u32) -> i32;
+        }
+        const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+        const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+        // Both paths are NUL-terminated UTF-16 buffers owned for this call.
+        let result = unsafe {
+            MoveFileExW(source_wide.as_ptr(), destination_wide.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+        };
+        if result == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(source, destination)
+    }
+}
+
 fn config_path(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(CONFIG_FILE)
 }
@@ -113,7 +141,7 @@ fn save_config(app_data_dir: &Path, config: &AutomationConfig) -> Result<(), io:
         file.write_all(&bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temporary, config_path(app_data_dir))?;
+        replace_config_file(&temporary, &config_path(app_data_dir))?;
         Ok(())
     })();
     if result.is_err() {
@@ -229,16 +257,15 @@ fn retention_plan(names: &[String]) -> BTreeSet<String> {
         weekly.entry(week_start).or_insert_with(|| (name.clone(), *ordinal));
     }
     let weekly_values: Vec<(String, i64)> = weekly.into_values().rev().collect();
-    for (name, _) in weekly_values.iter().rev().take(8) {
+    for (name, _) in weekly_values.iter().take(8) {
         keep.insert(name.clone());
     }
-    let monthly_cutoff = weekly_values.iter().rev().take(8).last()
+    let monthly_cutoff = weekly_values.iter().take(8).last()
         .map(|item| item.1).unwrap_or(daily_cutoff);
 
     let mut monthly = BTreeMap::<i32, String>::new();
-    for (name, ordinal, year, month) in dated.iter().filter(|item| item.1 < monthly_cutoff) {
+    for (name, _, year, month) in dated.iter().filter(|item| item.1 < monthly_cutoff) {
         monthly.entry(*year * 12 + *month as i32).or_insert_with(|| name.clone());
-        let _ = ordinal;
     }
     for name in monthly.into_values().rev().take(12) {
         keep.insert(name);
@@ -308,8 +335,7 @@ fn copy_archive_atomically(source: &Path, destination: &Path) -> Result<(), io::
         io::copy(&mut input, &mut output)?;
         output.sync_all()?;
         drop(output);
-        fs::hard_link(&temporary, destination)?;
-        fs::remove_file(&temporary)?;
+        fs::rename(&temporary, destination)?;
         Ok(())
     })();
     if result.is_err() {
@@ -329,7 +355,7 @@ fn mirror_pending(internal: &Path, external: &Path) -> Result<(), io::Error> {
     apply_retention(external)
 }
 
-fn run_daily_backup(
+async fn run_daily_backup(
     app_handle: &tauri::AppHandle,
     app_data_dir: &Path,
     now: LocalDateTime,
@@ -341,13 +367,13 @@ fn run_daily_backup(
     let startup = app_handle.state::<AppStartupState>();
     let database = startup.database().ok_or_else(|| "database unavailable".to_owned())?;
     if !archive.exists() {
-        let mut operation = tauri::async_runtime::block_on(database.acquire_maintenance_operation())
+        let mut operation = database.acquire_maintenance_operation().await
             .map_err(|error| error.to_string())?;
-        tauri::async_runtime::block_on(backup::create_automatic_backup(
+        backup::create_automatic_backup(
             operation.connection(),
             database.database_path(),
             &archive,
-        )).map_err(|error| error.to_string())?;
+        ).await.map_err(|error| error.to_string())?;
     }
 
     if let Some(external) = load_config(app_data_dir)
@@ -372,7 +398,7 @@ pub(crate) fn start(app_handle: tauri::AppHandle, app_data_dir: PathBuf) {
                         .and_then(|database| crate::key_manager::load_automatic_backup_master(database.database_path()).ok().flatten())
                         .is_some();
                     if configured {
-                        if let Err(error) = run_daily_backup(&app_handle, &app_data_dir, now) {
+                        if let Err(error) = run_daily_backup(&app_handle, &app_data_dir, now).await {
                             log::error!("scheduled automatic backup failed and will be retried: {error}");
                         }
                     }
