@@ -1071,3 +1071,72 @@ pub async fn cancel_supplier_return(
     tx.commit().await?;
     Ok(record)
 }
+
+
+#[tauri::command]
+pub async fn adjust_purchase_order_line_quantity(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    purchase_order_line_id: String,
+    expected_version: i64,
+    ordered_quantity: i64,
+) -> Result<PurchaseOrderRecord, AppError> {
+    if purchase_order_line_id.len() != 36 || expected_version < 1 || ordered_quantity < 1 {
+        return Err(AppError::invalid_input());
+    }
+    let token = Zeroizing::new(token);
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::require_permission(
+        operation.connection(),
+        &token,
+        "purchasing.manage",
+    )
+    .await
+    .map_err(AppError::from_auth)?;
+    let mut tx = operation.connection().begin().await?;
+    let line = sqlx::query("SELECT purchase_order_id, received_quantity FROM purchase_order_lines WHERE id = ?")
+        .bind(&purchase_order_line_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let order_id: String = line.try_get("purchase_order_id")?;
+    let received: i64 = line.try_get("received_quantity")?;
+    if ordered_quantity < received {
+        tx.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
+    let updated = sqlx::query("UPDATE purchase_order_lines SET ordered_quantity = ?, version = version + 1 WHERE id = ? AND version = ? AND EXISTS (SELECT 1 FROM purchase_orders WHERE id = purchase_order_lines.purchase_order_id AND status IN ('ordered', 'partially_received'))")
+        .bind(ordered_quantity)
+        .bind(&purchase_order_line_id)
+        .bind(expected_version)
+        .execute(&mut *tx)
+        .await?;
+    if updated.rows_affected() != 1 {
+        tx.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
+    let outstanding: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM purchase_order_lines WHERE purchase_order_id = ? AND received_quantity < ordered_quantity")
+        .bind(&order_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let next_status = if outstanding == 0 { "received" } else { "partially_received" };
+    sqlx::query("UPDATE purchase_orders SET status = ?, updated_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ','now'), version = version + 1 WHERE id = ? AND status IN ('ordered', 'partially_received')")
+        .bind(next_status)
+        .bind(&order_id)
+        .execute(&mut *tx)
+        .await?;
+    auth_service::insert_audit(
+        &mut tx,
+        Some(&session.user.id),
+        None,
+        "purchasing.order_line.quantity_adjust",
+        "purchase_order_line",
+        Some(&purchase_order_line_id),
+        "success",
+        None,
+    )
+    .await?;
+    let record = load_purchase_order(&mut *tx, &order_id).await?;
+    tx.commit().await?;
+    Ok(record)
+}
