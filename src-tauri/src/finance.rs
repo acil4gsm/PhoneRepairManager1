@@ -362,7 +362,22 @@ pub async fn create_expense(startup:State<'_,AppStartupState>,token:String,input
  let token=Zeroizing::new(token);if input.operation_uuid.len()<16||input.operation_uuid.len()>80||!valid_number(&input.expense_number)||input.category.trim().is_empty()||input.category.len()>80||input.description.trim().is_empty()||input.description.len()>500||input.amount_minor<=0||!valid_method(&input.method){return Err(AppError::invalid_input());}
  let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;
  let s=auth_service::require_permission(op.connection(),&token,"expenses.manage").await.map_err(AppError::from_auth)?;
- let mut tx=op.connection().begin().await?;if let Some(id)=sqlx::query_scalar::<_,String>("SELECT id FROM expenses WHERE operation_uuid=?").bind(&input.operation_uuid).fetch_optional(&mut *tx).await?{tx.commit().await?;return Ok(id);}
+ let mut tx=op.connection().begin().await?;
+ if let Some(existing)=sqlx::query("SELECT id,expense_number,category,description,amount_minor,method,reference_text FROM expenses WHERE operation_uuid=?").bind(&input.operation_uuid).fetch_optional(&mut *tx).await?{
+  let id:String=existing.try_get("id")?;
+  let number:String=existing.try_get("expense_number")?;
+  let category:String=existing.try_get("category")?;
+  let description:String=existing.try_get("description")?;
+  let amount:i64=existing.try_get("amount_minor")?;
+  let method:String=existing.try_get("method")?;
+  let reference:Option<String>=existing.try_get("reference_text")?;
+  if number!=input.expense_number.trim()||category!=input.category.trim()
+      ||description!=input.description.trim()||amount!=input.amount_minor
+      ||method!=input.method||reference!=input.reference_text{
+   tx.rollback().await?;return Err(AppError::invalid_input());
+  }
+  tx.commit().await?;return Ok(id);
+ }
  let cash=if input.method=="cash"{Some(open_cash_session_id(&mut tx).await?.ok_or_else(AppError::invalid_input)?)}else{None};let id=new_id()?;
  sqlx::query("INSERT INTO expenses(id,operation_uuid,expense_number,category,description,amount_minor,method,cash_session_id,reference_text,created_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?)")
  .bind(&id).bind(&input.operation_uuid).bind(input.expense_number.trim()).bind(input.category.trim()).bind(input.description.trim()).bind(input.amount_minor).bind(&input.method).bind(cash.as_deref()).bind(input.reference_text.as_deref()).bind(&s.user.id).execute(&mut *tx).await?;
@@ -424,7 +439,26 @@ pub struct RecordSupplierPaymentInput{pub operation_uuid:String,pub payment_numb
 pub async fn record_supplier_payment(startup:State<'_,AppStartupState>,token:String,input:RecordSupplierPaymentInput)->Result<String,AppError>{
  let token=Zeroizing::new(token);if input.operation_uuid.len()<16||input.operation_uuid.len()>80||!valid_number(&input.payment_number)||!valid_uuid(&input.supplier_id)||input.amount_base_minor<=0||!valid_method(&input.method)||input.allocations.is_empty()||input.allocations.len()>100||input.reference_text.as_ref().is_some_and(|v|v.len()>160){return Err(AppError::invalid_input());}
  let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;let s=auth_service::require_permission(op.connection(),&token,"supplier_payables.manage").await.map_err(AppError::from_auth)?;let mut tx=op.connection().begin().await?;
- if let Some(id)=sqlx::query_scalar::<_,String>("SELECT id FROM supplier_payments WHERE operation_uuid=?").bind(&input.operation_uuid).fetch_optional(&mut *tx).await?{tx.commit().await?;return Ok(id);}
+ if let Some(existing)=sqlx::query("SELECT id,payment_number,supplier_id,amount_base_minor,method,reference_text FROM supplier_payments WHERE operation_uuid=?").bind(&input.operation_uuid).fetch_optional(&mut *tx).await?{
+  let id:String=existing.try_get("id")?;
+  let number:String=existing.try_get("payment_number")?;
+  let supplier:String=existing.try_get("supplier_id")?;
+  let amount:i64=existing.try_get("amount_base_minor")?;
+  let method:String=existing.try_get("method")?;
+  let reference:Option<String>=existing.try_get("reference_text")?;
+  let mut existing_allocations:Vec<(String,i64)>=sqlx::query_as("SELECT supplier_bill_id,amount_base_minor FROM supplier_payment_allocations WHERE supplier_payment_id=? ORDER BY supplier_bill_id,amount_base_minor")
+      .bind(&id).fetch_all(&mut *tx).await?;
+  let mut requested_allocations:Vec<(String,i64)>=input.allocations.iter()
+      .map(|allocation|(allocation.supplier_bill_id.clone(),allocation.amount_base_minor)).collect();
+  existing_allocations.sort();
+  requested_allocations.sort();
+  if number!=input.payment_number.trim()||supplier!=input.supplier_id
+      ||amount!=input.amount_base_minor||method!=input.method
+      ||reference!=input.reference_text||existing_allocations!=requested_allocations{
+   tx.rollback().await?;return Err(AppError::invalid_input());
+  }
+  tx.commit().await?;return Ok(id);
+ }
  let cash=if input.method=="cash"{Some(open_cash_session_id(&mut tx).await?.ok_or_else(AppError::invalid_input)?)}else{None};let mut allocated=0_i64;
  for a in &input.allocations{if !valid_uuid(&a.supplier_bill_id)||a.amount_base_minor<=0{tx.rollback().await?;return Err(AppError::invalid_input());}allocated=allocated.checked_add(a.amount_base_minor).ok_or_else(AppError::invalid_input)?;
   let bill=sqlx::query("SELECT supplier_id,base_total_minor,status FROM supplier_bills WHERE id=?").bind(&a.supplier_bill_id).fetch_optional(&mut *tx).await?.ok_or_else(AppError::invalid_input)?;
