@@ -99,7 +99,10 @@ pub fn run() {
             finance::create_credit_note,
             finance::record_payment_refund,
             finance::create_daily_closing,
-            finance::list_supplier_bills
+            finance::list_supplier_bills,
+            finance::list_invoice_lines,
+            finance::list_payments,
+            finance::allocate_customer_credit
         ])
         .setup(|app| {
             // Always register a startup state so initialization failures can be
