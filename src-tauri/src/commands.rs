@@ -2197,3 +2197,102 @@ pub async fn transition_repair_status(
     tx.commit().await?;
     Ok(repair)
 }
+
+
+#[cfg(test)]
+mod inventory_command_tests {
+    use super::*;
+    use crate::{app_error::AppErrorCode, database::DatabaseState};
+    use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
+    use tauri::Manager;
+
+    static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+    fn run<F>(future: F)
+    where F: std::future::Future<Output = ()> + Send + 'static {
+        tokio::runtime::Builder::new_multi_thread().enable_all().build()
+            .expect("test runtime should initialize").block_on(future);
+    }
+
+    #[test]
+    fn inventory_commands_preserve_ledger_and_reject_negative_stock() {
+        run(async {
+            let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:")
+                .await.expect("isolated in-memory database should open");
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let database = DatabaseState::from_test_pool(pool);
+            let app = tauri::test::mock_app();
+            assert!(app.manage(AppStartupState::ready(database)));
+            let startup = app.state::<AppStartupState>();
+            let session = bootstrap_super_admin(
+                startup.clone(), "inventory-test-admin".to_owned(), "Inventory Test Admin".to_owned(),
+                "test-only-password-with-sufficient-length".to_owned(), None,
+            ).await.expect("test super admin should be created");
+
+            let item = create_inventory_item(startup.clone(), session.token.clone(), CreateInventoryItemInput {
+                sku:"ACC-001".to_owned(), barcode:Some("123456789012".to_owned()),
+                name:"USB-C Cable".to_owned(), category:"Cables".to_owned(), brand:Some("Test".to_owned()),
+                compatible_models:None, reorder_level:2, cost_minor:15000, sale_price_minor:25000,
+            }).await.expect("valid inventory item should be created");
+            assert_eq!(item.quantity_on_hand, 0);
+            assert_eq!(item.version, 1);
+
+            let opened = record_inventory_movement(startup.clone(), session.token.clone(), RecordInventoryMovementInput {
+                inventory_item_id:item.id.clone(), quantity_delta:5, movement_type:"opening".to_owned(),
+                unit_cost_minor:Some(15000), note:Some("Initial count".to_owned()),
+            }).await.expect("opening stock should be posted");
+            assert_eq!(opened.quantity_delta, 5);
+
+            let updated = update_inventory_item(startup.clone(), session.token.clone(), UpdateInventoryItemInput {
+                item_id:item.id.clone(), expected_version:2, sku:"ACC-001".to_owned(), barcode:Some("123456789012".to_owned()),
+                name:"USB-C Cable 1m".to_owned(), category:"Cables".to_owned(), brand:Some("Test".to_owned()),
+                compatible_models:None, reorder_level:3, cost_minor:15000, sale_price_minor:27000,
+            }).await.expect("version-matched item update should succeed");
+            assert_eq!(updated.version, 3);
+            assert_eq!(updated.name, "USB-C Cable 1m");
+
+            let movements = list_inventory_movements(startup.clone(), session.token.clone(), item.id.clone(), 50, 0)
+                .await.expect("movement history should be readable");
+            assert_eq!(movements.len(), 1);
+
+            let listed = list_inventory_items(startup.clone(), session.token.clone(), Some("USB-C".to_owned()),
+                None, false, false, 50, 0).await.expect("inventory search should work");
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].quantity_on_hand, 5);
+
+            let invalid_decrease = record_inventory_movement(startup.clone(), session.token.clone(), RecordInventoryMovementInput {
+                inventory_item_id:item.id.clone(), quantity_delta:-6, movement_type:"adjustment".to_owned(),
+                unit_cost_minor:None, note:Some("Should be rejected".to_owned()),
+            }).await.expect_err("negative stock must be rejected by the database constraint");
+            assert_eq!(invalid_decrease.code, AppErrorCode::Database);
+
+            let current = list_inventory_items(startup.clone(), session.token.clone(), None, None, false, false, 50, 0)
+                .await.expect("inventory remains readable");
+            assert_eq!(current[0].quantity_on_hand, 5, "failed movement must not change stock");
+            assert_eq!(list_inventory_movements(startup.clone(), session.token.clone(), item.id.clone(), 50, 0)
+                .await.expect("ledger remains readable").len(), 1, "failed movement must not append a ledger row");
+
+            set_inventory_item_active(startup.clone(), session.token.clone(), item.id.clone(), updated.version, false)
+                .await.expect("item should be deactivated");
+            let active_only = list_inventory_items(startup.clone(), session.token.clone(), None, None, false, false, 50, 0)
+                .await.expect("active inventory should be readable");
+            assert!(active_only.is_empty());
+            let with_inactive = list_inventory_items(startup.clone(), session.token.clone(), None, None, false, true, 50, 0)
+                .await.expect("inactive inventory should be optionally visible");
+            assert_eq!(with_inactive.len(), 1);
+
+            let audit_count: i64 = {
+                let database = startup.database().expect("test database should remain ready");
+                let mut operation = database.acquire_operation().await.expect("test database should be available");
+                sqlx::query_scalar("SELECT COUNT(*) FROM audit_events WHERE entity_type = 'inventory_item' AND entity_id = ?")
+                    .bind(&item.id).fetch_one(operation.connection()).await.expect("audit events should be queryable")
+            };
+            assert_eq!(audit_count, 4, "create, movement, update and deactivate must each be audited");
+
+            let denied = list_inventory_items(startup.clone(), "invalid-session".to_owned(), None, None, false, false, 10, 0)
+                .await.expect_err("inventory reads must require a valid session");
+            assert_eq!(denied.code, AppErrorCode::InvalidSession);
+            if let Some(database) = startup.database() { database.shutdown().await; }
+        });
+    }
+}
