@@ -698,6 +698,26 @@ mod purchasing_command_tests {
             .expect_err("posted receipt must not be posted twice");
             assert_eq!(duplicate_post.code, crate::app_error::AppErrorCode::InvalidInput);
 
+            let partial_orders = list_purchase_orders(
+                startup.clone(),
+                session.token.clone(),
+                None,
+                100,
+                0,
+            )
+            .await
+            .expect("partially received order should be readable");
+            let adjusted_order = adjust_purchase_order_line_quantity(
+                startup.clone(),
+                session.token.clone(),
+                partial_orders[0].lines[0].id.clone(),
+                partial_orders[0].lines[0].version,
+                8,
+            )
+            .await
+            .expect("open order quantity may be adjusted without going below received stock");
+            assert_eq!(adjusted_order.lines[0].ordered_quantity, 8);
+
             let second_draft = create_purchase_receipt(
                 startup.clone(),
                 session.token.clone(),
@@ -707,7 +727,7 @@ mod purchasing_command_tests {
                     notes: None,
                     lines: vec![PurchaseReceiptLineInput {
                         purchase_order_line_id: order.lines[0].id.clone(),
-                        received_quantity: 6,
+                        received_quantity: 4,
                         unit_cost_minor: 460,
                     }],
                 },
@@ -735,7 +755,7 @@ mod purchasing_command_tests {
             )
             .await
             .expect("inventory should remain readable");
-            assert_eq!(items[0].quantity_on_hand, 10);
+            assert_eq!(items[0].quantity_on_hand, 8);
             let orders = list_purchase_orders(
                 startup.clone(),
                 session.token.clone(),
@@ -746,7 +766,7 @@ mod purchasing_command_tests {
             .await
             .expect("purchase orders should be readable");
             assert_eq!(orders[0].status, "received");
-            assert_eq!(orders[0].lines[0].received_quantity, 10);
+            assert_eq!(orders[0].lines[0].received_quantity, 8);
 
             let return_draft = create_supplier_return(
                 startup.clone(),
@@ -785,7 +805,7 @@ mod purchasing_command_tests {
             )
             .await
             .expect("inventory should remain readable after supplier return");
-            assert_eq!(items[0].quantity_on_hand, 8);
+            assert_eq!(items[0].quantity_on_hand, 6);
 
             let excessive_return = create_supplier_return(
                 startup.clone(),
@@ -796,7 +816,7 @@ mod purchasing_command_tests {
                     notes: None,
                     lines: vec![SupplierReturnLineInput {
                         inventory_item_id: item.id.clone(),
-                        returned_quantity: 9,
+                        returned_quantity: 7,
                         unit_cost_minor: 460,
                     }],
                 },
@@ -824,7 +844,7 @@ mod purchasing_command_tests {
             )
             .await
             .expect("stock should remain unchanged after rejected return");
-            assert_eq!(items[0].quantity_on_hand, 8);
+            assert_eq!(items[0].quantity_on_hand, 6);
         });
     }
 }
