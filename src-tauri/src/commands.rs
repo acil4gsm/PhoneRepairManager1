@@ -2714,13 +2714,14 @@ mod inventory_command_tests {
             .expect("test item should be created");
 
             for index in 0..52 {
+                let movement_type = if index == 0 { "opening" } else { "purchase" };
                 record_inventory_movement(
                     startup.clone(),
                     session.token.clone(),
                     RecordInventoryMovementInput {
                         inventory_item_id: item.id.clone(),
                         quantity_delta: 1,
-                        movement_type: if index == 0 { "opening" } else { "purchase" }.to_owned(),
+                        movement_type: movement_type.to_owned(),
                         unit_cost_minor: Some(100),
                         note: None,
                     },
