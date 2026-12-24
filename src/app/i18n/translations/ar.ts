@@ -204,6 +204,7 @@ const ar: Record<keyof typeof en, string> = {
   'dashboard.lowStockAlerts': 'تنبيهات انخفاض المخزون',
   'dashboard.completedToday': 'المكتملة اليوم',
   'purchasing.description': 'إدارة الموردين وأوامر الشراء واستلام المخزون جزئياً أو كلياً.',
+  'purchasing.searchSuppliers': 'ابحث عن مورد بالاسم أو الرمز أو الهاتف.',
   'purchasing.suppliers': 'الموردون',
   'purchasing.supplierCode': 'رمز المورد',
   'purchasing.supplierName': 'اسم المورد',
