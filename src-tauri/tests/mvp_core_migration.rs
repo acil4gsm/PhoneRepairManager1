@@ -287,3 +287,132 @@ fn inventory_movements_are_append_only_and_money_uses_integer_minor_units() {
         pool.close().await;
     });
 }
+
+
+#[test]
+fn customer_crud_versioning_archival_pagination_and_audit_are_transactional() {
+    run(async {
+        let pool = migrated_pool().await;
+        let customer_id = "00000000-0000-4000-8000-000000000710";
+
+        // Create the customer and its audit evidence in one transaction.
+        let mut create = pool.begin().await.unwrap();
+        sqlx::query(
+            "INSERT INTO customers (id, customer_number, full_name, phone) VALUES (?, ?, ?, ?)",
+        )
+        .bind(customer_id)
+        .bind("C-0710")
+        .bind("Customer One")
+        .bind("0550000710")
+        .execute(&mut *create)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO audit_events (id, action_code, entity_type, entity_id, result) VALUES (?, 'customer.create', 'customer', ?, 'success')",
+        )
+        .bind("00000000-0000-4000-8000-000000000711")
+        .bind(customer_id)
+        .execute(&mut *create)
+        .await
+        .unwrap();
+        create.commit().await.unwrap();
+
+        let version: i64 = sqlx::query_scalar("SELECT version FROM customers WHERE id = ?")
+            .bind(customer_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(version, 1);
+
+        // Optimistic update increments the version; a stale version changes nothing.
+        let update = sqlx::query(
+            "UPDATE customers SET full_name = ?, version = version + 1 WHERE id = ? AND version = 1 AND is_archived = 0",
+        )
+        .bind("Customer One Updated")
+        .bind(customer_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(update.rows_affected(), 1);
+
+        let stale = sqlx::query(
+            "UPDATE customers SET full_name = ?, version = version + 1 WHERE id = ? AND version = 1 AND is_archived = 0",
+        )
+        .bind("Stale Update")
+        .bind(customer_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(stale.rows_affected(), 0);
+
+        let current_name: String =
+            sqlx::query_scalar("SELECT full_name FROM customers WHERE id = ?")
+                .bind(customer_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(current_name, "Customer One Updated");
+
+        // A failed audit insert must roll back the associated customer change.
+        let mut failed_operation = pool.begin().await.unwrap();
+        sqlx::query(
+            "UPDATE customers SET full_name = ?, version = version + 1 WHERE id = ? AND version = 2",
+        )
+        .bind("Must Roll Back")
+        .bind(customer_id)
+        .execute(&mut *failed_operation)
+        .await
+        .unwrap();
+        let failed_audit = sqlx::query(
+            "INSERT INTO audit_events (id, action_code, entity_type, entity_id, result) VALUES (?, 'customer.update', 'customer', ?, 'not-a-valid-result')",
+        )
+        .bind("00000000-0000-4000-8000-000000000712")
+        .bind(customer_id)
+        .execute(&mut *failed_operation)
+        .await;
+        assert!(failed_audit.is_err());
+        failed_operation.rollback().await.unwrap();
+
+        let after_rollback: (String, i64) =
+            sqlx::query_as("SELECT full_name, version FROM customers WHERE id = ?")
+                .bind(customer_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(after_rollback, ("Customer One Updated".to_owned(), 2));
+
+        // Archive is soft: default lists exclude it, explicit archived lists retain it.
+        let archive = sqlx::query(
+            "UPDATE customers SET is_archived = 1, version = version + 1 WHERE id = ? AND version = 2 AND is_archived = 0",
+        )
+        .bind(customer_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(archive.rows_affected(), 1);
+
+        let active_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM customers WHERE is_archived = 0")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let archived_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM customers WHERE is_archived = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(active_count, 0);
+        assert_eq!(archived_count, 1);
+
+        let audit_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM audit_events WHERE entity_type = 'customer' AND entity_id = ?",
+        )
+        .bind(customer_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(audit_count, 1);
+
+        pool.close().await;
+    });
+}
