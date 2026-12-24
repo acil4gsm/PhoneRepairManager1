@@ -969,8 +969,6 @@ pub struct RecordInventoryMovementInput {
     pub note: Option<String>,
 }
 
-const INVENTORY_ITEM_COLUMNS: &str = "id, sku, barcode, name, category, brand, compatible_models, quantity_on_hand, reorder_level, cost_minor, sale_price_minor, is_active, created_at_utc, updated_at_utc, version";
-
 fn inventory_item_from_row(
     row: sqlx::sqlite::SqliteRow,
 ) -> Result<InventoryItemRecord, sqlx::Error> {
@@ -1054,10 +1052,9 @@ pub async fn list_inventory_items(
         .as_deref()
         .map(|v| format!("%{}%", v.trim()))
         .filter(|v| v != "%%");
-    let query = format!(
-        "SELECT {INVENTORY_ITEM_COLUMNS} FROM inventory_items WHERE (? IS NULL OR sku LIKE ? COLLATE NOCASE OR barcode LIKE ? OR name LIKE ? COLLATE NOCASE OR brand LIKE ? COLLATE NOCASE) AND (? IS NULL OR category = ?) AND (? = 1 OR is_active = 1) AND (? = 0 OR quantity_on_hand <= reorder_level) ORDER BY name COLLATE NOCASE, sku LIMIT ? OFFSET ?"
-    );
-    let rows = sqlx::query(&query)
+    let rows = sqlx::query(
+        "SELECT id, sku, barcode, name, category, brand, compatible_models, quantity_on_hand, reorder_level, cost_minor, sale_price_minor, is_active, created_at_utc, updated_at_utc, version FROM inventory_items WHERE (? IS NULL OR sku LIKE ? COLLATE NOCASE OR barcode LIKE ? OR name LIKE ? COLLATE NOCASE OR brand LIKE ? COLLATE NOCASE) AND (? IS NULL OR category = ?) AND (? = 1 OR is_active = 1) AND (? = 0 OR quantity_on_hand <= reorder_level) ORDER BY name COLLATE NOCASE, sku LIMIT ? OFFSET ?"
+    )
         .bind(pattern.as_deref())
         .bind(pattern.as_deref())
         .bind(pattern.as_deref())
@@ -1124,9 +1121,9 @@ pub async fn create_inventory_item(
         None,
     )
     .await?;
-    let row = sqlx::query(&format!(
-        "SELECT {INVENTORY_ITEM_COLUMNS} FROM inventory_items WHERE id = ?"
-    ))
+    let row = sqlx::query(
+        "SELECT id, sku, barcode, name, category, brand, compatible_models, quantity_on_hand, reorder_level, cost_minor, sale_price_minor, is_active, created_at_utc, updated_at_utc, version FROM inventory_items WHERE id = ?"
+    )
     .bind(&id)
     .fetch_one(&mut *tx)
     .await?;
@@ -1187,9 +1184,9 @@ pub async fn update_inventory_item(
         None,
     )
     .await?;
-    let row = sqlx::query(&format!(
-        "SELECT {INVENTORY_ITEM_COLUMNS} FROM inventory_items WHERE id = ?"
-    ))
+    let row = sqlx::query(
+        "SELECT id, sku, barcode, name, category, brand, compatible_models, quantity_on_hand, reorder_level, cost_minor, sale_price_minor, is_active, created_at_utc, updated_at_utc, version FROM inventory_items WHERE id = ?"
+    )
     .bind(&input.item_id)
     .fetch_one(&mut *tx)
     .await?;
@@ -1240,9 +1237,9 @@ pub async fn set_inventory_item_active(
         None,
     )
     .await?;
-    let row = sqlx::query(&format!(
-        "SELECT {INVENTORY_ITEM_COLUMNS} FROM inventory_items WHERE id = ?"
-    ))
+    let row = sqlx::query(
+        "SELECT id, sku, barcode, name, category, brand, compatible_models, quantity_on_hand, reorder_level, cost_minor, sale_price_minor, is_active, created_at_utc, updated_at_utc, version FROM inventory_items WHERE id = ?"
+    )
     .bind(&item_id)
     .fetch_one(&mut *tx)
     .await?;
