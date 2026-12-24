@@ -865,6 +865,30 @@ fn phase_six_bank_reconciliation_matches_statement_and_locks_cleared_transaction
             duplicate.is_err(),
             "a bank transaction must not be reconciled twice"
         );
+
+        let third = "00000000-0000-4000-8000-000000000928";
+        sqlx::query("INSERT INTO bank_transactions(id,transaction_number,direction,amount_minor,description,created_by_user_id,created_at_utc) VALUES(?,'BT-RECON-THIRD','in',70,'Third bank transfer',?,'2026-12-24T12:00:00.000Z')")
+            .bind(third)
+            .bind(user)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let second_reconciliation = "00000000-0000-4000-8000-000000000929";
+        sqlx::query("INSERT INTO bank_reconciliations(id,reconciliation_number,period_start_utc,period_end_utc,statement_opening_minor,statement_closing_minor,statement_movement_minor,book_movement_minor,created_by_user_id) VALUES(?,'BR-TEST-2','2026-12-24T00:00:00.000Z','2026-12-25T00:00:00.000Z',1000,1070,70,70,?)")
+            .bind(second_reconciliation)
+            .bind(user)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mismatched_snapshot = sqlx::query("INSERT INTO bank_reconciliation_items(id,reconciliation_id,bank_transaction_id,transaction_number_snapshot,direction,amount_minor) VALUES('00000000-0000-4000-8000-000000000930',? ,?,'BT-RECON-THIRD','in',69)")
+            .bind(second_reconciliation)
+            .bind(third)
+            .execute(&pool)
+            .await;
+        assert!(
+            mismatched_snapshot.is_err(),
+            "reconciliation item snapshots must match the immutable bank transaction"
+        );
         pool.close().await;
     });
 }

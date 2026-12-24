@@ -47,6 +47,15 @@ BEGIN
     >= (SELECT period_end_utc FROM bank_reconciliations WHERE id=NEW.reconciliation_id);
 END;
 
+CREATE TRIGGER IF NOT EXISTS trg_bank_reconciliation_item_snapshot_matches
+BEFORE INSERT ON bank_reconciliation_items
+BEGIN
+  SELECT RAISE(ABORT,'bank_reconciliation_item_snapshot_mismatch')
+  WHERE (SELECT transaction_number FROM bank_transactions WHERE id=NEW.bank_transaction_id) IS NOT NEW.transaction_number_snapshot
+     OR (SELECT direction FROM bank_transactions WHERE id=NEW.bank_transaction_id) IS NOT NEW.direction
+     OR (SELECT amount_minor FROM bank_transactions WHERE id=NEW.bank_transaction_id) <> NEW.amount_minor;
+END;
+
 CREATE TRIGGER IF NOT EXISTS trg_bank_reconciliation_post_balance
 BEFORE UPDATE OF status ON bank_reconciliations
 WHEN OLD.status='draft' AND NEW.status='posted'
