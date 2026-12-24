@@ -297,19 +297,36 @@ fn list_archives(directory: &Path) -> Result<Vec<PathBuf>, io::Error> {
     Ok(archives)
 }
 
-fn apply_retention(directory: &Path) -> Result<(), io::Error> {
+async fn apply_retention(directory: &Path, database_path: &Path) -> Result<(), io::Error> {
     let archives = list_archives(directory)?;
-    if archives.len() <= 1 {
+    if archives.len() <= 50 {
         return Ok(());
     }
-    let names: Vec<String> = archives.iter()
+    let mut verified = Vec::new();
+    for path in archives {
+        match backup::validate_backup(&path, database_path, "").await {
+            Ok(report) if report.integrity_verified && report.foreign_keys_verified => verified.push(path),
+            Ok(_) => log::warn!("automatic backup failed integrity validation; retaining it for inspection"),
+            Err(error) => log::warn!("automatic backup could not be validated; retaining it for inspection: {error}"),
+        }
+    }
+    if verified.len() <= 50 {
+        return Ok(());
+    }
+    let names: Vec<String> = verified.iter()
         .filter_map(|path| path.file_name()?.to_str().map(str::to_owned))
         .collect();
     let keep = retention_plan(&names);
     if keep.is_empty() {
         return Ok(());
     }
-    for path in archives {
+    let kept_verified = verified.iter().filter(|path| {
+        path.file_name().and_then(|value| value.to_str()).is_some_and(|name| keep.contains(name))
+    }).count();
+    if kept_verified == 0 {
+        return Ok(());
+    }
+    for path in verified {
         let Some(name) = path.file_name().and_then(|value| value.to_str()) else { continue };
         if !keep.contains(name) {
             fs::remove_file(path)?;
@@ -344,15 +361,20 @@ fn copy_archive_atomically(source: &Path, destination: &Path) -> Result<(), io::
     result
 }
 
-fn mirror_pending(internal: &Path, external: &Path) -> Result<(), io::Error> {
+fn mirror_pending(internal: &Path, external: &Path) -> Result<usize, io::Error> {
     fs::create_dir_all(external)?;
     let mut archives = list_archives(internal)?;
     archives.sort();
+    let mut copied = 0;
     for source in archives {
         let Some(name) = source.file_name() else { continue };
-        copy_archive_atomically(&source, &external.join(name))?;
+        let destination = external.join(name);
+        if !destination.exists() {
+            copy_archive_atomically(&source, &destination)?;
+            copied += 1;
+        }
     }
-    apply_retention(external)
+    Ok(copied)
 }
 
 async fn run_daily_backup(
@@ -366,25 +388,37 @@ async fn run_daily_backup(
 
     let startup = app_handle.state::<AppStartupState>();
     let database = startup.database().ok_or_else(|| "database unavailable".to_owned())?;
+    let database_path = database.database_path().to_path_buf();
+    let mut internal_changed = false;
     if !archive.exists() {
         let mut operation = database.acquire_maintenance_operation().await
             .map_err(|error| error.to_string())?;
         backup::create_automatic_backup(
             operation.connection(),
-            database.database_path(),
+            &database_path,
             &archive,
         ).await.map_err(|error| error.to_string())?;
+        internal_changed = true;
     }
 
+    let mut external_changed = false;
     if let Some(external) = load_config(app_data_dir)
         .map_err(|error| error.to_string())?
         .external_directory
     {
-        if let Err(error) = mirror_pending(&internal, &external) {
-            log::warn!("external automatic backup mirror will be retried: {error}");
+        match mirror_pending(&internal, &external) {
+            Ok(copied) => external_changed = copied > 0,
+            Err(error) => log::warn!("external automatic backup mirror will be retried: {error}"),
         }
     }
-    apply_retention(&internal).map_err(|error| error.to_string())?;
+    if internal_changed {
+        apply_retention(&internal, &database_path).await.map_err(|error| error.to_string())?;
+    }
+    if external_changed {
+        if let Some(external) = load_config(app_data_dir).map_err(|error| error.to_string())?.external_directory {
+            apply_retention(&external, &database_path).await.map_err(|error| error.to_string())?;
+        }
+    }
     Ok(())
 }
 
