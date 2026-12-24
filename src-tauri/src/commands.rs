@@ -2264,7 +2264,7 @@ mod inventory_command_tests {
                 inventory_item_id:item.id.clone(), quantity_delta:-6, movement_type:"adjustment".to_owned(),
                 unit_cost_minor:None, note:Some("Should be rejected".to_owned()),
             }).await.expect_err("negative stock must be rejected by the database constraint");
-            assert_eq!(invalid_decrease.code, AppErrorCode::Database);
+            assert_eq!(invalid_decrease.code, AppErrorCode::DatabaseUnavailable);
 
             let current = list_inventory_items(startup.clone(), session.token.clone(), None, None, false, false, 50, 0)
                 .await.expect("inventory remains readable");
