@@ -17,6 +17,7 @@ export const pageTitleTranslationKeys = {
   Expenses: 'page.expenses',
   Reports: 'page.reports',
   Settings: 'page.settings',
+  Employees: 'page.employees',
 } satisfies Record<PageId, TranslationKey>
 
 export function getPageTitleTranslationKey(page: PageId): TranslationKey {
