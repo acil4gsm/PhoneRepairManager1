@@ -536,3 +536,213 @@ pub async fn list_purchase_receipts(
     }
     Ok(records)
 }
+
+
+#[cfg(test)]
+mod purchasing_command_tests {
+    use super::*;
+    use crate::{
+        commands::{
+            bootstrap_super_admin, create_inventory_item, list_inventory_items,
+            CreateInventoryItemInput,
+        },
+        database::DatabaseState,
+    };
+    use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
+    use tauri::Manager;
+
+    static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+    fn run<F>(future: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime should initialize")
+            .block_on(future);
+    }
+
+    #[test]
+    fn partial_receipts_post_stock_once_and_complete_the_order() {
+        run(async {
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .expect("isolated database should open");
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let database = DatabaseState::from_test_pool(pool);
+            let app = tauri::test::mock_app();
+            assert!(app.manage(AppStartupState::ready(database)));
+            let startup = app.state::<AppStartupState>();
+            let session = bootstrap_super_admin(
+                startup.clone(),
+                "purchasing-test-admin".to_owned(),
+                "Purchasing Test Admin".to_owned(),
+                "test-only-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("test administrator should be created");
+
+            let supplier = create_supplier(
+                startup.clone(),
+                session.token.clone(),
+                CreateSupplierInput {
+                    supplier_code: "SUP-TEST".to_owned(),
+                    name: "Test Supplier".to_owned(),
+                    phone: None,
+                    email: None,
+                    address: None,
+                    notes: None,
+                },
+            )
+            .await
+            .expect("supplier should be created");
+            let item = create_inventory_item(
+                startup.clone(),
+                session.token.clone(),
+                CreateInventoryItemInput {
+                    sku: "PUR-TEST-1".to_owned(),
+                    barcode: None,
+                    name: "Test Charger".to_owned(),
+                    category: "Chargers".to_owned(),
+                    brand: None,
+                    compatible_models: None,
+                    reorder_level: 1,
+                    cost_minor: 500,
+                    sale_price_minor: 900,
+                },
+            )
+            .await
+            .expect("inventory item should be created");
+
+            let order = create_purchase_order(
+                startup.clone(),
+                session.token.clone(),
+                CreatePurchaseOrderInput {
+                    po_number: "PO-TEST-1".to_owned(),
+                    supplier_id: supplier.id,
+                    notes: None,
+                    lines: vec![PurchaseOrderLineInput {
+                        inventory_item_id: item.id.clone(),
+                        ordered_quantity: 10,
+                        unit_cost_minor: 450,
+                    }],
+                },
+            )
+            .await
+            .expect("draft purchase order should be created");
+            let order = place_purchase_order(
+                startup.clone(),
+                session.token.clone(),
+                order.id.clone(),
+                order.version,
+            )
+            .await
+            .expect("draft order should be placed");
+
+            let first_draft = create_purchase_receipt(
+                startup.clone(),
+                session.token.clone(),
+                CreatePurchaseReceiptInput {
+                    receipt_number: "GRN-TEST-1".to_owned(),
+                    purchase_order_id: order.id.clone(),
+                    notes: None,
+                    lines: vec![PurchaseReceiptLineInput {
+                        purchase_order_line_id: order.lines[0].id.clone(),
+                        received_quantity: 4,
+                        unit_cost_minor: 450,
+                    }],
+                },
+            )
+            .await
+            .expect("partial receipt draft should be created");
+            let first_posted = post_purchase_receipt(
+                startup.clone(),
+                session.token.clone(),
+                first_draft.id.clone(),
+                first_draft.version,
+            )
+            .await
+            .expect("partial receipt should post");
+            assert_eq!(first_posted.status, "posted");
+
+            let items = list_inventory_items(
+                startup.clone(),
+                session.token.clone(),
+                None,
+                None,
+                false,
+                false,
+                100,
+                0,
+            )
+            .await
+            .expect("inventory should be readable");
+            assert_eq!(items[0].quantity_on_hand, 4);
+
+            let duplicate_post = post_purchase_receipt(
+                startup.clone(),
+                session.token.clone(),
+                first_draft.id,
+                first_draft.version,
+            )
+            .await
+            .expect_err("posted receipt must not be posted twice");
+            assert_eq!(duplicate_post.code, crate::app_error::AppErrorCode::InvalidInput);
+
+            let second_draft = create_purchase_receipt(
+                startup.clone(),
+                session.token.clone(),
+                CreatePurchaseReceiptInput {
+                    receipt_number: "GRN-TEST-2".to_owned(),
+                    purchase_order_id: order.id.clone(),
+                    notes: None,
+                    lines: vec![PurchaseReceiptLineInput {
+                        purchase_order_line_id: order.lines[0].id.clone(),
+                        received_quantity: 6,
+                        unit_cost_minor: 460,
+                    }],
+                },
+            )
+            .await
+            .expect("second partial receipt should be created");
+            post_purchase_receipt(
+                startup.clone(),
+                session.token.clone(),
+                second_draft.id,
+                second_draft.version,
+            )
+            .await
+            .expect("second partial receipt should post");
+
+            let items = list_inventory_items(
+                startup.clone(),
+                session.token.clone(),
+                None,
+                None,
+                false,
+                false,
+                100,
+                0,
+            )
+            .await
+            .expect("inventory should remain readable");
+            assert_eq!(items[0].quantity_on_hand, 10);
+            let orders = list_purchase_orders(
+                startup.clone(),
+                session.token.clone(),
+                None,
+                100,
+                0,
+            )
+            .await
+            .expect("purchase orders should be readable");
+            assert_eq!(orders[0].status, "received");
+            assert_eq!(orders[0].lines[0].received_quantity, 10);
+        });
+    }
+}
