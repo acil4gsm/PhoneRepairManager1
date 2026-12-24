@@ -94,7 +94,7 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
     } catch { setError(t('finance.error')) }
   }, [mode, loadSales, loadBills, loadReports, t])
 
-  useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => { void Promise.resolve().then(refresh) }, [refresh])
 
   const cartTotal = useMemo(() => cart.reduce((sum, line) => {
     const item = items.find(value => value.id === line.itemId)
@@ -186,7 +186,7 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
     if (!token || bill.balance_base_minor <= 0) return
     setBusy(true); setError('')
     try {
-      await invoke('record_supplier_payment', { token, input: { operation_uuid: crypto.randomUUID(), payment_number: `SPAY-${Date.now()}`, supplier_id: bill.supplier_id, amount_base_minor: bill.balance_base_minor, method: 'bank_transfer', reference_text: null, allocations: [{ supplier_bill_id: bill.id, amount_base_minor: bill.balance_base_minor }] } })
+      await invoke('record_supplier_payment', { token, input: { operation_uuid: crypto.randomUUID(), payment_number: `SPAY-${crypto.randomUUID()}`, supplier_id: bill.supplier_id, amount_base_minor: bill.balance_base_minor, method: 'bank_transfer', reference_text: null, allocations: [{ supplier_bill_id: bill.id, amount_base_minor: bill.balance_base_minor }] } })
       setMessage(t('finance.supplierPaymentPosted')); await loadBills()
     } catch { setError(t('finance.supplierPaymentFailed')) }
     finally { setBusy(false) }
