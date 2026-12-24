@@ -264,7 +264,7 @@ pub async fn create_purchase_order(startup: State<'_, AppStartupState>, token: S
         .bind(&id).bind(input.po_number.trim()).bind(&input.supplier_id).bind(input.notes.as_deref()).bind(&session.user.id).execute(&mut *tx).await?;
     insert_order_lines(&mut tx,&id,&input.lines).await?;
     auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.order.create","purchase_order",Some(&id),"success",None).await?;
-    let record=load_purchase_order(&mut *tx,&id).await?;
+    let record=load_purchase_order(&mut tx,&id).await?;
     tx.commit().await?;
     Ok(record)
 }
@@ -285,7 +285,7 @@ pub async fn update_purchase_order(startup: State<'_, AppStartupState>, token: S
     sqlx::query("DELETE FROM purchase_order_lines WHERE purchase_order_id=?").bind(&input.purchase_order_id).execute(&mut *tx).await?;
     insert_order_lines(&mut tx,&input.purchase_order_id,&input.lines).await?;
     auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.order.update","purchase_order",Some(&input.purchase_order_id),"success",None).await?;
-    let record=load_purchase_order(&mut *tx,&input.purchase_order_id).await?;
+    let record=load_purchase_order(&mut tx,&input.purchase_order_id).await?;
     tx.commit().await?;
     Ok(record)
 }
@@ -318,7 +318,7 @@ pub async fn place_purchase_order(startup: State<'_, AppStartupState>, token: St
         .bind(&purchase_order_id).bind(expected_version).execute(&mut *tx).await?;
     if result.rows_affected()!=1 { tx.rollback().await?; return Err(AppError::invalid_input()); }
     auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.order.place","purchase_order",Some(&purchase_order_id),"success",None).await?;
-    let record=load_purchase_order(&mut *tx,&purchase_order_id).await?;
+    let record=load_purchase_order(&mut tx,&purchase_order_id).await?;
     tx.commit().await?;
     Ok(record)
 }
@@ -353,7 +353,7 @@ pub async fn create_purchase_receipt(startup:State<'_,AppStartupState>,token:Str
   sqlx::query("INSERT INTO purchase_receipt_lines(id,receipt_id,purchase_order_line_id,received_quantity,unit_cost_minor) VALUES(?,?,?,?,?)").bind(line_id).bind(&id).bind(&line.purchase_order_line_id).bind(line.received_quantity).bind(line.unit_cost_minor).execute(&mut *tx).await.map_err(|error| receipt_sql_error(error, "insert receipt line"))?;
  }
  auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.receipt.create","purchase_receipt",Some(&id),"success",None).await.map_err(|error| receipt_sql_error(error, "insert audit record"))?;
- let record=load_receipt(&mut *tx,&id).await?;tx.commit().await?;Ok(record)
+ let record=load_receipt(&mut tx,&id).await?;tx.commit().await?;Ok(record)
 }
 
 #[tauri::command]
@@ -384,7 +384,7 @@ pub async fn post_purchase_receipt(startup:State<'_,AppStartupState>,token:Strin
  sqlx::query("UPDATE purchase_orders SET status=?,updated_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'),version=version+1 WHERE id=? AND status IN ('draft','ordered','partially_received')").bind(next_status).bind(&order_id).execute(&mut *tx).await?;
  auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.receipt.post","purchase_receipt",Some(&receipt_id),"success",None).await?;
  auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.order.receive","purchase_order",Some(&order_id),"success",None).await?;
- let record=load_receipt(&mut *tx,&receipt_id).await?;tx.commit().await?;Ok(record)
+ let record=load_receipt(&mut tx,&receipt_id).await?;tx.commit().await?;Ok(record)
 }
 
 #[tauri::command]
@@ -397,7 +397,7 @@ pub async fn cancel_purchase_order(startup:State<'_,AppStartupState>,token:Strin
   .bind(&purchase_order_id).bind(expected_version).execute(&mut *tx).await?;
  if result.rows_affected()!=1{tx.rollback().await?;return Err(AppError::invalid_input());}
  auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.order.cancel","purchase_order",Some(&purchase_order_id),"success",None).await?;
- let record=load_purchase_order(&mut *tx,&purchase_order_id).await?;tx.commit().await?;Ok(record)
+ let record=load_purchase_order(&mut tx,&purchase_order_id).await?;tx.commit().await?;Ok(record)
 }
 
 #[tauri::command]
@@ -409,7 +409,7 @@ pub async fn cancel_purchase_receipt(startup:State<'_,AppStartupState>,token:Str
  let result=sqlx::query("UPDATE purchase_receipts SET status='cancelled',version=version+1 WHERE id=? AND version=? AND status='draft'").bind(&receipt_id).bind(expected_version).execute(&mut *tx).await?;
  if result.rows_affected()!=1{tx.rollback().await?;return Err(AppError::invalid_input());}
  auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"purchasing.receipt.cancel","purchase_receipt",Some(&receipt_id),"success",None).await?;
- let record=load_receipt(&mut *tx,&receipt_id).await?;tx.commit().await?;Ok(record)
+ let record=load_receipt(&mut tx,&receipt_id).await?;tx.commit().await?;Ok(record)
 }
 
 
@@ -501,7 +501,7 @@ pub async fn update_purchase_receipt(
         None,
     )
     .await?;
-    let record = load_receipt(&mut *tx, &input.receipt_id).await?;
+    let record = load_receipt(&mut tx, &input.receipt_id).await?;
     tx.commit().await?;
     Ok(record)
 }
@@ -1054,7 +1054,7 @@ pub async fn create_supplier_return(
         None,
     )
     .await?;
-    let record = load_supplier_return(&mut *tx, &id).await?;
+    let record = load_supplier_return(&mut tx, &id).await?;
     tx.commit().await?;
     Ok(record)
 }
@@ -1184,7 +1184,7 @@ pub async fn post_supplier_return(
         None,
     )
     .await?;
-    let record = load_supplier_return(&mut *tx, &return_id).await?;
+    let record = load_supplier_return(&mut tx, &return_id).await?;
     tx.commit().await?;
     Ok(record)
 }
@@ -1230,7 +1230,7 @@ pub async fn cancel_supplier_return(
         None,
     )
     .await?;
-    let record = load_supplier_return(&mut *tx, &return_id).await?;
+    let record = load_supplier_return(&mut tx, &return_id).await?;
     tx.commit().await?;
     Ok(record)
 }
@@ -1299,7 +1299,7 @@ pub async fn adjust_purchase_order_line_quantity(
         None,
     )
     .await?;
-    let record = load_purchase_order(&mut *tx, &order_id).await?;
+    let record = load_purchase_order(&mut tx, &order_id).await?;
     tx.commit().await?;
     Ok(record)
 }
@@ -1387,7 +1387,7 @@ pub async fn update_supplier_return(
         None,
     )
     .await?;
-    let record = load_supplier_return(&mut *tx, &input.return_id).await?;
+    let record = load_supplier_return(&mut tx, &input.return_id).await?;
     tx.commit().await?;
     Ok(record)
 }
