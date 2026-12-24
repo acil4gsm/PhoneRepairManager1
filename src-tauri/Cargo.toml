@@ -35,3 +35,7 @@ libsqlite3-sys = { version = "=0.40.0", default-features = false, features = ["b
 
 [patch.crates-io]
 sqlx-sqlite = { path = "vendor/sqlx-sqlite" }
+
+
+[dev-dependencies]
+tauri = { version = "2.13.1", features = ["test"] }
