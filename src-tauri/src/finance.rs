@@ -449,6 +449,15 @@ pub async fn create_supplier_bill(startup:State<'_,AppStartupState>,token:String
  let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;let s=auth_service::require_permission(op.connection(),&token,"supplier_payables.manage").await.map_err(AppError::from_auth)?;
  let rate=fx_rate(op.connection(),&input.currency_code).await?;let base=convert_to_base(input.total_minor,rate)?;let mut tx=op.connection().begin().await?;
  let active:Option<i64>=sqlx::query_scalar("SELECT is_active FROM suppliers WHERE id=?").bind(&input.supplier_id).fetch_optional(&mut *tx).await?;if active!=Some(1){tx.rollback().await?;return Err(AppError::invalid_input());}
+ if let Some(purchase_order_id)=input.purchase_order_id.as_deref(){
+  let order=sqlx::query("SELECT supplier_id,status FROM purchase_orders WHERE id=?").bind(purchase_order_id).fetch_optional(&mut *tx).await?;
+  let Some(order)=order else{tx.rollback().await?;return Err(AppError::invalid_input());};
+  let order_supplier:String=order.try_get("supplier_id")?;
+  let order_status:String=order.try_get("status")?;
+  if order_supplier!=input.supplier_id||order_status=="cancelled"||order_status=="draft"{
+   tx.rollback().await?;return Err(AppError::invalid_input());
+  }
+ }
  let id=new_id()?;sqlx::query("INSERT INTO supplier_bills(id,bill_number,supplier_id,purchase_order_id,currency_code,fx_rate_micros,total_minor,base_total_minor,due_at_utc,created_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(&id).bind(input.bill_number.trim()).bind(&input.supplier_id).bind(input.purchase_order_id.as_deref()).bind(&input.currency_code).bind(rate).bind(input.total_minor).bind(base).bind(input.due_at_utc.as_deref()).bind(&s.user.id).execute(&mut *tx).await?;
  sqlx::query("INSERT INTO supplier_bill_lines(id,bill_id,description,amount_minor) VALUES(?,?,?,?)").bind(new_id()?).bind(&id).bind(input.description.trim()).bind(input.total_minor).execute(&mut *tx).await?;
  post_journal(&mut tx,&format!("J-BILL-{}",id),"supplier_bill",&id,"Supplier bill recognition",&s.user.id,&[JournalLine{code:INVENTORY_ACCOUNT,debit:base,credit:0,memo:"Supplier goods/invoice"},JournalLine{code:AP_ACCOUNT,debit:0,credit:base,memo:"Supplier payable"}]).await?;
