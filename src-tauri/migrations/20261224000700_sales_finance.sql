@@ -51,12 +51,17 @@ CREATE TABLE IF NOT EXISTS journal_lines (
 );
 CREATE INDEX IF NOT EXISTS ix_journal_lines_entry ON journal_lines(journal_entry_id);
 CREATE INDEX IF NOT EXISTS ix_journal_lines_account ON journal_lines(account_id,journal_entry_id);
-CREATE TRIGGER IF NOT EXISTS trg_journal_post_requires_balance
+CREATE TRIGGER IF NOT EXISTS trg_journal_post_requires_two_lines
 BEFORE UPDATE OF status ON journal_entries
 WHEN OLD.status='draft' AND NEW.status='posted'
 BEGIN
   SELECT CASE WHEN (SELECT COUNT(*) FROM journal_lines WHERE journal_entry_id=OLD.id)<2
     THEN RAISE(ABORT,'journal_requires_two_lines') END;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_journal_post_requires_balance
+BEFORE UPDATE OF status ON journal_entries
+WHEN OLD.status='draft' AND NEW.status='posted'
+BEGIN
   SELECT CASE WHEN (SELECT COALESCE(SUM(debit_minor),0) FROM journal_lines WHERE journal_entry_id=OLD.id)
                        <> (SELECT COALESCE(SUM(credit_minor),0) FROM journal_lines WHERE journal_entry_id=OLD.id)
     THEN RAISE(ABORT,'journal_entry_not_balanced') END;
@@ -214,9 +219,16 @@ CREATE TABLE IF NOT EXISTS payment_allocations (
 );
 CREATE INDEX IF NOT EXISTS ix_payment_allocations_invoice ON payment_allocations(invoice_id);
 CREATE TRIGGER IF NOT EXISTS trg_payment_allocation_insert_draft BEFORE INSERT ON payment_allocations WHEN (SELECT status FROM payments WHERE id=NEW.payment_id)<>'draft' BEGIN SELECT RAISE(ABORT,'payment_is_not_draft'); END;
-CREATE TRIGGER IF NOT EXISTS trg_payment_allocation_limit BEFORE INSERT ON payment_allocations BEGIN
+CREATE TRIGGER IF NOT EXISTS trg_payment_allocation_customer_match BEFORE INSERT ON payment_allocations
+BEGIN
  SELECT CASE WHEN (SELECT customer_id FROM payments WHERE id=NEW.payment_id) IS NOT (SELECT customer_id FROM invoices WHERE id=NEW.invoice_id) THEN RAISE(ABORT,'payment_customer_mismatch') END;
- SELECT CASE WHEN NEW.amount_base_minor > (SELECT base_total_minor-COALESCE((SELECT SUM(amount_base_minor) FROM payment_allocations WHERE invoice_id=NEW.invoice_id),0)-COALESCE((SELECT SUM(base_amount_minor) FROM credit_notes WHERE invoice_id=NEW.invoice_id),0) FROM invoices WHERE id=NEW.invoice_id) THEN RAISE(ABORT,'invoice_overpayment') END;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_payment_allocation_invoice_limit BEFORE INSERT ON payment_allocations
+BEGIN
+ SELECT CASE WHEN NEW.amount_base_minor > (SELECT base_total_minor-COALESCE((SELECT SUM(amount_base_minor) FROM payment_allocations WHERE invoice_id=NEW.invoice_id),0) FROM invoices WHERE id=NEW.invoice_id) THEN RAISE(ABORT,'invoice_overpayment') END;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_payment_allocation_payment_limit BEFORE INSERT ON payment_allocations
+BEGIN
  SELECT CASE WHEN NEW.amount_base_minor > (SELECT base_amount_minor-COALESCE((SELECT SUM(amount_base_minor) FROM payment_allocations WHERE payment_id=NEW.payment_id),0) FROM payments WHERE id=NEW.payment_id) THEN RAISE(ABORT,'payment_overallocation') END;
 END;
 CREATE TRIGGER IF NOT EXISTS trg_payment_immutable_update BEFORE UPDATE ON payments
@@ -253,6 +265,10 @@ CREATE TABLE IF NOT EXISTS credit_note_lines (
 CREATE TRIGGER IF NOT EXISTS trg_credit_note_line_insert_draft BEFORE INSERT ON credit_note_lines WHEN (SELECT status FROM credit_notes WHERE id=NEW.credit_note_id)<>'draft' BEGIN SELECT RAISE(ABORT,'credit_note_is_not_draft'); END;
 CREATE TRIGGER IF NOT EXISTS trg_credit_note_quantity_limit BEFORE INSERT ON credit_note_lines BEGIN
  SELECT CASE WHEN NEW.quantity > (SELECT quantity-COALESCE((SELECT SUM(quantity) FROM credit_note_lines WHERE invoice_line_id=NEW.invoice_line_id),0) FROM invoice_lines WHERE id=NEW.invoice_line_id) THEN RAISE(ABORT,'credit_note_quantity_exceeded') END;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_payment_allocation_credit_note_limit BEFORE INSERT ON payment_allocations
+BEGIN
+ SELECT CASE WHEN NEW.amount_base_minor > (SELECT base_total_minor-COALESCE((SELECT SUM(amount_base_minor) FROM payment_allocations WHERE invoice_id=NEW.invoice_id),0)-COALESCE((SELECT SUM(base_amount_minor) FROM credit_notes WHERE invoice_id=NEW.invoice_id),0) FROM invoices WHERE id=NEW.invoice_id) THEN RAISE(ABORT,'invoice_credit_overpayment') END;
 END;
 CREATE TRIGGER IF NOT EXISTS trg_credit_note_immutable_update BEFORE UPDATE ON credit_notes WHEN OLD.status='posted'
 BEGIN SELECT RAISE(ABORT,'credit_notes_are_immutable'); END;
@@ -399,9 +415,16 @@ CREATE TRIGGER IF NOT EXISTS trg_cash_tx_no_update BEFORE UPDATE ON cash_registe
 BEGIN SELECT RAISE(ABORT,'cash_register_transactions_are_immutable'); END;
 CREATE TRIGGER IF NOT EXISTS trg_cash_tx_no_delete BEFORE DELETE ON cash_register_transactions
 BEGIN SELECT RAISE(ABORT,'cash_register_transactions_are_immutable'); END;
-CREATE TRIGGER IF NOT EXISTS trg_supplier_payment_allocation_limit BEFORE INSERT ON supplier_payment_allocations BEGIN
+CREATE TRIGGER IF NOT EXISTS trg_supplier_payment_allocation_supplier_match BEFORE INSERT ON supplier_payment_allocations
+BEGIN
  SELECT CASE WHEN (SELECT supplier_id FROM supplier_payments WHERE id=NEW.supplier_payment_id) IS NOT (SELECT supplier_id FROM supplier_bills WHERE id=NEW.supplier_bill_id) THEN RAISE(ABORT,'supplier_payment_mismatch') END;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_supplier_payment_allocation_bill_limit BEFORE INSERT ON supplier_payment_allocations
+BEGIN
  SELECT CASE WHEN NEW.amount_base_minor > (SELECT base_total_minor-COALESCE((SELECT SUM(amount_base_minor) FROM supplier_payment_allocations WHERE supplier_bill_id=NEW.supplier_bill_id),0) FROM supplier_bills WHERE id=NEW.supplier_bill_id) THEN RAISE(ABORT,'supplier_bill_overpayment') END;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_supplier_payment_allocation_payment_limit BEFORE INSERT ON supplier_payment_allocations
+BEGIN
  SELECT CASE WHEN NEW.amount_base_minor > (SELECT amount_base_minor-COALESCE((SELECT SUM(amount_base_minor) FROM supplier_payment_allocations WHERE supplier_payment_id=NEW.supplier_payment_id),0) FROM supplier_payments WHERE id=NEW.supplier_payment_id) THEN RAISE(ABORT,'supplier_payment_overallocation') END;
 END;
 CREATE TRIGGER IF NOT EXISTS trg_supplier_payment_alloc_no_update BEFORE UPDATE ON supplier_payment_allocations
