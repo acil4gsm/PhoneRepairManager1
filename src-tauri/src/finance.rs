@@ -134,15 +134,38 @@ pub async fn post_pos_sale(
     let session = auth_service::require_permission(op.connection(), &token, "sales.create").await.map_err(AppError::from_auth)?;
     let rate = fx_rate(op.connection(), &input.currency_code).await?;
     let mut tx = op.connection().begin().await?;
-    if let Some(existing) = sqlx::query("SELECT id, sale_number, subtotal_minor, discount_minor, total_minor, base_total_minor, currency_code FROM sales WHERE operation_uuid=?")
+    if let Some(existing) = sqlx::query("SELECT id,customer_id,sale_number,subtotal_minor,discount_minor,total_minor,base_total_minor,currency_code FROM sales WHERE operation_uuid=?")
         .bind(&input.operation_uuid).fetch_optional(&mut *tx).await? {
         let sale_id: String = existing.try_get("id")?;
         let invoice = sqlx::query("SELECT id,invoice_number FROM invoices WHERE sale_id=?").bind(&sale_id).fetch_one(&mut *tx).await?;
-        let result = PostedSale { sale_id, invoice_id: invoice.try_get("id")?, sale_number: existing.try_get("sale_number")?,
-            invoice_number: invoice.try_get("invoice_number")?, subtotal_minor: existing.try_get("subtotal_minor")?,
-            discount_minor: existing.try_get("discount_minor")?, total_minor: existing.try_get("total_minor")?,
-            base_total_minor: existing.try_get("base_total_minor")?, currency_code: existing.try_get("currency_code")? };
-        tx.commit().await?; return Ok(result);
+        let invoice_id:String=invoice.try_get("id")?;
+        let existing_customer:Option<String>=existing.try_get("customer_id")?;
+        let existing_sale_number:String=existing.try_get("sale_number")?;
+        let existing_invoice_number:String=invoice.try_get("invoice_number")?;
+        let existing_discount:i64=existing.try_get("discount_minor")?;
+        let existing_currency:String=existing.try_get("currency_code")?;
+        let mut existing_lines:Vec<(String,i64)>=sqlx::query_as("SELECT inventory_item_id,quantity FROM invoice_lines WHERE invoice_id=? ORDER BY inventory_item_id,quantity")
+            .bind(&invoice_id).fetch_all(&mut *tx).await?;
+        let mut requested_lines:Vec<(String,i64)>=input.lines.iter()
+            .map(|line|(line.inventory_item_id.clone(),line.quantity)).collect();
+        existing_lines.sort();
+        requested_lines.sort();
+        if existing_customer!=input.customer_id
+            ||existing_sale_number!=input.sale_number.trim()
+            ||existing_invoice_number!=input.invoice_number.trim()
+            ||existing_discount!=input.discount_minor
+            ||existing_currency!=input.currency_code
+            ||existing_lines!=requested_lines
+        {
+            tx.rollback().await?;
+            return Err(AppError::invalid_input());
+        }
+        let result = PostedSale { sale_id, invoice_id, sale_number: existing_sale_number,
+            invoice_number: existing_invoice_number, subtotal_minor: existing.try_get("subtotal_minor")?,
+            discount_minor: existing_discount, total_minor: existing.try_get("total_minor")?,
+            base_total_minor: existing.try_get("base_total_minor")?, currency_code: existing_currency };
+        tx.commit().await?;
+        return Ok(result);
     }
  if let Some(cid) = input.customer_id.as_deref() {
         let active: Option<i64> = sqlx::query_scalar("SELECT 1 FROM customers WHERE id=? AND is_archived=0").bind(cid).fetch_optional(&mut *tx).await?;
