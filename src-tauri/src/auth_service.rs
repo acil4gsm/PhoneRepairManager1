@@ -634,13 +634,13 @@ mod tests {
             .await
             .unwrap();
             assert!(authenticated.user.is_super_admin);
-            assert_eq!(authenticated.permissions.len(), 25);
+            assert_eq!(authenticated.permissions.len(), 30);
 
             let context = validate_session(&mut connection, &authenticated.token)
                 .await
                 .unwrap();
             assert_eq!(context.user.id, authenticated.user.id);
-            assert_eq!(context.permissions.len(), 25);
+            assert_eq!(context.permissions.len(), 30);
 
             let attempt_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM login_attempts")
                 .fetch_one(&mut *connection)

@@ -358,6 +358,9 @@ const en = {
   'finance.saveRate': "Save exchange rate",
   'finance.fxRateSaved': "Exchange rate saved.",
   'finance.fxRateFailed': "Could not save exchange rate.",
+  'finance.closeDay': "Close today’s financial summary",
+  'finance.dailyClosingPosted': "Daily closing snapshot saved.",
+  'finance.dailyClosingFailed': "Could not create the daily closing snapshot.",
 } as const
 
 export default en

@@ -90,6 +90,7 @@ async fn open_cash_session_id(tx: &mut Transaction<'_, sqlx::Sqlite>) -> Result<
         .fetch_optional(&mut **tx).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn add_cash_tx(
     tx: &mut Transaction<'_, sqlx::Sqlite>, session_id: &str, kind: &str,
     amount: i64, source_type: &str, source_id: &str, note: Option<&str>, actor: &str,
@@ -247,9 +248,13 @@ pub async fn record_payment(startup:State<'_,AppStartupState>,token:String,input
  let session=auth_service::require_permission(op.connection(),&token,"payments.manage").await.map_err(AppError::from_auth)?;
  let rate=fx_rate(op.connection(),&input.currency_code).await?;let base=convert_to_base(input.amount_minor,rate)?;
  let mut tx=op.connection().begin().await?;
- if let Some(existing)=sqlx::query("SELECT id,amount_minor,base_amount_minor,currency_code,method FROM payments WHERE operation_uuid=?").bind(&input.operation_uuid).fetch_optional(&mut *tx).await?{
-  let id:String=existing.try_get("id")?;let allocated:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM payment_allocations WHERE payment_id=?").bind(&id).fetch_one(&mut *tx).await?;
-  let record=PaymentRecord{id,payment_number:input.payment_number,amount_minor:existing.try_get("amount_minor")?,base_amount_minor:existing.try_get("base_amount_minor")?,currency_code:existing.try_get("currency_code")?,method:existing.try_get("method")?,unallocated_base_minor:base.saturating_sub(allocated)};
+ if let Some(existing)=sqlx::query("SELECT id,payment_number,customer_id,amount_minor,base_amount_minor,currency_code,method FROM payments WHERE operation_uuid=?").bind(&input.operation_uuid).fetch_optional(&mut *tx).await?{
+  let id:String=existing.try_get("id")?;let existing_number:String=existing.try_get("payment_number")?;let existing_customer:Option<String>=existing.try_get("customer_id")?;
+  let existing_amount:i64=existing.try_get("amount_minor")?;let existing_currency:String=existing.try_get("currency_code")?;let existing_method:String=existing.try_get("method")?;
+  if existing_number!=input.payment_number.trim()||existing_customer!=input.customer_id||existing_amount!=input.amount_minor||existing_currency!=input.currency_code||existing_method!=input.method{tx.rollback().await?;return Err(AppError::invalid_input());}
+  let existing_base:i64=existing.try_get("base_amount_minor")?;let allocated:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM payment_allocations WHERE payment_id=?").bind(&id).fetch_one(&mut *tx).await?;
+  let refunded:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM payment_refunds WHERE payment_id=?").bind(&id).fetch_one(&mut *tx).await?;
+  let record=PaymentRecord{id,payment_number:existing_number,amount_minor:existing_amount,base_amount_minor:existing_base,currency_code:existing_currency,method:existing_method,unallocated_base_minor:existing_base.saturating_sub(allocated).saturating_sub(refunded)};
   tx.commit().await?;return Ok(record);
  }
  let cash_session=if input.method=="cash"{Some(open_cash_session_id(&mut tx).await?.ok_or_else(AppError::invalid_input)?)}else{None};
@@ -338,7 +343,7 @@ pub async fn create_expense(startup:State<'_,AppStartupState>,token:String,input
  post_journal(&mut tx,&format!("J-EXP-{}",id),"expense",&id,&input.description,&s.user.id,&[
  JournalLine{code:EXPENSE_ACCOUNT,debit:input.amount_minor,credit:0,memo:"Operating expense"},
  JournalLine{code,debit:0,credit:input.amount_minor,memo:"Expense settlement"}]).await?;
- if let Some(sid)=cash.as_deref(){add_cash_tx(&mut tx,&sid,"cash_out",input.amount_minor,"expense",&id,Some(&input.description),&s.user.id).await?;}
+ if let Some(sid)=cash.as_deref(){add_cash_tx(&mut tx,sid,"cash_out",input.amount_minor,"expense",&id,Some(&input.description),&s.user.id).await?;}
  if input.method!="cash"{sqlx::query("INSERT INTO bank_transactions(id,transaction_number,direction,amount_minor,description,reference_text,created_by_user_id) VALUES(?,?,'out',?,?,?,?)").bind(new_id()?).bind(format!("BT-{}",id)).bind(input.amount_minor).bind(&input.description).bind(input.reference_text.as_deref()).bind(&s.user.id).execute(&mut *tx).await?;}
  auth_service::insert_audit(&mut tx,Some(&s.user.id),None,"expenses.post","expense",Some(&id),"success",None).await?;
  tx.commit().await?;Ok(id)

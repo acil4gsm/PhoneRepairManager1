@@ -360,6 +360,9 @@ const fr: Record<keyof typeof en, string> = {
   'finance.saveRate': "Enregistrer le taux",
   'finance.fxRateSaved': "Taux de change enregistré.",
   'finance.fxRateFailed': "Impossible d’enregistrer le taux.",
+  'finance.closeDay': "Clôturer le résumé financier du jour",
+  'finance.dailyClosingPosted': "Le relevé de clôture quotidien est enregistré.",
+  'finance.dailyClosingFailed': "Impossible de créer le relevé de clôture quotidien.",
 }
 
 export default fr

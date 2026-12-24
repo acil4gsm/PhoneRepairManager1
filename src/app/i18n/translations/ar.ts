@@ -360,6 +360,9 @@ const ar: Record<keyof typeof en, string> = {
   'finance.saveRate': "حفظ سعر الصرف",
   'finance.fxRateSaved': "تم حفظ سعر الصرف.",
   'finance.fxRateFailed': "تعذر حفظ سعر الصرف.",
+  'finance.closeDay': "إقفال ملخص اليوم المالي",
+  'finance.dailyClosingPosted': "تم حفظ ملخص الإقفال اليومي.",
+  'finance.dailyClosingFailed': "تعذر إنشاء ملخص الإقفال اليومي.",
 }
 
 export default ar
