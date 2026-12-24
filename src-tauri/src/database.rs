@@ -28,6 +28,16 @@ pub struct DatabaseState {
 }
 
 impl DatabaseState {
+    /// Builds a database state around a disposable pool for command-level tests.
+    #[cfg(test)]
+    pub(crate) fn from_test_pool(pool: SqlitePool) -> Self {
+        Self {
+            pool,
+            database_path: PathBuf::new(),
+            lifecycle: DatabaseLifecycle::new(),
+        }
+    }
+
     /// Initializes SQLCipher and runs the currently bundled migrations.
     ///
     /// Existing databases without a stored key are rejected by the key manager.
