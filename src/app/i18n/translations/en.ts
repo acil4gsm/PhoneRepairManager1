@@ -77,7 +77,7 @@ const en = {
   'settings.backup.automaticDescription': 'Set up a one-time recovery code before enabling scheduled encrypted backups. The code is shown once; save it outside this computer.',
   'settings.backup.automaticConfigured': 'Automatic backup recovery is configured securely on this Windows account.',
   'settings.backup.createAutomaticNow': 'Create automatic backup now',
-  'settings.backup.dailySchedule': 'When recovery is configured, the app creates one encrypted backup each day at 02:00 local time. If the app was closed at that time, it creates one catch-up backup after the next launch.',
+  'settings.backup.dailySchedule': 'While the app is running and recovery is configured, it creates one encrypted backup each day at 02:00 local time. If it was closed at that time, it creates one catch-up backup after the next launch.',
   'settings.backup.externalDirectory': 'External backup folder (optional)',
   'settings.backup.externalDirectoryHint': 'For example: E:\\PhoneRepairManagerBackups',
   'settings.backup.externalDirectoryDescription': 'A verified internal backup is always created first. Copies are mirrored here when the drive is available; failed copies are retried automatically. Choose a folder outside the app data directory.',
