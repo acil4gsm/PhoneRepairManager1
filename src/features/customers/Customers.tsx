@@ -115,7 +115,7 @@ export default function Customers({
         customer.address ?? '',
       ].some(value => value.toLocaleLowerCase(locale).includes(normalized)),
     )
-  }, [customers, query])
+  }, [customers, query, language])
 
   function openCreate() {
     setEditing(null)
