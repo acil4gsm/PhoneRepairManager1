@@ -315,7 +315,12 @@ pub async fn create_customer(
     input: CreateCustomerInput,
 ) -> Result<CustomerRecord, AppError> {
     let CreateCustomerInput {
-        customer_number, full_name, phone, email, address, notes,
+        customer_number,
+        full_name,
+        phone,
+        email,
+        address,
+        notes,
     } = input;
     let token = Zeroizing::new(token);
     validate_customer_fields(
@@ -378,7 +383,14 @@ pub async fn update_customer(
     input: UpdateCustomerInput,
 ) -> Result<CustomerRecord, AppError> {
     let UpdateCustomerInput {
-        customer_id, expected_version, customer_number, full_name, phone, email, address, notes,
+        customer_id,
+        expected_version,
+        customer_number,
+        full_name,
+        phone,
+        email,
+        address,
+        notes,
     } = input;
     let token = Zeroizing::new(token);
     if customer_id.len() != 36 || expected_version < 1 {
