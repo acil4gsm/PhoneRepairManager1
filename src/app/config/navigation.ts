@@ -10,6 +10,7 @@ import {
   Wallet,
   BarChart3,
   Settings,
+  ClipboardClock,
 } from 'lucide-react'
 
 import type { LucideIcon } from 'lucide-react'
