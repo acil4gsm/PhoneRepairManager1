@@ -84,7 +84,7 @@ fn core_mvp_tables_are_created_by_additive_migrations() {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(schema_version, 18);
+        assert_eq!(schema_version, 19);
         let supplier_credit_account: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM financial_accounts WHERE code='1300' AND account_type='asset' AND normal_side='debit' AND is_active=1",
         ).fetch_one(&pool).await.unwrap();
