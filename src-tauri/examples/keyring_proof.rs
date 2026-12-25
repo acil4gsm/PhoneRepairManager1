@@ -15,15 +15,14 @@ static STORE_INITIALIZED: OnceLock<bool> = OnceLock::new();
 
 #[cfg(windows)]
 fn entry() -> Result<Entry, Box<dyn std::error::Error>> {
-    let initialized = STORE_INITIALIZED.get_or_init(|| {
-        match windows_native_keyring_store::Store::new() {
+    let initialized =
+        STORE_INITIALIZED.get_or_init(|| match windows_native_keyring_store::Store::new() {
             Ok(store) => {
                 keyring_core::set_default_store(store);
                 true
             }
             Err(_) => false,
-        }
-    });
+        });
     if !initialized {
         return Err(std::io::Error::other("Windows Credential Manager is unavailable.").into());
     }
@@ -42,7 +41,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             entry.delete_credential()?;
         }
         Err(Error::NoEntry) => {}
-        Err(error) => return Err(std::io::Error::other(format!("Credential read failed: {error:?}")).into()),
+        Err(error) => {
+            return Err(std::io::Error::other(format!("Credential read failed: {error:?}")).into());
+        }
     }
 
     const SECRET_V1: &[u8] = b"keyring-proof-test-secret-v1";
@@ -68,7 +69,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _secret = Zeroizing::new(secret);
             return Err(std::io::Error::other("Credential still exists after deletion.").into());
         }
-        Err(error) => return Err(std::io::Error::other(format!("Unexpected post-delete error: {error:?}")).into()),
+        Err(error) => {
+            return Err(
+                std::io::Error::other(format!("Unexpected post-delete error: {error:?}")).into(),
+            );
+        }
     }
 
     println!("KEYRING PROOF: ALL TESTS PASSED");
