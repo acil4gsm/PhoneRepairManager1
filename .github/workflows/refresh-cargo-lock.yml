@@ -1,0 +1,78 @@
+name: Refresh Windows Cargo lockfile
+
+on:
+  push:
+    branches: [feature/mvp-windows-foundation]
+    paths:
+      - "src-tauri/Cargo.toml"
+      - ".github/workflows/refresh-cargo-lock.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-cargo-lock-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  refresh-and-verify:
+    name: Refresh and verify Windows dependency lockfile
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Refresh selected dependency resolution
+        shell: pwsh
+        run: cargo update --manifest-path src-tauri/Cargo.toml -p keyring -p serde -p pin-project-lite
+
+      - name: Verify unsupported Unix credential backends are absent
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lock = Get-Content -LiteralPath 'src-tauri/Cargo.lock' -Raw
+          foreach ($crate in @('zbus', 'zbus_names', 'zvariant', 'zvariant_derive', 'zbus-secret-service-keyring-store')) {
+            if ($lock -match "(?m)^name = `"$crate`"$") {
+              throw "Unexpected Unix-only credential backend dependency remains in Cargo.lock: $crate"
+            }
+          }
+          foreach ($entry in @(
+            @{ Name = 'serde'; Version = '1.0.229' },
+            @{ Name = 'serde_core'; Version = '1.0.229' },
+            @{ Name = 'serde_derive'; Version = '1.0.229' },
+            @{ Name = 'pin-project-lite'; Version = '0.2.17' }
+          )) {
+            $pattern = "(?m)^name = `"$($entry.Name)`"?
+version = `"$($entry.Version)`""
+            if ($lock -match $pattern) {
+              throw "Yanked crate version remains: $($entry.Name) $($entry.Version)"
+            }
+          }
+
+      - name: Check formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: Run Rust tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
+
+      - name: Run Clippy
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Build Windows release binary
+        run: cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Upload refreshed Cargo lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: refreshed-cargo-lock
+          path: src-tauri/Cargo.lock
+          if-no-files-found: error
+          retention-days: 3
