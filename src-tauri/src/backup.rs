@@ -1070,33 +1070,30 @@ mod tests {
         let rollback_path = directory.join(".prm-restore.rollback");
 
         fs::write(&staged_path, b"uncommitted staged database").unwrap();
-        assert!(remove_uncommitted_staged_restore(
-            &marker_path,
-            &staged_path,
-            &rollback_path
-        )
-        .unwrap());
+        assert!(
+            remove_uncommitted_staged_restore(&marker_path, &staged_path, &rollback_path).unwrap()
+        );
         assert!(!staged_path.exists());
 
         fs::write(&staged_path, b"committed staged database").unwrap();
         fs::write(&marker_path, b"PRMRESTORE01").unwrap();
-        assert!(!remove_uncommitted_staged_restore(
-            &marker_path,
-            &staged_path,
-            &rollback_path
-        )
-        .unwrap());
-        assert_eq!(fs::read(&staged_path).unwrap(), b"committed staged database");
+        assert!(
+            !remove_uncommitted_staged_restore(&marker_path, &staged_path, &rollback_path).unwrap()
+        );
+        assert_eq!(
+            fs::read(&staged_path).unwrap(),
+            b"committed staged database"
+        );
 
         fs::remove_file(&marker_path).unwrap();
         fs::write(&rollback_path, b"original database").unwrap();
-        assert!(!remove_uncommitted_staged_restore(
-            &marker_path,
-            &staged_path,
-            &rollback_path
-        )
-        .unwrap());
-        assert_eq!(fs::read(&staged_path).unwrap(), b"committed staged database");
+        assert!(
+            !remove_uncommitted_staged_restore(&marker_path, &staged_path, &rollback_path).unwrap()
+        );
+        assert_eq!(
+            fs::read(&staged_path).unwrap(),
+            b"committed staged database"
+        );
 
         fs::remove_dir_all(directory).unwrap();
     }
