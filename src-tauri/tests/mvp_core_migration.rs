@@ -903,7 +903,6 @@ fn phase_six_bank_reconciliation_matches_statement_and_locks_cleared_transaction
     });
 }
 
-
 #[test]
 fn supplier_credit_note_lines_must_belong_to_the_exact_source_bill() {
     run(async {
@@ -922,8 +921,12 @@ fn supplier_credit_note_lines_must_belong_to_the_exact_source_bill() {
             .bind("Migration Test").bind("$argon2id$test-hash")
             .execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO suppliers(id,supplier_code,name) VALUES(?,?,?)")
-            .bind(supplier_id).bind("SUP-CN-TEST").bind("Credit Note Test Supplier")
-            .execute(&pool).await.unwrap();
+            .bind(supplier_id)
+            .bind("SUP-CN-TEST")
+            .bind("Credit Note Test Supplier")
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::query("INSERT INTO inventory_items(id,sku,name,category,cost_minor,sale_price_minor) VALUES(?,?,?,?,?,?)")
             .bind(item_id).bind("CN-ITEM").bind("Credit Note Item").bind("spares")
             .bind(500_i64).bind(750_i64).execute(&pool).await.unwrap();
@@ -947,13 +950,19 @@ fn supplier_credit_note_lines_must_belong_to_the_exact_source_bill() {
             .bind("00000000-0000-4000-8000-000000000909")
             .bind(note_id).bind(line_b).bind(item_id).bind("CN-ITEM").bind("Credit Note Item")
             .execute(&pool).await;
-        assert!(cross_bill.is_err(), "a credit note must not consume a line from another bill, even for the same supplier");
+        assert!(
+            cross_bill.is_err(),
+            "a credit note must not consume a line from another bill, even for the same supplier"
+        );
 
         let exact_bill = sqlx::query("INSERT INTO supplier_credit_note_lines(id,supplier_credit_note_id,supplier_bill_line_id,inventory_item_id,sku_snapshot,name_snapshot,credited_quantity,unit_cost_minor,amount_minor,base_amount_minor) VALUES(?,?,?,?,?,?,1,500,500,500)")
             .bind("00000000-0000-4000-8000-000000000910")
             .bind(note_id).bind(line_a).bind(item_id).bind("CN-ITEM").bind("Credit Note Item")
             .execute(&pool).await;
-        assert!(exact_bill.is_ok(), "a credit note line from its own source bill should be accepted");
+        assert!(
+            exact_bill.is_ok(),
+            "a credit note line from its own source bill should be accepted"
+        );
 
         sqlx::query("UPDATE supplier_credit_notes SET status='posted',posted_by_user_id=?,posted_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?")
             .bind(user_id).bind(note_id).execute(&pool).await.unwrap();
@@ -968,7 +977,10 @@ fn supplier_credit_note_lines_must_belong_to_the_exact_source_bill() {
             .execute(&pool).await.unwrap();
         let over_credit_post = sqlx::query("UPDATE supplier_credit_notes SET status='posted',posted_by_user_id=?,posted_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?")
             .bind(user_id).bind(second_note_id).execute(&pool).await;
-        assert!(over_credit_post.is_err(), "posting must reject cumulative credits above the invoiced quantity and amount");
+        assert!(
+            over_credit_post.is_err(),
+            "posting must reject cumulative credits above the invoiced quantity and amount"
+        );
 
         pool.close().await;
     });
