@@ -694,7 +694,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod permission_matrix_tests {
     use super::*;
@@ -778,7 +777,14 @@ mod permission_matrix_tests {
                     .is_ok(),
                 "technicians must be able to manage repair workflows"
             );
-            for denied in ["inventory.manage", "purchasing.manage", "sales.create", "users.manage", "roles.manage", "backup.manage"] {
+            for denied in [
+                "inventory.manage",
+                "purchasing.manage",
+                "sales.create",
+                "users.manage",
+                "roles.manage",
+                "backup.manage",
+            ] {
                 assert!(
                     matches!(
                         require_permission(&mut connection, &technician.token, denied).await,
