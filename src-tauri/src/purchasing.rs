@@ -4,6 +4,7 @@ use sqlx::{Connection, Row};
 use tauri::State;
 use zeroize::Zeroizing;
 
+use crate::finance::{post_journal, JournalLine};
 use crate::{
     app_error::AppError,
     auth_service,
@@ -367,13 +368,22 @@ pub async fn post_purchase_receipt(startup:State<'_,AppStartupState>,token:Strin
  if status!="draft"||version!=expected_version{tx.rollback().await?;return Err(AppError::invalid_input());}
  let lines=sqlx::query("SELECT prl.id,prl.purchase_order_line_id,prl.received_quantity,prl.unit_cost_minor,pol.inventory_item_id FROM purchase_receipt_lines prl JOIN purchase_order_lines pol ON pol.id=prl.purchase_order_line_id WHERE prl.receipt_id=?").bind(&receipt_id).fetch_all(&mut *tx).await?;
  if lines.is_empty(){tx.rollback().await?;return Err(AppError::invalid_input());}
+ let mut receipt_value_minor=0_i64;
  for line in lines{
   let line_id:String=line.try_get("id")?;let po_line_id:String=line.try_get("purchase_order_line_id")?;let qty:i64=line.try_get("received_quantity")?;let cost:i64=line.try_get("unit_cost_minor")?;let item_id:String=line.try_get("inventory_item_id")?;
+  let line_value=qty.checked_mul(cost).ok_or_else(AppError::invalid_input)?;
+  receipt_value_minor=receipt_value_minor.checked_add(line_value).ok_or_else(AppError::invalid_input)?;
   let updated=sqlx::query("UPDATE purchase_order_lines SET received_quantity=received_quantity+?,version=version+1 WHERE id=? AND received_quantity+?<=ordered_quantity").bind(qty).bind(&po_line_id).bind(qty).execute(&mut *tx).await?;
   if updated.rows_affected()!=1{tx.rollback().await?;return Err(AppError::invalid_input());}
   let movement_id=new_id()?;
   sqlx::query("INSERT INTO inventory_movements(id,inventory_item_id,quantity_delta,movement_type,reference_type,reference_id,unit_cost_minor,note,created_by_user_id) VALUES(?,?,?,'purchase','purchase_receipt_line',?,?,?,?)")
    .bind(movement_id).bind(item_id).bind(qty).bind(&line_id).bind(cost).bind(format!("Purchase receipt {}",receipt_id)).bind(&session.user.id).execute(&mut *tx).await?;
+ }
+ if receipt_value_minor>0 {
+  post_journal(&mut tx,&format!("J-RECEIPT-{}",receipt_id),"purchase_receipt",&receipt_id,"Goods received not invoiced",&session.user.id,&[
+   JournalLine{code:"1200",debit:receipt_value_minor,credit:0,memo:"Inventory received"},
+   JournalLine{code:"2200",debit:0,credit:receipt_value_minor,memo:"Goods received not invoiced"},
+  ]).await?;
  }
  let updated=sqlx::query("UPDATE purchase_receipts SET status='posted',received_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'),posted_by_user_id=?,version=version+1 WHERE id=? AND status='draft' AND version=?")
   .bind(&session.user.id).bind(&receipt_id).bind(expected_version).execute(&mut *tx).await?;
