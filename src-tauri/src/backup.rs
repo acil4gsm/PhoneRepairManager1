@@ -999,6 +999,30 @@ mod tests {
         assert_eq!(&actual[..], &expected[..]);
     }
     #[test]
+    fn no_replace_publication_is_atomic_and_preserves_existing_destination() {
+        let directory = std::env::temp_dir().join(format!(
+            "prm-backup-publish-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let first = directory.join("first.partial");
+        let second = directory.join("second.partial");
+        let destination = directory.join("published.prmbak");
+        fs::write(&first, b"verified archive one").unwrap();
+        publish_file_without_replace(&first, &destination).unwrap();
+        assert!(!first.exists());
+        assert_eq!(fs::read(&destination).unwrap(), b"verified archive one");
+
+        fs::write(&second, b"verified archive two").unwrap();
+        let error = publish_file_without_replace(&second, &destination).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert!(second.exists());
+        assert_eq!(fs::read(&destination).unwrap(), b"verified archive one");
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
     fn sqlcipher_key_expression_uses_raw_key_syntax() {
         let key = [0xab; KEY_LENGTH];
         assert_eq!(
