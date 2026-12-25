@@ -105,6 +105,7 @@ pub fn run() {
             finance::create_fx_rate,
             finance::get_finance_summary,
             finance::create_supplier_bill,
+            finance::list_supplier_billable_receipt_lines,
             finance::record_supplier_payment,
             finance::create_credit_note,
             finance::record_payment_refund,
