@@ -973,10 +973,13 @@ mod tests {
                 0
             };
             fs::write(&path, &unsupported).unwrap();
-            assert!(matches!(
-                read_header(&mut File::open(&path).unwrap()),
-                Err(BackupError::UnsupportedVersion)
-            ), "V2 identifier byte at offset {identifier_offset} must be rejected");
+            assert!(
+                matches!(
+                    read_header(&mut File::open(&path).unwrap()),
+                    Err(BackupError::UnsupportedVersion)
+                ),
+                "V2 identifier byte at offset {identifier_offset} must be rejected"
+            );
         }
         let _ = fs::remove_dir_all(directory);
     }
