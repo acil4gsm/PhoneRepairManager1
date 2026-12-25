@@ -61,11 +61,12 @@ A successful GitHub CI run proves only the checks that ran. A Windows x64 compil
 
 ## Current CI evidence
 
-The audited branch is `feature/mvp-windows-foundation`. CI evidence must always be tied to the exact commit SHA:
+The audited branch is `feature/mvp-windows-foundation`. CI evidence is tied to the exact commit SHA; historical runs are not substituted for later commits.
 
-- Commit `25e1b40350ae907a9d2cc07b3121cb7517791187`: Frontend CI run `51761388149`, Rust CI run `51761388171` (formatting, Rust tests, and Clippy), and Windows x64 desktop build run `51761388154` all completed successfully.
-- The above evidence is tied to this exact commit; later commits require their own CI evidence before being described as verified.
-- CI compile success is not equivalent to Windows 10/11 installation, upgrade/uninstall, signing, Smart App Control, LAN, or full restore acceptance.
+- Commit `2683803cd9bebab9a88b1088a506d482fe880055`: Rust CI push run `51792792391` and PR run `51792796858` passed formatting, Rust tests, and Clippy. Windows x64 desktop build push run `51792792291` and PR run `51792796923` passed. Frontend CI PR run `51792796854` passed unit tests, ESLint, and production build.
+- This commit adds a negative-path integration assertion to the encrypted backup round-trip test: a corrupted archive passed to `stage_restore` must fail without leaving a staged database, restore marker, or rollback file. The assertion runs before any OS credential-store write is reached, so it does not require a CI keyring fixture.
+- The immediately preceding restore-lock correction commit `b4a243eb82ecd85cc966828ab78ee14413a57c59` also passed Rust CI, Windows x64 desktop build, and Frontend CI (push and PR runs).
+- CI compile/test success is not equivalent to Windows 10/11 installation, upgrade/uninstall, signing, Smart App Control, LAN, or full restore acceptance. Successful failure-path staging coverage does not replace a successful end-to-end restore activation drill.
 
 ## Change control
 
