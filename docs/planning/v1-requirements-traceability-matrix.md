@@ -91,4 +91,4 @@ The audited branch is `feature/mvp-windows-foundation`. CI evidence is tied to t
 - Runtime create/list/post commands, balanced Dr AP / Cr Inventory journal entries, supplier payment/credit balance treatment, return stock movement, UI, and integration tests are not implemented. Treat this as a database foundation only.
 - No CI runs were returned for the current migration head; SQL migration execution and all CI acceptance remain pending.
 
-- Schema version 16 adds exact source-bill-line ownership checks on credit-note line insertion and posting. A same-supplier line from a different bill is explicitly rejected. A disposable-SQLite regression test now covers this cross-bill case; it is not yet CI-verified.
+- Schema version 16 adds exact source-bill-line ownership checks on credit-note line insertion and posting. A same-supplier line from a different bill is explicitly rejected. A disposable-SQLite regression test now covers this cross-bill case; it is not yet CI-verified. A second regression scenario verifies that cumulative quantity/amount limits are rechecked when a second draft is posted after an earlier credit note has posted; CI is pending.
