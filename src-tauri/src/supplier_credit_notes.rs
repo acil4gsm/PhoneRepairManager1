@@ -1,6 +1,6 @@
 //! Supplier credit notes: immutable bill-line provenance, atomic AP/inventory posting.
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, Transaction};
+use sqlx::Row;
 use tauri::State;
 use zeroize::Zeroizing;
 
