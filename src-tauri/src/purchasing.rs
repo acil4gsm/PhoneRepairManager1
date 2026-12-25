@@ -878,6 +878,7 @@ mod purchasing_command_tests {
                 )
                 .bind(&supplier.id)
                 .bind(&supplier.id)
+                .bind(&supplier.id)
                 .fetch_one(operation.connection())
                 .await
                 .expect("supplier GRNI balance should be queryable")
