@@ -944,7 +944,7 @@ mod purchasing_command_tests {
             .expect("inventory should remain readable after supplier return");
             assert_eq!(items[0].quantity_on_hand, 6);
 
-            let over_grni_return = create_supplier_return(
+            let rejected_grni_return = create_supplier_return(
                 startup.clone(),
                 session.token.clone(),
                 CreateSupplierReturnInput {
@@ -959,18 +959,10 @@ mod purchasing_command_tests {
                 },
             )
             .await
-            .expect("return draft may be recorded before posting validation");
-            let rejected_grni_return = post_supplier_return(
-                startup.clone(),
-                session.token.clone(),
-                over_grni_return.id,
-                over_grni_return.version,
-            )
-            .await
-            .expect_err("supplier return cannot exceed the supplier's unbilled GRNI balance");
+            .expect_err("supplier return must match an exact posted receipt cost");
             assert_eq!(rejected_grni_return.code, crate::app_error::AppErrorCode::InvalidInput);
 
-            let excessive_return = create_supplier_return(
+            let rejected_return = create_supplier_return(
                 startup.clone(),
                 session.token.clone(),
                 CreateSupplierReturnInput {
@@ -985,15 +977,7 @@ mod purchasing_command_tests {
                 },
             )
             .await
-            .expect("excessive return draft can be saved for review");
-            let rejected_return = post_supplier_return(
-                startup.clone(),
-                session.token.clone(),
-                excessive_return.id,
-                excessive_return.version,
-            )
-            .await
-            .expect_err("supplier return cannot make on-hand stock negative");
+            .expect_err("supplier return cannot exceed the unbilled quantity on its source receipt line");
             assert_eq!(rejected_return.code, crate::app_error::AppErrorCode::InvalidInput);
             let items = list_inventory_items(
                 startup.clone(),
