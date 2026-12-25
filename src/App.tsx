@@ -317,6 +317,7 @@ function App() {
             canReadUsers={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('users.read'))}
             canManageUsers={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('users.manage'))}
             canManageRoles={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('roles.manage'))}
+            canReadAudit={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('audit.read'))}
           />
 
           <footer
