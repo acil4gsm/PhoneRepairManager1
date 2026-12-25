@@ -2,7 +2,7 @@
 
 A Windows desktop application in active development for small and medium phone-repair shops.
 
-> **Development status:** this is an MVP implementation branch, not a production release. The backend foundations now include encrypted SQLite storage, authentication/session handling, role and permission schema, audit records, core customer/device/repair/inventory tables, and manual backup/restore staging. The shop-facing CRUD screens and end-to-end workflows are still incomplete. Do not use this build with real shop operations or customer data.
+> **Development status:** this is an active MVP implementation branch, not a production release. It includes working service-backed screens and backend workflows for customers, devices, repairs, inventory, purchasing, POS/finance, employees, dashboard reporting, and encrypted backup/restore staging. However, multiple end-to-end acceptance suites, licensing, LAN Host/Client, production installer hardening, and Windows 10/11 installation and recovery drills remain incomplete. Do not use this build with real shop operations or customer data.
 
 ## Product direction
 
