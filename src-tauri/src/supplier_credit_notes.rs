@@ -384,6 +384,28 @@ mod tests {
     }
 
     #[test]
+    fn fully_paid_supplier_bill_credit_posts_entire_amount_to_supplier_credit_asset() {
+        run(async {
+            let app=test_app().await;let startup=app.state::<AppStartupState>();
+            let admin=bootstrap_super_admin(startup.clone(),"credit-full-admin".into(),"Credit Full Admin".into(),"test-only-password-long-enough".into(),Some("credit-note-full".into())).await.unwrap();
+            let (bill,_items,lines)=seed_bill(startup.clone(),&admin.user.id,"61",Some(20000)).await;
+            let draft=create_supplier_credit_note(startup.clone(),admin.token.clone(),CreateSupplierCreditNoteInput{
+                credit_note_number:"CN-FULL-61".into(),supplier_bill_id:bill.clone(),reason:"Fully paid bill return".into(),
+                lines:vec![SupplierCreditNoteLineInput{supplier_bill_line_id:lines[0].clone(),credited_quantity:7}],
+            }).await.unwrap();
+            post_supplier_credit_note(startup.clone(),admin.token.clone(),draft.id.clone(),draft.version).await.unwrap();
+            let pool=startup.database().unwrap().test_pool();
+            let journal:String=sqlx::query_scalar("SELECT id FROM journal_entries WHERE source_type='supplier_credit_note' AND source_id=?").bind(&draft.id).fetch_one(pool).await.unwrap();
+            let asset:i64=sqlx::query_scalar("SELECT COALESCE(SUM(jl.debit_minor),0) FROM journal_lines jl JOIN financial_accounts fa ON fa.id=jl.account_id WHERE jl.journal_entry_id=? AND fa.code='1300'").bind(&journal).fetch_one(pool).await.unwrap();
+            let ap:i64=sqlx::query_scalar("SELECT COALESCE(SUM(jl.debit_minor),0) FROM journal_lines jl JOIN financial_accounts fa ON fa.id=jl.account_id WHERE jl.journal_entry_id=? AND fa.code='2000'").bind(&journal).fetch_one(pool).await.unwrap();
+            assert_eq!(asset,7000);assert_eq!(ap,0);
+            let allocations:i64=sqlx::query_scalar("SELECT SUM(amount_base_minor) FROM supplier_payment_allocations WHERE supplier_bill_id=?").bind(&bill).fetch_one(pool).await.unwrap();
+            assert_eq!(allocations,20000);
+            if let Some(db)=startup.database(){db.shutdown().await;}
+        });
+    }
+
+    #[test]
     fn cancelled_draft_has_no_posting_effect_and_cannot_be_posted() {
         run(async {
             let app=test_app().await;let startup=app.state::<AppStartupState>();
