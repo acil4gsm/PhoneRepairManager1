@@ -298,8 +298,8 @@ mod tests {
         let mut a=Box::pin(a);let mut b=Box::pin(b);
         let mut a_result=None;let mut b_result=None;
         std::future::poll_fn(move |cx| {
-            if a_result.is_none() { if let Poll::Ready(value)=a.as_mut().poll(cx) { a_result=Some(value); } }
-            if b_result.is_none() { if let Poll::Ready(value)=b.as_mut().poll(cx) { b_result=Some(value); } }
+            if a_result.is_none() && let Poll::Ready(value)=a.as_mut().poll(cx) { a_result=Some(value); }
+            if b_result.is_none() && let Poll::Ready(value)=b.as_mut().poll(cx) { b_result=Some(value); }
             if a_result.is_some() && b_result.is_some() {
                 Poll::Ready((a_result.take().unwrap(),b_result.take().unwrap()))
             } else { Poll::Pending }
