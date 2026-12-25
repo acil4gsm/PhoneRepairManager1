@@ -454,7 +454,19 @@ pub async fn create_supplier_bill(startup:State<'_,AppStartupState>,token:String
   let Some(order)=order else{tx.rollback().await?;return Err(AppError::invalid_input());};
   let order_supplier:String=order.try_get("supplier_id")?;
   let order_status:String=order.try_get("status")?;
-  if order_supplier!=input.supplier_id||order_status=="cancelled"||order_status=="draft"{
+  if order_supplier!=input.supplier_id||!matches!(order_status.as_str(),"partially_received"|"received"){
+   tx.rollback().await?;return Err(AppError::invalid_input());
+  }
+  let received_value:i64=sqlx::query_scalar(
+   "SELECT COALESCE(SUM(prl.received_quantity*prl.unit_cost_minor),0) FROM purchase_receipt_lines prl JOIN purchase_receipts pr ON pr.id=prl.receipt_id WHERE pr.purchase_order_id=? AND pr.status='posted'"
+  ).bind(purchase_order_id).fetch_one(&mut *tx).await?;
+  let already_billed:i64=sqlx::query_scalar(
+   "SELECT COALESCE(SUM(base_total_minor),0) FROM supplier_bills WHERE purchase_order_id=? AND status<>'cancelled'"
+  ).bind(purchase_order_id).fetch_one(&mut *tx).await?;
+  let Some(remaining_received_value)=received_value.checked_sub(already_billed) else{
+   tx.rollback().await?;return Err(AppError::invalid_input());
+  };
+  if received_value<=0||remaining_received_value<0||base>remaining_received_value{
    tx.rollback().await?;return Err(AppError::invalid_input());
   }
  }
