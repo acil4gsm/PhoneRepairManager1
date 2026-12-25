@@ -30,6 +30,7 @@ export default function Sidebar({
   collapsed,
   sidebarOpen,
   theme,
+  canReadAudit,
   onNavigate,
   onClose,
   onToggleCollapse,
