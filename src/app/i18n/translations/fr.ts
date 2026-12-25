@@ -343,6 +343,7 @@ const fr: Record<keyof typeof en, string> = {
   'finance.postExpense': "Valider la dépense",
   'finance.newSupplierBill': "Enregistrer une facture fournisseur",
   'finance.selectSupplier': "Choisir un fournisseur",
+  'finance.purchaseOrderLink': 'Lier à un bon de commande reçu (facultatif)',
   'finance.billNumber': "Numéro de facture fournisseur",
   'finance.postBill': "Valider la facture fournisseur",
   'finance.supplierBills': "Dettes fournisseurs",
