@@ -363,6 +363,8 @@ const en = {
   'finance.selectSupplier': "Select supplier",
   'finance.purchaseOrderLink': 'Link a received purchase order (optional)',
   'finance.purchaseOrderLimitNote': 'The linked bill cannot exceed the posted received-goods value for this order. Matching is currently aggregate, not line-by-line.',
+  'finance.purchaseOrderLineNote': 'Choose quantities from posted receipt lines. Unit costs are taken from the receipt and the total is calculated automatically.',
+  'finance.remaining': 'Remaining quantity',
   'finance.billNumber': "Supplier bill number",
   'finance.postBill': "Post supplier bill",
   'finance.supplierBills': "Supplier payables",
