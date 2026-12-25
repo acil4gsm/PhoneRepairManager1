@@ -114,6 +114,8 @@ export default function PageRenderer({
           calendarSettings={calendarSettings}
           t={t}
           onNavigate={onNavigate}
+          authToken={authToken}
+          permissions={permissions}
         />
       ) : activePage === 'Customers' ? (
         <Customers
