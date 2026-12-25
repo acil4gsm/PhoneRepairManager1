@@ -308,7 +308,7 @@ mod tests {
             .bind(&supplier).bind(format!("SUP-{suffix}")).bind("Credit Supplier").execute(pool).await.unwrap();
         sqlx::query("INSERT INTO supplier_bills(id,bill_number,supplier_id,currency_code,fx_rate_micros,total_minor,base_total_minor,status,created_by_user_id) VALUES(?,?,?,'DZD',1000000,20000,20000,?,?)")
             .bind(&bill).bind(format!("BILL-{suffix}")).bind(&supplier)
-            .bind(if paid.unwrap_or(0)>0{"partially_paid"}else{"issued"}).bind(user_id).execute(pool).await.unwrap();
+            .bind(if paid.unwrap_or(0)>=20000{"paid"}else if paid.unwrap_or(0)>0{"partially_paid"}else{"issued"}).bind(user_id).execute(pool).await.unwrap();
         let mut items=Vec::new();let mut lines=Vec::new();
         for n in 1..=2 {
             let item=format!("00000000-0000-4000-8000-00000000{}0{}",suffix,n+2);
@@ -363,7 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn paid_supplier_bill_credit_uses_asset_account_and_preserves_payment_allocations() {
+    fn partially_paid_supplier_bill_credit_splits_ap_and_supplier_credit_asset_without_rewriting_payment() {
         run(async {
             let app=test_app().await;let startup=app.state::<AppStartupState>();
             let admin=bootstrap_super_admin(startup.clone(),"credit-paid-admin".into(),"Credit Paid Admin".into(),"test-only-password-long-enough".into(),Some("credit-note-paid".into())).await.unwrap();
@@ -374,7 +374,7 @@ mod tests {
             let journal:String=sqlx::query_scalar("SELECT id FROM journal_entries WHERE source_type='supplier_credit_note' AND source_id=?").bind(&draft.id).fetch_one(pool).await.unwrap();
             let asset:i64=sqlx::query_scalar("SELECT COALESCE(SUM(jl.debit_minor),0) FROM journal_lines jl JOIN financial_accounts fa ON fa.id=jl.account_id WHERE jl.journal_entry_id=? AND fa.code='1300'").bind(&journal).fetch_one(pool).await.unwrap();
             let ap:i64=sqlx::query_scalar("SELECT COALESCE(SUM(jl.debit_minor),0) FROM journal_lines jl JOIN financial_accounts fa ON fa.id=jl.account_id WHERE jl.journal_entry_id=? AND fa.code='2000'").bind(&journal).fetch_one(pool).await.unwrap();
-            assert_eq!(asset,7000);assert_eq!(ap,0);
+            assert_eq!(asset,2000);assert_eq!(ap,5000);
             let allocated:i64=sqlx::query_scalar("SELECT SUM(amount_base_minor) FROM supplier_payment_allocations WHERE supplier_bill_id=?").bind(&bill).fetch_one(pool).await.unwrap();
             assert_eq!(allocated,15000,"historical allocations must remain unchanged");
             let stock:i64=sqlx::query_scalar("SELECT quantity_on_hand FROM inventory_items WHERE id=?").bind(&items[0]).fetch_one(pool).await.unwrap();
