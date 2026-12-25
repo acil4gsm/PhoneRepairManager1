@@ -4062,8 +4062,8 @@ mod audit_event_tests {
             assert_eq!(second_page.len(), 1);
             assert_eq!(second_page[0].id, "11111111-1111-4111-8111-111111111111");
 
-            let serialized = serde_json::to_value(&first_page[0])
-                .expect("safe audit record should serialize");
+            let serialized =
+                serde_json::to_value(&first_page[0]).expect("safe audit record should serialize");
             let keys = serialized
                 .as_object()
                 .expect("audit record should serialize as an object")
