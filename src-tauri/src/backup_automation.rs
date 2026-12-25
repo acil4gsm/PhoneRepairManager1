@@ -452,7 +452,7 @@ fn copy_archive_atomically(source: &Path, destination: &Path) -> Result<bool, io
                 "external copy hash mismatch",
             ));
         }
-        fs::rename(&temporary, destination)?;
+        backup::publish_file_without_replace(&temporary, destination)?;
         Ok(true)
     })();
     if result.is_err() {
