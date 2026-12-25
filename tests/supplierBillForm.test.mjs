@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { calculateSupplierBillReceiptSelection } from '../src/features/finance/supplierBillForm.ts'
+import { calculateSupplierBillReceiptLineTotal, calculateSupplierBillReceiptSelection } from '../src/features/finance/supplierBillForm.ts'
 
 const receiptLines = [
   {
@@ -105,4 +105,19 @@ test('rejects malformed remaining quantities', () => {
       null,
     )
   }
+})
+
+
+test('calculates each displayed line total safely', () => {
+  assert.equal(calculateSupplierBillReceiptLineTotal(receiptLines[0], '3'), 1500)
+  assert.equal(calculateSupplierBillReceiptLineTotal(receiptLines[0], ''), 0)
+  assert.equal(calculateSupplierBillReceiptLineTotal(receiptLines[0], '5'), null)
+  assert.equal(calculateSupplierBillReceiptLineTotal(receiptLines[0], '1.5'), null)
+  assert.equal(
+    calculateSupplierBillReceiptLineTotal(
+      { ...receiptLines[0], unit_cost_minor: Number.MAX_SAFE_INTEGER },
+      '2',
+    ),
+    null,
+  )
 })
