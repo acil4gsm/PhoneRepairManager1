@@ -227,7 +227,7 @@ pub async fn post_supplier_credit_note(
     let due=bill_total.saturating_sub(paid).saturating_sub(credited_before);
     let ap_debit=base_total.min(due);
     let supplier_credit=base_total.checked_sub(ap_debit).ok_or_else(AppError::invalid_input)?;
-    let lines=sqlx::query("SELECT supplier_bill_line_id,inventory_item_id,credited_quantity,unit_cost_minor,base_amount_minor FROM supplier_credit_note_lines WHERE supplier_credit_note_id=? ORDER BY supplier_bill_line_id")
+    let lines=sqlx::query("SELECT id,supplier_bill_line_id,inventory_item_id,credited_quantity,unit_cost_minor,base_amount_minor FROM supplier_credit_note_lines WHERE supplier_credit_note_id=? ORDER BY supplier_bill_line_id")
         .bind(&credit_note_id).fetch_all(&mut *tx).await?;
     if lines.is_empty() || total<=0 || base_total<=0 { tx.rollback().await?; return Err(AppError::invalid_input()); }
     let mut journal=Vec::new();
@@ -235,6 +235,7 @@ pub async fn post_supplier_credit_note(
     if supplier_credit>0 { journal.push(JournalLine{code:SUPPLIER_CREDIT_ACCOUNT,debit:supplier_credit,credit:0,memo:"Supplier credit for amounts already paid"}); }
     let mut inventory_credit=0_i64;
     for row in &lines {
+        let credit_line_id:String=row.try_get("id")?;
         let item:String=row.try_get("inventory_item_id")?;
         let qty:i64=row.try_get("credited_quantity")?;
         let cost:i64=row.try_get("unit_cost_minor")?;
