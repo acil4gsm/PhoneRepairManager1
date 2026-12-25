@@ -155,6 +155,8 @@ export default function PageRenderer({
         <FinanceWorkspace key={`${authToken ?? 'signed-out'}:reports`} mode="reports" token={authToken} permissions={permissions} language={language} theme={theme} colors={colors} t={t} />
       ) : activePage === 'Employees' ? (
         <Employees token={authToken} canRead={canReadUsers} canManage={canManageUsers} canManageRoles={canManageRoles} colors={colors} t={t} />
+      ) : activePage === 'Audit Log' ? (
+        <AuditLog token={authToken} canRead={canReadAudit} colors={colors} t={t} />
       ) : activePage === 'Settings' ? (
         <Settings
           themeName={themeName}
