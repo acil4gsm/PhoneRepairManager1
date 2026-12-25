@@ -964,9 +964,8 @@ fn supplier_credit_note_lines_must_belong_to_the_exact_source_bill() {
             "a credit note line from its own source bill should be accepted"
         );
 
-        sqlx::query("UPDATE supplier_credit_notes SET status='posted',posted_by_user_id=?,posted_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?")
-            .bind(user_id).bind(note_id).execute(&pool).await.unwrap();
-
+        // Prepare both drafts before either is posted. The second draft may be
+        // assembled independently, but posting it after the first must fail.
         let second_note_id = "00000000-0000-4000-8000-000000000911";
         sqlx::query("INSERT INTO supplier_credit_notes(id,credit_note_number,supplier_bill_id,supplier_id,currency_code,fx_rate_micros,total_minor,base_total_minor,reason,created_by_user_id) VALUES(?,?,?,?,'DZD',1000000,500,500,'Quantity over-credit test',?)")
             .bind(second_note_id).bind("CN-OVER-CREDIT").bind(bill_a).bind(supplier_id).bind(user_id)
@@ -975,6 +974,10 @@ fn supplier_credit_note_lines_must_belong_to_the_exact_source_bill() {
             .bind("00000000-0000-4000-8000-000000000912")
             .bind(second_note_id).bind(line_a).bind(item_id).bind("CN-ITEM").bind("Credit Note Item")
             .execute(&pool).await.unwrap();
+
+        sqlx::query("UPDATE supplier_credit_notes SET status='posted',posted_by_user_id=?,posted_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?")
+            .bind(user_id).bind(note_id).execute(&pool).await.unwrap();
+
         let over_credit_post = sqlx::query("UPDATE supplier_credit_notes SET status='posted',posted_by_user_id=?,posted_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?")
             .bind(user_id).bind(second_note_id).execute(&pool).await;
         assert!(
