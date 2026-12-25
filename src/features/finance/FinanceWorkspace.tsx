@@ -14,6 +14,7 @@ interface Invoice { id: string; invoice_number: string; sale_number: string; cus
 interface CashSession { id: string; opened_at_utc: string; opening_cash_minor: number; expected_cash_minor: number; version: number; status: string }
 interface FxRate { id: string; currency_code: string; rate_micros: number; effective_at_utc: string }
 interface Supplier { id: string; supplier_code: string; name: string }
+interface PurchaseOrder { id: string; po_number: string; supplier_id: string; status: string }
 interface SupplierBill { id: string; bill_number: string; supplier_id: string; supplier_name: string; base_total_minor: number; paid_base_minor: number; balance_base_minor: number; status: string; due_at_utc: string | null }
 interface Summary { sales_base_minor: number; payments_base_minor: number; receivables_base_minor: number; payables_base_minor: number; expenses_minor: number; refunds_base_minor: number }
 interface FinanceReport { sales_base_minor: number; credit_notes_base_minor: number; net_sales_base_minor: number; cogs_base_minor: number; gross_profit_base_minor: number; payments_base_minor: number; refunds_base_minor: number; expenses_base_minor: number; supplier_payments_base_minor: number; net_cash_flow_base_minor: number; receivables_base_minor: number; payables_base_minor: number }
@@ -30,6 +31,8 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
   const [customerId, setCustomerId] = useState('')
   const [cashSession, setCashSession] = useState<CashSession | null>(null)
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([])
+  const [billPurchaseOrderId, setBillPurchaseOrderId] = useState('')
   const [bills, setBills] = useState<SupplierBill[]>([])
   const [summary, setSummary] = useState<Summary | null>(null)
   const [financeReport, setFinanceReport] = useState<FinanceReport | null>(null)
@@ -91,7 +94,14 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
   const loadBills = useCallback(async () => {
     if (!isTauri() || !token) return
     if (canReadBills) setBills(await invoke<SupplierBill[]>('list_supplier_bills', { token, limit: 100, offset: 0 }))
-    if (permissions.includes('purchasing.read')) setSuppliers(await invoke<Supplier[]>('list_suppliers', { token, search: null, includeInactive: false, limit: 100, offset: 0 }))
+    if (permissions.includes('purchasing.read')) {
+      const [supplierRows, orderRows] = await Promise.all([
+        invoke<Supplier[]>('list_suppliers', { token, search: null, includeInactive: false, limit: 100, offset: 0 }),
+        invoke<PurchaseOrder[]>('list_purchase_orders', { token, status: null, limit: 100, offset: 0 }),
+      ])
+      setSuppliers(supplierRows)
+      setPurchaseOrders(orderRows)
+    }
     if (canReadCash) setCashSession(await invoke<CashSession | null>('get_open_cash_register', { token }))
   }, [token, canReadBills, canReadCash, permissions])
 
@@ -191,8 +201,8 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
     if (!token || !supplierId || amount === null || amount <= 0) { setError(t('finance.invalidAmount')); return }
     setBusy(true); setError('')
     try {
-      await invoke('create_supplier_bill', { token, input: { bill_number: billNumber, supplier_id: supplierId, purchase_order_id: null, currency_code: 'DZD', total_minor: amount, due_at_utc: billDueDate ? new Date(`${billDueDate}T23:59:59Z`).toISOString() : null, description: billDescription } })
-      setBillNumber(''); setBillDescription(''); setBillAmount(''); setBillDueDate(''); setMessage(t('finance.billPosted')); await loadBills()
+      await invoke('create_supplier_bill', { token, input: { bill_number: billNumber, supplier_id: supplierId, purchase_order_id: billPurchaseOrderId || null, currency_code: 'DZD', total_minor: amount, due_at_utc: billDueDate ? new Date(`${billDueDate}T23:59:59Z`).toISOString() : null, description: billDescription } })
+      setBillNumber(''); setBillDescription(''); setBillAmount(''); setBillDueDate(''); setBillPurchaseOrderId(''); setMessage(t('finance.billPosted')); await loadBills()
     } catch { setError(t('finance.billFailed')) }
     finally { setBusy(false) }
   }
@@ -305,7 +315,7 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
           </form>}
           {canManageBills && <form onSubmit={submitBill} className="rounded-2xl border p-4 space-y-3" style={cardStyle}>
             <h2 className="font-semibold">{t('finance.newSupplierBill')}</h2>
-            <div className="grid gap-3 md:grid-cols-2"><select required value={supplierId} onChange={e=>setSupplierId(e.target.value)} className="rounded-lg border px-3 py-2" style={cardStyle}><option value="">{t('finance.selectSupplier')}</option>{suppliers.map(s=><option key={s.id} value={s.id}>{s.name} · {s.supplier_code}</option>)}</select><input required value={billNumber} onChange={e=>setBillNumber(e.target.value)} placeholder={t('finance.billNumber')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required value={billDescription} onChange={e=>setBillDescription(e.target.value)} placeholder={t('finance.descriptionField')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required value={billAmount} onChange={e=>setBillAmount(e.target.value)} inputMode="decimal" placeholder={t('finance.amount')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input type="date" value={billDueDate} onChange={e=>setBillDueDate(e.target.value)} className="rounded-lg border px-3 py-2" style={cardStyle}/></div>
+            <div className="grid gap-3 md:grid-cols-2"><select required value={supplierId} onChange={e=>{setSupplierId(e.target.value);setBillPurchaseOrderId('')}} className="rounded-lg border px-3 py-2" style={cardStyle}><option value="">{t('finance.selectSupplier')}</option>{suppliers.map(s=><option key={s.id} value={s.id}>{s.name} · {s.supplier_code}</option>)}</select>{permissions.includes('purchasing.read')&&<select value={billPurchaseOrderId} onChange={e=>setBillPurchaseOrderId(e.target.value)} className="rounded-lg border px-3 py-2" style={cardStyle}><option value="">{t('finance.purchaseOrderLink')}</option>{purchaseOrders.filter(order=>order.supplier_id===supplierId&&['partially_received','received'].includes(order.status)).map(order=><option key={order.id} value={order.id}>{order.po_number}</option>)}</select>}<input required value={billNumber} onChange={e=>setBillNumber(e.target.value)} placeholder={t('finance.billNumber')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required value={billDescription} onChange={e=>setBillDescription(e.target.value)} placeholder={t('finance.descriptionField')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required value={billAmount} onChange={e=>setBillAmount(e.target.value)} inputMode="decimal" placeholder={t('finance.amount')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input type="date" value={billDueDate} onChange={e=>setBillDueDate(e.target.value)} className="rounded-lg border px-3 py-2" style={cardStyle}/></div>
             <button disabled={busy} className="rounded-xl px-4 py-2 text-sm" style={buttonStyle}>{t('finance.postBill')}</button>
           </form>}
           {canReadBills && <section className="rounded-2xl border p-4" style={cardStyle}><h2 className="mb-3 font-semibold">{t('finance.supplierBills')}</h2><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr style={{color:colors.muted}}><th className="p-2 text-start">{t('finance.billNumber')}</th><th className="p-2 text-start">{t('finance.supplier')}</th><th className="p-2 text-end">{t('finance.balance')}</th><th className="p-2 text-end">{t('finance.status')}</th><th/></tr></thead><tbody>{bills.map(b=><tr key={b.id} className="border-t" style={{borderColor:colors.border}}><td className="p-2">{b.bill_number}</td><td className="p-2">{b.supplier_name}</td><td className="p-2 text-end">{format(b.balance_base_minor)}</td><td className="p-2 text-end">{t(`finance.billStatus.${b.status}` as TranslationKey)}</td><td className="p-2 text-end">{canManageBills&&b.balance_base_minor>0?<div className="flex items-center justify-end gap-2"><input aria-label={t('finance.partialPaymentAmount')} value={billPaymentAmounts[b.id]??''} onChange={e=>setBillPaymentAmounts(values=>({...values,[b.id]:e.target.value}))} inputMode="decimal" placeholder={format(b.balance_base_minor)} className="w-28 rounded-lg border px-2 py-1 text-end" style={cardStyle}/><button onClick={()=>void payBill(b)} disabled={busy} className="underline">{t('finance.payBill')}</button></div>:null}</td></tr>)}</tbody></table></div></section>}
