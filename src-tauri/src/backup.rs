@@ -222,10 +222,10 @@ pub(crate) async fn stage_restore(
         return Err(BackupError::PendingRestoreExists);
     }
     // A staged file without a commit marker or rollback is an abandoned preparation.
-    if remove_uncommitted_staged_restore(&marker_path, &staged_path, &rollback_path)? {
-        if let Ok(entry) = pending_restore_entry() {
-            let _ = entry.delete_credential();
-        }
+    if remove_uncommitted_staged_restore(&marker_path, &staged_path, &rollback_path)?
+        && let Ok(entry) = pending_restore_entry()
+    {
+        let _ = entry.delete_credential();
     }
     let parent = database_path.parent().ok_or(BackupError::InvalidFormat)?;
     if !parent.is_dir() || archive_path == database_path {
