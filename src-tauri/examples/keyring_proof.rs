@@ -1,89 +1,81 @@
-use keyring::{Entry, Error};
-use std::error::Error as StdError;
+#[cfg(windows)]
+use keyring_core::{Entry, Error};
+#[cfg(windows)]
+use std::sync::OnceLock;
+#[cfg(windows)]
+use zeroize::Zeroizing;
 
+#[cfg(windows)]
 const SERVICE: &str = "com.phonerepairmanager.keyring-proof";
+#[cfg(windows)]
 const USERNAME: &str = "keyring-proof-v1";
 
-fn fail(message: impl Into<String>) -> Box<dyn StdError> {
-    std::io::Error::other(message.into()).into()
+#[cfg(windows)]
+static STORE_INITIALIZED: OnceLock<bool> = OnceLock::new();
+
+#[cfg(windows)]
+fn entry() -> Result<Entry, Box<dyn std::error::Error>> {
+    let initialized = STORE_INITIALIZED.get_or_init(|| {
+        match windows_native_keyring_store::Store::new() {
+            Ok(store) => {
+                keyring_core::set_default_store(store);
+                true
+            }
+            Err(_) => false,
+        }
+    });
+    if !initialized {
+        return Err(std::io::Error::other("Windows Credential Manager is unavailable.").into());
+    }
+    Ok(Entry::new(SERVICE, USERNAME)?)
 }
 
-fn main() -> Result<(), Box<dyn StdError>> {
-    println!("===== Keyring Proof =====");
+#[cfg(windows)]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    println!("===== Native Windows Credential Store Proof =====");
+    let entry = entry()?;
 
-    // 1. Verify that the operating-system credential store is available.
-    Entry::store_status()
-        .as_ref()
-        .map_err(|error| fail(format!("Credential store initialization failed: {error:?}")))?;
-
-    println!("PASS: Credential store initialized.");
-
-    // 2. Create an isolated test entry.
-    let entry = Entry::new(SERVICE, USERNAME)?;
-
-    println!("PASS: Test entry created.");
-
-    // Remove stale test data from an earlier interrupted run.
+    // This proof uses a dedicated test service and never touches production credentials.
     match entry.get_secret() {
-        Ok(_) => entry.delete_credential()?,
-        Err(Error::NoEntry) => {}
-        Err(error) => {
-            return Err(fail(format!(
-                "Cannot inspect existing test entry: {error:?}"
-            )));
+        Ok(secret) => {
+            let _secret = Zeroizing::new(secret);
+            entry.delete_credential()?;
         }
+        Err(Error::NoEntry) => {}
+        Err(error) => return Err(std::io::Error::other(format!("Credential read failed: {error:?}")).into()),
     }
 
-    // 3. Store the first test secret.
     const SECRET_V1: &[u8] = b"keyring-proof-test-secret-v1";
     entry.set_secret(SECRET_V1)?;
-
-    println!("PASS: Initial secret stored.");
-
-    // 4. Retrieve and verify the first secret.
-    let retrieved_v1 = entry.get_secret()?;
-
+    let retrieved_v1 = Zeroizing::new(entry.get_secret()?);
     if retrieved_v1.as_slice() != SECRET_V1 {
-        return Err(fail("Retrieved initial secret does not match."));
+        return Err(std::io::Error::other("Initial secret does not match.").into());
     }
+    println!("PASS: Initial secret stored, retrieved and verified.");
 
-    println!("PASS: Initial secret retrieved and verified.");
-
-    // 5. Replace the existing secret.
     const SECRET_V2: &[u8] = b"keyring-proof-test-secret-v2";
     entry.set_secret(SECRET_V2)?;
-
-    println!("PASS: Existing secret replaced.");
-
-    // 6. Verify that the replacement was persisted.
-    let retrieved_v2 = entry.get_secret()?;
-
+    let retrieved_v2 = Zeroizing::new(entry.get_secret()?);
     if retrieved_v2.as_slice() != SECRET_V2 {
-        return Err(fail("Retrieved replacement secret does not match."));
+        return Err(std::io::Error::other("Replacement secret does not match.").into());
     }
+    println!("PASS: Secret replacement persisted.");
 
-    println!("PASS: Replacement secret retrieved and verified.");
-
-    // 7. Delete the test credential.
     entry.delete_credential()?;
-
-    println!("PASS: Test credential deleted.");
-
-    // 8. Verify that the deleted credential is reported as NoEntry.
     match entry.get_secret() {
-        Err(Error::NoEntry) => {
-            println!("PASS: Deleted credential correctly returns NoEntry.");
+        Err(Error::NoEntry) => println!("PASS: Deleted credential returns NoEntry."),
+        Ok(secret) => {
+            let _secret = Zeroizing::new(secret);
+            return Err(std::io::Error::other("Credential still exists after deletion.").into());
         }
-        Err(error) => {
-            return Err(fail(format!("Unexpected error after deletion: {error:?}")));
-        }
-        Ok(_) => {
-            return Err(fail("Credential still exists after deletion."));
-        }
+        Err(error) => return Err(std::io::Error::other(format!("Unexpected post-delete error: {error:?}")).into()),
     }
 
-    println!();
     println!("KEYRING PROOF: ALL TESTS PASSED");
-
     Ok(())
+}
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("The credential-store proof is supported only on Windows.");
 }
