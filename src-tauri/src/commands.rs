@@ -3344,3 +3344,219 @@ pub async fn set_employee_roles(
     transaction.commit().await?;
     Ok(())
 }
+
+
+#[cfg(test)]
+mod repair_part_consumption_tests {
+    use super::*;
+    use crate::{app_error::AppErrorCode, database::DatabaseState};
+    use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
+    use tauri::Manager;
+
+    static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+    fn run<F>(future: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime should initialize")
+            .block_on(future);
+    }
+
+    #[test]
+    fn repair_part_consumption_is_atomic_and_idempotent() {
+        run(async {
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .expect("isolated in-memory database should open");
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let database = DatabaseState::from_test_pool(pool);
+            let app = tauri::test::mock_app();
+            assert!(app.manage(AppStartupState::ready(database)));
+            let startup = app.state::<AppStartupState>();
+            let session = bootstrap_super_admin(
+                startup.clone(),
+                "repair-parts-test-admin".to_owned(),
+                "Repair Parts Test Admin".to_owned(),
+                "test-only-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("test administrator should be created");
+
+            let customer_id = new_customer_id().expect("customer id should be generated");
+            let device_id = new_customer_id().expect("device id should be generated");
+            {
+                let database = startup.database().expect("test database should be ready");
+                let mut operation = database
+                    .acquire_operation()
+                    .await
+                    .expect("database operation should be available");
+                sqlx::query(
+                    "INSERT INTO customers (id, customer_number, full_name, phone) VALUES (?, ?, ?, ?)",
+                )
+                .bind(&customer_id)
+                .bind("C-REPAIR-PART-001")
+                .bind("Repair Parts Customer")
+                .bind("0550000000")
+                .execute(operation.connection())
+                .await
+                .expect("test customer should be inserted");
+                sqlx::query(
+                    "INSERT INTO devices (id, customer_id, device_type, brand, model) VALUES (?, ?, 'phone', 'Test', 'Device')",
+                )
+                .bind(&device_id)
+                .bind(&customer_id)
+                .execute(operation.connection())
+                .await
+                .expect("test device should be inserted");
+            }
+
+            let item = create_inventory_item(
+                startup.clone(),
+                session.token.clone(),
+                CreateInventoryItemInput {
+                    sku: "PART-001".to_owned(),
+                    barcode: None,
+                    name: "Test screen".to_owned(),
+                    category: "Screens".to_owned(),
+                    brand: Some("Test".to_owned()),
+                    compatible_models: None,
+                    reorder_level: 1,
+                    cost_minor: 25000,
+                    sale_price_minor: 40000,
+                },
+            )
+            .await
+            .expect("inventory part should be created");
+            record_inventory_movement(
+                startup.clone(),
+                session.token.clone(),
+                RecordInventoryMovementInput {
+                    inventory_item_id: item.id.clone(),
+                    quantity_delta: 5,
+                    movement_type: "opening".to_owned(),
+                    unit_cost_minor: Some(25000),
+                    note: None,
+                },
+            )
+            .await
+            .expect("opening stock should be posted");
+
+            let repair = create_repair_order(
+                startup.clone(),
+                session.token.clone(),
+                CreateRepairOrderInput {
+                    job_number: "RO-PART-001".to_owned(),
+                    customer_id,
+                    device_id,
+                    problem_description: "Replace damaged screen".to_owned(),
+                    promised_at_utc: None,
+                    estimated_cost_minor: Some(50000),
+                },
+            )
+            .await
+            .expect("repair order should be created");
+            let diagnosing = transition_repair_status(
+                startup.clone(),
+                session.token.clone(),
+                repair.id.clone(),
+                repair.version,
+                "diagnosing".to_owned(),
+                None,
+            )
+            .await
+            .expect("repair should enter diagnosis");
+            let in_repair = transition_repair_status(
+                startup.clone(),
+                session.token.clone(),
+                repair.id.clone(),
+                diagnosing.version,
+                "in_repair".to_owned(),
+                None,
+            )
+            .await
+            .expect("repair should enter active repair");
+
+            let input = ConsumeRepairPartInput {
+                operation_uuid: "00000000-0000-4000-8000-000000000001".to_owned(),
+                repair_order_id: in_repair.id.clone(),
+                inventory_item_id: item.id.clone(),
+                quantity: 2,
+            };
+            let first = consume_repair_part(
+                startup.clone(),
+                session.token.clone(),
+                input.clone(),
+            )
+            .await
+            .expect("part usage should be posted");
+            assert_eq!(first.quantity_delta, -2);
+            assert_eq!(first.movement_type, "repair_use");
+
+            let retry = consume_repair_part(
+                startup.clone(),
+                session.token.clone(),
+                input.clone(),
+            )
+            .await
+            .expect("identical retry should return the original movement");
+            assert_eq!(retry.id, first.id);
+
+            let conflicting_retry = consume_repair_part(
+                startup.clone(),
+                session.token.clone(),
+                ConsumeRepairPartInput {
+                    quantity: 3,
+                    ..input.clone()
+                },
+            )
+            .await
+            .expect_err("same operation id with different quantity must be rejected");
+            assert_eq!(conflicting_retry.code, AppErrorCode::InvalidInput);
+
+            let insufficient = consume_repair_part(
+                startup.clone(),
+                session.token.clone(),
+                ConsumeRepairPartInput {
+                    operation_uuid: "00000000-0000-4000-8000-000000000002".to_owned(),
+                    quantity: 4,
+                    ..input
+                },
+            )
+            .await
+            .expect_err("consumption must not make stock negative");
+            assert_eq!(insufficient.code, AppErrorCode::InvalidInput);
+
+            let remaining = list_inventory_items(
+                startup.clone(),
+                session.token.clone(),
+                None,
+                None,
+                false,
+                false,
+                50,
+                0,
+            )
+            .await
+            .expect("inventory should remain readable");
+            assert_eq!(remaining[0].quantity_on_hand, 3);
+
+            let movements = list_inventory_movements(
+                startup,
+                session.token,
+                item.id,
+                50,
+                0,
+            )
+            .await
+            .expect("inventory movement history should be readable");
+            assert_eq!(movements.len(), 2);
+        });
+    }
+}
