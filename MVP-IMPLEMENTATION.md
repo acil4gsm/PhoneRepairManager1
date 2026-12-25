@@ -1,26 +1,28 @@
 # MVP implementation track
 
-Status: Stage 6 POS and finance workflows implemented and CI-verified on commit `a88593411c2f6be29cf460f0bf4121b159d3a6aa`; implementation branch `feature/mvp-windows-foundation` remains open and unmerged.
+Status: active implementation and audit on `feature/mvp-windows-foundation`. This document records current code scope and remaining acceptance gates; it is not a production release declaration. Check GitHub Actions for exact-commit results before treating a check as passed.
 
 ## Target
 
 Deliver a genuinely usable Windows 10/11 x64 standalone MVP for a small or medium phone-repair shop. The MVP must use the existing Tauri + React + Rust + SQLCipher architecture and must not be a demo-data-only interface.
 
-## Included in the MVP
+## Implemented application areas
 
-1. First-run Super Admin bootstrap and secure sign-in.
-2. Argon2id password hashing, opaque random sessions, SHA-256 token-hash persistence, 30-minute idle expiry, logout and server-side permission checks.
-3. Customer records.
-4. Device records linked to customers.
-5. Repair orders with status transitions and searchable job numbers.
-6. Inventory catalog, immutable stock ledger, opening balances, purchases, returns and adjustments.
-7. Supplier records, editable purchase-order drafts, order placement, partial/full goods receipts, supplier returns and immutable posted documents.
-8. Dashboard figures derived from persisted records.
-9. Arabic, English and French UI, including RTL for Arabic.
-10. Isolated migration and workflow tests and a Windows x64 build.
-11. POS sales and immutable invoices, DZD/EUR/USD historical-rate support, partial payments, customer advances, credit notes and refunds.
-12. Cash register sessions, expenses, supplier bills/payments, cash over/short accounting, date-range finance reports and daily closing snapshots.
-13. Bank transactions and immutable manual statement reconciliation.
+1. First-run Super Admin bootstrap, Argon2id credentials, opaque sessions, SHA-256 token-hash persistence, 30-minute idle expiry, logout, failed-login audit records, and backend permission checks.
+2. Employee listing/creation, activation/deactivation, password reset, and role assignment with Super Admin protections.
+3. Customer and device records linked through the repair workflow.
+4. Repair orders with versioned updates, status transitions, diagnosis/notes, and searchable job numbers.
+5. Inventory catalog and immutable stock movement ledger, including repair part consumption with idempotency and stock guards.
+6. Supplier records, purchase orders, partial/full receipts, supplier returns, and immutable posted documents.
+7. Supplier bills and payments; optional PO linkage is currently an aggregate posted-receipt-value cap, not a complete line-level three-way match.
+8. POS sales, immutable invoice snapshots, DZD/EUR/USD historical FX support, payment allocations, customer advances, credit notes, and refunds.
+9. Cash register sessions, expenses, cash over/short accounting, daily closing snapshots, bank reconciliation, and date-range finance reports.
+10. Dashboard figures read from persisted records and permission-checked independently by domain.
+11. Manual and scheduled encrypted backups, recovery-code setup, validation, retention, internal/external destination handling, missed-run catch-up, and staged restore.
+12. Arabic, English, and French UI, including RTL for Arabic.
+13. Isolated migration/workflow tests, frontend CI, Rust CI, and Windows x64 desktop compilation.
+
+Implementation presence does not mean all end-to-end acceptance gates have passed.
 
 ## Implementation constraints
 
@@ -31,18 +33,25 @@ Deliver a genuinely usable Windows 10/11 x64 standalone MVP for a small or mediu
 - Every business write is transactional and validated server-side.
 - The current encrypted user database, its keyring entry, backups and customer data must not be opened, migrated, replaced or otherwise touched during implementation or CI.
 - Migration tests use disposable in-memory or temporary databases only.
-- No schema changes are made without a new additive migration and isolated migration tests.
+- Any schema change requires a separately approved schema package, a new additive migration, and isolated migration tests.
+- No live user database, database key, backup, recovery code, or signing key may be accessed during implementation or CI.
 - No changes are merged into `main` without explicit approval.
 - Windows Defender and Smart App Control remain enabled; no security-control bypasses.
-- LAN multi-computer mode, statutory tax/e-invoicing, full statutory accounting, automated bank-statement import, advanced backup/restore and production code signing remain later V1.0 work.
+- V1.0 supports Windows 10/11 x64 only. Linux is deferred to a later release.
+- LAN Host/Client and runtime licensing remain unimplemented; their designs are documented and approved, but they are not production features yet.
+- Full line-level supplier invoice matching, barcode/QR workflows, statutory tax/e-invoicing policy, full statutory accounting, automated bank-statement import, production code signing, and Windows restore drills remain outstanding.
 
-## Delivery gates
+## Remaining delivery and acceptance gates
 
-- Gate A: authentication/bootstrap and authorization tests pass.
-- Gate B: customer, device and repair-order workflows persist and reload correctly.
-- Gate C: basic inventory and dashboard use real database records.
-- Gate D: frontend lint/build and Rust tests pass on the exact candidate commit.
-- Gate E: Windows x64 NSIS preview installer builds and is tested in a disposable environment.
-- Gate F: POS, payments, cash, bank reconciliation and date-range reporting pass Rust tests, Clippy, frontend CI and Windows x64 compilation on the exact candidate commit.
+- Gate A: complete backend permission-matrix and Super Admin invariant tests.
+- Gate B: end-to-end customer, device, repair, repair-part consumption, inventory, and purchasing workflows.
+- Gate C: line-level supplier invoice matching, including returns and credits, with ledger reconciliation.
+- Gate D: finance lifecycle, money/rounding policy, document numbering, and reporting reconciliation.
+- Gate E: backup scheduling, corruption/power-loss/disk-full fault injection, and complete restore drills on disposable Windows 10/11 systems.
+- Gate F: approved trial/licensing implementation and offline activation/rollback tests.
+- Gate G: LAN Host/Client implementation, secure pairing/TLS, revocation, multi-client concurrency, host restart, and load/soak tests.
+- Gate H: barcode/QR, printing, localization, accessibility, and complete role-specific UI journeys.
+- Gate I: clean Windows 10/11 x64 install/upgrade/uninstall, offline behavior, Smart App Control, signing, and release provenance.
+- Gate J: all required Frontend CI, Rust CI, and Windows x64 build workflows pass on the exact release-candidate commit.
 
-A gate is complete only when its exact-commit evidence is recorded. A branch, source file, or successful frontend-only build is not proof of a working MVP.
+A gate is complete only when its exact-commit evidence is retained. A branch, source file, unit test, or successful desktop compile alone is not proof of a production-ready MVP.
