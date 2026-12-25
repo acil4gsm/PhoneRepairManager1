@@ -197,23 +197,27 @@ export default function Dashboard({
           <h3 className="text-2xl font-bold tracking-tight">{t('dashboard.overview')}</h3>
           <p className="mt-1 text-sm" style={{ color: colors.muted }}>{t('dashboard.welcome')}</p>
         </div>
-        <button
-          onClick={() => onNavigate('Repair Orders')}
-          className="flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:opacity-90"
-          style={{ background: theme.primary }}
-        >
-          <Plus size={17} />
-          {t('dashboard.newRepairOrder')}
-        </button>
+        {permissions.includes('repairs.manage') && (
+          <button
+            onClick={() => onNavigate('Repair Orders')}
+            className="flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:opacity-90"
+            style={{ background: theme.primary }}
+          >
+            <Plus size={17} />
+            {t('dashboard.newRepairOrder')}
+          </button>
+        )}
       </div>
 
       {error && <p role="alert" className="mb-5 rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
 
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard title={t('dashboard.totalRepairs')} value={value(summary?.repairs_total)} detail={t('dashboard.totalRepairsDetail')} icon={ClipboardList} color={theme.primary} soft={theme.soft} colors={colors} />
-        <StatCard title={t('dashboard.inProgress')} value={value(summary?.repairs_in_progress)} detail={t('dashboard.inProgressDetail')} icon={Wrench} color="#d97706" soft={dark ? '#422d16' : '#fffbeb'} colors={colors} />
-        <StatCard title={t('dashboard.readyForPickup')} value={value(summary?.repairs_ready)} detail={t('dashboard.readyDetail')} icon={CheckCircle2} color="#059669" soft={dark ? '#123b32' : '#ecfdf5'} colors={colors} />
-        <StatCard title={t('dashboard.totalCustomers')} value={value(summary?.total_customers)} detail={t('dashboard.customersDetail')} icon={Users} color="#8b5cf6" soft={dark ? '#352454' : '#f5f3ff'} colors={colors} />
+        {includeRepairs && <>
+          <StatCard title={t('dashboard.totalRepairs')} value={value(summary?.repairs_total)} detail={t('dashboard.totalRepairsDetail')} icon={ClipboardList} color={theme.primary} soft={theme.soft} colors={colors} />
+          <StatCard title={t('dashboard.inProgress')} value={value(summary?.repairs_in_progress)} detail={t('dashboard.inProgressDetail')} icon={Wrench} color="#d97706" soft={dark ? '#422d16' : '#fffbeb'} colors={colors} />
+          <StatCard title={t('dashboard.readyForPickup')} value={value(summary?.repairs_ready)} detail={t('dashboard.readyDetail')} icon={CheckCircle2} color="#059669" soft={dark ? '#123b32' : '#ecfdf5'} colors={colors} />
+        </>}
+        {includeCustomers && <StatCard title={t('dashboard.totalCustomers')} value={value(summary?.total_customers)} detail={t('dashboard.customersDetail')} icon={Users} color="#8b5cf6" soft={dark ? '#352454' : '#f5f3ff'} colors={colors} />}
       </div>
 
       <div className={`mb-6 grid grid-cols-1 gap-5 ${includeFinance ? 'xl:grid-cols-3' : 'xl:grid-cols-1'}`}>
@@ -291,11 +295,13 @@ export default function Dashboard({
         </section>
       )}
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <MiniCard icon={Clock} title={t('dashboard.pendingDiagnoses')} value={value(summary?.pending_diagnoses)} description={t('dashboard.pendingDiagnosesDescription')} color="#d97706" colors={colors} />
-        <MiniCard icon={AlertCircle} title={t('dashboard.lowStockAlerts')} value={value(summary?.low_stock_items)} description={t('dashboard.lowStockDescription')} color="#dc2626" colors={colors} />
-        <MiniCard icon={CheckCircle2} title={t('dashboard.completedToday')} value={value(summary?.completed_today)} description={t('dashboard.completedTodayDescription')} color="#059669" colors={colors} />
-      </div>
+      {(includeRepairs || includeInventory) && (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {includeRepairs && <MiniCard icon={Clock} title={t('dashboard.pendingDiagnoses')} value={value(summary?.pending_diagnoses)} description={t('dashboard.pendingDiagnosesDescription')} color="#d97706" colors={colors} />}
+          {includeInventory && <MiniCard icon={AlertCircle} title={t('dashboard.lowStockAlerts')} value={value(summary?.low_stock_items)} description={t('dashboard.lowStockDescription')} color="#dc2626" colors={colors} />}
+          {includeRepairs && <MiniCard icon={CheckCircle2} title={t('dashboard.completedToday')} value={value(summary?.completed_today)} description={t('dashboard.completedTodayDescription')} color="#059669" colors={colors} />}
+        </div>
+      )}
     </>
   )
 }
