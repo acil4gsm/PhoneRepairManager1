@@ -1412,6 +1412,13 @@ pub async fn consume_repair_part(
     auth_service::require_permission(
         operation.connection(),
         &token,
+        "inventory.read",
+    )
+    .await
+    .map_err(AppError::from_auth)?;
+    auth_service::require_permission(
+        operation.connection(),
+        &token,
         "inventory.manage",
     )
     .await
