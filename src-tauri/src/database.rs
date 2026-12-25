@@ -38,6 +38,11 @@ impl DatabaseState {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     /// Initializes SQLCipher and runs the currently bundled migrations.
     ///
     /// Existing databases without a stored key are rejected by the key manager.
