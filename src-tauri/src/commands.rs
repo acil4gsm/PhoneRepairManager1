@@ -3102,7 +3102,6 @@ pub async fn create_employee(
     {
         return Err(AppError::invalid_input());
     }
-    let password_hash = hash_password(&password).map_err(|_| AppError::internal())?;
     let database = startup
         .database()
         .ok_or_else(AppError::database_unavailable)?;
@@ -3116,6 +3115,8 @@ pub async fn create_employee(
     if role_code == "administrator" && !actor.user.is_super_admin {
         return Err(AppError::invalid_input());
     }
+    // Perform the deliberately expensive password hash only after authorization.
+    let password_hash = hash_password(&password).map_err(|_| AppError::internal())?;
     let mut transaction = operation.connection().begin().await?;
     let role_id: Option<String> =
         sqlx::query_scalar("SELECT id FROM roles WHERE code=? AND is_active=1")
@@ -3242,7 +3243,6 @@ pub async fn reset_employee_password(
     {
         return Err(AppError::invalid_input());
     }
-    let password_hash = hash_password(&new_password).map_err(|_| AppError::internal())?;
     let database = startup
         .database()
         .ok_or_else(AppError::database_unavailable)?;
@@ -3250,6 +3250,8 @@ pub async fn reset_employee_password(
     let actor = auth_service::require_permission(operation.connection(), &token, "users.manage")
         .await
         .map_err(AppError::from_auth)?;
+    // Reject unauthorized callers before running the deliberately expensive password hash.
+    let password_hash = hash_password(&new_password).map_err(|_| AppError::internal())?;
     let mut transaction = operation.connection().begin().await?;
     let result = sqlx::query(
         "UPDATE users SET password_hash=?, password_changed_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'), version=version+1 WHERE id=? AND version=? AND is_super_admin=0 AND archived_at_utc IS NULL",
