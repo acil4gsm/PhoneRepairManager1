@@ -377,6 +377,38 @@ fn temp_path(parent: &Path, label: &str) -> PathBuf {
     let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     parent.join(format!(".prm-{label}-{}-{id}.tmp", std::process::id()))
 }
+
+/// Atomically publish a same-volume temporary file without replacing an existing file.
+/// MoveFileW has no replace-existing flag and supports Windows removable-drive filesystems
+/// that do not implement hard links.
+pub(crate) fn publish_file_without_replace(source: &Path, destination: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+
+        let source_wide: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+        let destination_wide: Vec<u16> = destination
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let moved = unsafe {
+            windows_sys::Win32::Storage::FileSystem::MoveFileW(
+                source_wide.as_ptr(),
+                destination_wide.as_ptr(),
+            )
+        };
+        if moved == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        fs::hard_link(source, destination)?;
+        fs::remove_file(source)
+    }
+}
 fn read_header(file: &mut File) -> Result<ArchiveHeader, BackupError> {
     let mut magic = [0u8; 8];
     file.read_exact(&mut magic)
@@ -618,14 +650,13 @@ pub(crate) async fn create_backup(
         output.sync_all()?;
         drop(output);
 
-        fs::hard_link(&partial, destination).map_err(|e| {
-            if e.kind() == io::ErrorKind::AlreadyExists {
+        publish_file_without_replace(&partial, destination).map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists {
                 BackupError::DestinationExists
             } else {
-                BackupError::Io(e)
+                BackupError::Io(error)
             }
         })?;
-        fs::remove_file(&partial)?;
         Ok(BackupReport {
             format_version: FORMAT_VERSION,
             created_at_utc,
@@ -781,14 +812,13 @@ async fn create_automatic_backup_with_master(
         output.sync_all()?;
         drop(output);
 
-        fs::hard_link(&partial, destination).map_err(|e| {
-            if e.kind() == io::ErrorKind::AlreadyExists {
+        publish_file_without_replace(&partial, destination).map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists {
                 BackupError::DestinationExists
             } else {
-                BackupError::Io(e)
+                BackupError::Io(error)
             }
         })?;
-        fs::remove_file(&partial)?;
         Ok(BackupReport {
             format_version: 2,
             created_at_utc,
