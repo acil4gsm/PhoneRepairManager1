@@ -422,6 +422,22 @@ mod tests {
         .await
         .unwrap();
 
+        let same_source_bill = apply_supplier_credit_to_bill(
+            startup.clone(),
+            admin.token.clone(),
+            ApplySupplierCreditInput {
+                operation_uuid: "supplier-credit-same-source-operation-01".into(),
+                supplier_credit_note_id: note.id.clone(),
+                supplier_bill_id: source_bill.into(),
+                amount_base_minor: 1_000,
+            },
+        )
+        .await;
+        assert!(
+            same_source_bill.is_err(),
+            "a credit note cannot be reapplied to its own source bill"
+        );
+
         let input = ApplySupplierCreditInput {
             operation_uuid: "supplier-credit-apply-operation-0001".into(),
             supplier_credit_note_id: note.id.clone(),
