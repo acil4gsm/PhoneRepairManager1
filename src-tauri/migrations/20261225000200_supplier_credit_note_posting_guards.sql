@@ -30,7 +30,15 @@ BEGIN
         JOIN supplier_bill_lines source_line ON source_line.id=current_line.supplier_bill_line_id
         WHERE current_line.supplier_credit_note_id=NEW.id
           AND (
-            current_line.amount_minor >
+            current_line.credited_quantity >
+              COALESCE(source_line.invoiced_quantity,0) -
+              COALESCE((SELECT SUM(prior_line.credited_quantity)
+                        FROM supplier_credit_note_lines prior_line
+                        JOIN supplier_credit_notes prior_note
+                          ON prior_note.id=prior_line.supplier_credit_note_id
+                        WHERE prior_line.supplier_bill_line_id=current_line.supplier_bill_line_id
+                          AND prior_note.status='posted'),0)
+            OR current_line.amount_minor >
               COALESCE(source_line.amount_minor,0) -
               COALESCE((SELECT SUM(prior_line.amount_minor)
                         FROM supplier_credit_note_lines prior_line
