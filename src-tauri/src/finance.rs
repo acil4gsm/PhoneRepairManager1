@@ -1676,7 +1676,7 @@ mod cross_module_shop_workflow_tests {
                 let app = tauri::test::mock_app();
                 assert!(app.manage(AppStartupState::ready(DatabaseState::from_test_pool(pool))));
                 let startup = app.state::<AppStartupState>();
-                let admin = crate::commands::bootstrap_super_admin(
+                let admin = bootstrap_super_admin(
                     startup.clone(),
                     "cross-workflow-admin".to_owned(),
                     "Cross Workflow Admin".to_owned(),
