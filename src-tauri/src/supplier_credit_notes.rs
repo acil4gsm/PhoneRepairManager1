@@ -159,15 +159,21 @@ pub async fn create_supplier_credit_note(
         let amount:i64=src.try_get("amount_minor")?;
         let base:i64=src.try_get("base_amount_minor")?;
         let (Some(item),Some(invoiced),Some(cost))=(item,qty,cost) else { tx.rollback().await?; return Err(AppError::invalid_input()); };
-        let prior:i64=sqlx::query_scalar("SELECT COALESCE(SUM(cnl.credited_quantity),0) FROM supplier_credit_note_lines cnl JOIN supplier_credit_notes cn ON cn.id=cnl.supplier_credit_note_id WHERE cnl.supplier_bill_line_id=? AND cn.status='posted'")
+        let prior_row=sqlx::query("SELECT COALESCE(SUM(cnl.credited_quantity),0) AS qty,COALESCE(SUM(cnl.amount_minor),0) AS amount,COALESCE(SUM(cnl.base_amount_minor),0) AS base FROM supplier_credit_note_lines cnl JOIN supplier_credit_notes cn ON cn.id=cnl.supplier_credit_note_id WHERE cnl.supplier_bill_line_id=? AND cn.status='posted'")
             .bind(&line.supplier_bill_line_id).fetch_one(&mut *tx).await?;
+        let prior:i64=prior_row.try_get("qty")?;
+        let prior_amount:i64=prior_row.try_get("amount")?;
+        let prior_base:i64=prior_row.try_get("base")?;
         if line.credited_quantity>invoiced.saturating_sub(prior) || invoiced<=0 || cost<0 || amount<=0 || base<=0 {
             tx.rollback().await?; return Err(AppError::invalid_input());
         }
-        let line_amount=if line.credited_quantity==invoiced-prior && prior==0 { amount } else {
+        let remaining_qty=invoiced-prior;
+        let remaining_amount=amount.checked_sub(prior_amount).ok_or_else(AppError::invalid_input)?;
+        let remaining_base=base.checked_sub(prior_base).ok_or_else(AppError::invalid_input)?;
+        let line_amount=if line.credited_quantity==remaining_qty { remaining_amount } else {
             i64::try_from((amount as i128 * line.credited_quantity as i128)/(invoiced as i128)).map_err(|_|AppError::invalid_input())?
         };
-        let line_base=if line.credited_quantity==invoiced-prior && prior==0 { base } else {
+        let line_base=if line.credited_quantity==remaining_qty { remaining_base } else {
             i64::try_from((base as i128 * line.credited_quantity as i128)/(invoiced as i128)).map_err(|_|AppError::invalid_input())?
         };
         if line_amount<=0 || line_base<=0 { tx.rollback().await?; return Err(AppError::invalid_input()); }
@@ -216,9 +222,8 @@ pub async fn post_supplier_credit_note(
         .bind(&bill_id).fetch_one(&mut *tx).await?;
     let credited_before:i64=sqlx::query_scalar("SELECT COALESCE(SUM(base_total_minor),0) FROM supplier_credit_notes WHERE supplier_bill_id=? AND status='posted'")
         .bind(&bill_id).fetch_one(&mut *tx).await?;
-    if paid>bill_total || credited_before>bill_total.saturating_sub(paid) {
-        // Existing payment allocations are retained; the note may create a supplier credit balance.
-    }
+    // Existing payment allocations are retained; any credit beyond the unpaid
+    // payable is recognized in the supplier-credit asset account.
     let due=bill_total.saturating_sub(paid).saturating_sub(credited_before);
     let ap_debit=base_total.min(due);
     let supplier_credit=base_total.checked_sub(ap_debit).ok_or_else(AppError::invalid_input)?;
