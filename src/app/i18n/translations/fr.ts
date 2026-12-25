@@ -215,6 +215,7 @@ const fr: Record<keyof typeof en, string> = {
 
   'dashboard.overview': 'Vue d’ensemble du tableau de bord',
   'dashboard.welcome': 'Voici ce qui se passe dans votre magasin aujourd’hui.',
+  'dashboard.loadFailed': 'Impossible de charger le tableau de bord. Actualisez et réessayez.',
   'dashboard.newRepairOrder': 'Nouvel ordre de réparation',
   'dashboard.totalRepairs': 'Total des réparations',
   'dashboard.inProgress': 'En cours',
