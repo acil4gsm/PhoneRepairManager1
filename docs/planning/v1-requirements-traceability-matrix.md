@@ -83,3 +83,10 @@ The audited branch is `feature/mvp-windows-foundation`. CI evidence is tied to t
 - Migration `20261225000100_supplier_credit_notes.sql` adds additive nullable provenance fields for supplier bill/return lines, supplier credit-note headers/lines, supplier/item checks, and a cumulative posted-credit quantity ceiling; schema version advances to 14.
 - Existing aggregate bill/return lines remain unmatched (NULL provenance); no historical relationships are fabricated.
 - This is schema foundation only. No runtime command, journal posting, AP/payment allocation treatment, UI, or end-to-end acceptance is claimed. CI for the migration commit is pending.
+
+
+### Supplier credit-note schema status (2026-12-25)
+- Schema version 15 now includes nullable source-line provenance and supplier credit-note header/line tables.
+- Posting-time database guards revalidate supplier/bill identity, currency and FX snapshot, source receipt, cumulative credited quantity, and monetary/base amounts. Draft notes are rechecked at posting so multiple drafts cannot independently exceed the same source bill-line balance.
+- Runtime create/list/post commands, balanced Dr AP / Cr Inventory journal entries, supplier payment/credit balance treatment, return stock movement, UI, and integration tests are not implemented. Treat this as a database foundation only.
+- No CI runs were returned for the current migration head; SQL migration execution and all CI acceptance remain pending.
