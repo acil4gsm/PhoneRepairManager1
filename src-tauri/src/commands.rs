@@ -963,6 +963,16 @@ pub struct InventoryMovementRecord {
     pub created_at_utc: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RepairPartUsageRecord {
+    pub id: String,
+    pub inventory_item_id: String,
+    pub sku: String,
+    pub name: String,
+    pub quantity: i64,
+    pub created_at_utc: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct RecordInventoryMovementInput {
     pub inventory_item_id: String,
@@ -1553,6 +1563,51 @@ pub async fn list_inventory_movements(
                 reference_id: row.try_get("reference_id")?,
                 unit_cost_minor: row.try_get("unit_cost_minor")?,
                 note: row.try_get("note")?,
+                created_at_utc: row.try_get("created_at_utc")?,
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()
+        .map_err(AppError::from)
+}
+
+/// Lists stock-ledger consumption records attached to one repair order.
+#[tauri::command]
+pub async fn list_repair_part_usage(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    repair_order_id: String,
+) -> Result<Vec<RepairPartUsageRecord>, AppError> {
+    let token = Zeroizing::new(token);
+    if repair_order_id.len() != 36 {
+        return Err(AppError::invalid_input());
+    }
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    auth_service::require_permission(operation.connection(), &token, "repairs.read")
+        .await
+        .map_err(AppError::from_auth)?;
+    auth_service::require_permission(operation.connection(), &token, "inventory.read")
+        .await
+        .map_err(AppError::from_auth)?;
+
+    let note = format!("repair_order_id={repair_order_id}");
+    let rows = sqlx::query(
+        "SELECT m.id, m.inventory_item_id, i.sku, i.name, -m.quantity_delta AS quantity, m.created_at_utc FROM inventory_movements m JOIN inventory_items i ON i.id=m.inventory_item_id WHERE m.movement_type='repair_use' AND m.reference_type='repair_order_use' AND m.note=? ORDER BY m.created_at_utc, m.id",
+    )
+    .bind(note)
+    .fetch_all(operation.connection())
+    .await?;
+
+    rows.into_iter()
+        .map(|row| {
+            Ok(RepairPartUsageRecord {
+                id: row.try_get("id")?,
+                inventory_item_id: row.try_get("inventory_item_id")?,
+                sku: row.try_get("sku")?,
+                name: row.try_get("name")?,
+                quantity: row.try_get("quantity")?,
                 created_at_utc: row.try_get("created_at_utc")?,
             })
         })
