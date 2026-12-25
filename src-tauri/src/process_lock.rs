@@ -77,6 +77,15 @@ mod tests {
         path
     }
 
+    struct KillOnDrop(std::process::Child);
+
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
     fn run_child_probe(database_path: &Path, result_path: &Path) -> String {
         let status = Command::new(std::env::current_exe().unwrap())
             .arg("--exact")
@@ -152,7 +161,7 @@ mod tests {
         let database_path = directory.join("database.db");
         let ready_path = directory.join("child-ready.txt");
 
-        let mut child = Command::new(std::env::current_exe().unwrap())
+        let mut child = KillOnDrop(Command::new(std::env::current_exe().unwrap())
             .arg("--exact")
             .arg("process_lock::tests::child_lock_holder")
             .arg("--nocapture")
@@ -161,11 +170,11 @@ mod tests {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
-            .expect("lock-holder child process should start");
+            .expect("lock-holder child process should start"));
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !ready_path.exists() {
-            if let Some(status) = child.try_wait().expect("child status should be readable") {
+            if let Some(status) = child.0.try_wait().expect("child status should be readable") {
                 panic!("lock-holder child exited before acquiring the lock: {status}");
             }
             assert!(
@@ -184,9 +193,10 @@ mod tests {
         );
 
         child
+            .0
             .kill()
             .expect("child process should be forcibly terminated");
-        let _ = child.wait().expect("child termination should be reaped");
+        let _ = child.0.wait().expect("child termination should be reaped");
 
         let reacquired = DatabaseProcessLock::acquire(&database_path)
             .expect("operating system should release the lock after child termination");
