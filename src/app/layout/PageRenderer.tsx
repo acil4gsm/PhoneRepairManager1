@@ -54,6 +54,7 @@ interface PageRendererProps {
   canReadUsers: boolean
   canManageUsers: boolean
   canManageRoles: boolean
+  canReadAudit: boolean
 }
 
 export default function PageRenderer({
