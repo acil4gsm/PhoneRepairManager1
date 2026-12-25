@@ -57,3 +57,9 @@ Exit criteria:
 - Licensing and LAN runtime completed and independently security-reviewed.
 - Windows 10/11 x64 install/upgrade/uninstall, offline, backup/restore, and release-signing evidence retained.
 - Every remaining requirement is VERIFIED, BLOCKED with a documented dependency, or explicitly deferred by the owner.
+
+
+## Supplier credit-note schema foundation — 2026-12-25
+- Added additive migration `20261225000100_supplier_credit_notes.sql` (schema version 14) for supplier bill/return line provenance and supplier credit-note documents.
+- Existing aggregate rows remain explicitly unmatched; no retroactive line mapping is inferred.
+- Runtime command implementation, balanced credit-note posting, payable/payment allocation behavior, UI, and integration tests remain open. The migration is not a completed supplier credit-note workflow.
