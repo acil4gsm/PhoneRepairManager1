@@ -366,6 +366,7 @@ const en = {
   'finance.receiptLinesLoading': "Loading posted receipt lines…",
   'finance.noBillableReceiptLines': "No uninvoiced quantities are available on posted receipts for this order.",
   'finance.receiptLinesLoadFailed': "Could not load receipt lines. Refresh the purchase order and try again.",
+  'finance.refreshReceiptLines': "Retry loading receipt lines",
   'finance.receiptNumber': "Receipt",
   'finance.receivedQuantity': "Received",
   'finance.alreadyInvoiced': "Already invoiced",
