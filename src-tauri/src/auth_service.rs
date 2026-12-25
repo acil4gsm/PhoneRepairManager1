@@ -248,7 +248,7 @@ pub(crate) async fn login(
     let is_super_admin: i64 = row.try_get("is_super_admin")?;
 
     let update = sqlx::query(
-        "UPDATE users SET last_login_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), version = version + 1 WHERE id = ? AND is_active = 1 AND archived_at_utc IS NULL",
+        "UPDATE users SET last_login_at_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND is_active = 1 AND archived_at_utc IS NULL",
     )
     .bind(&user_id)
     .execute(&mut *transaction)
