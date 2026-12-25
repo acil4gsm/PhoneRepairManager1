@@ -341,6 +341,7 @@ const en = {
   'finance.postExpense': "Post expense",
   'finance.newSupplierBill': "Record supplier bill",
   'finance.selectSupplier': "Select supplier",
+  'finance.purchaseOrderLink': 'Link a received purchase order (optional)',
   'finance.billNumber': "Supplier bill number",
   'finance.postBill': "Post supplier bill",
   'finance.supplierBills': "Supplier payables",
