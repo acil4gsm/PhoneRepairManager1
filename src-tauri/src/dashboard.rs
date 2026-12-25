@@ -84,7 +84,7 @@ pub async fn get_dashboard_summary(
             .map_err(AppError::from_auth)?;
 
         let counts = sqlx::query(
-            "SELECT COUNT(*) AS total, SUM(CASE WHEN status IN ('diagnosing','waiting_parts','in_repair') THEN 1 ELSE 0 END) AS in_progress, SUM(CASE WHEN status='ready' THEN 1 ELSE 0 END) AS ready, SUM(CASE WHEN status IN ('received','diagnosing') THEN 1 ELSE 0 END) AS pending_diagnoses, SUM(CASE WHEN status IN ('ready','delivered') AND date(completed_at_utc,'localtime')=date('now','localtime') THEN 1 ELSE 0 END) AS completed_today FROM repair_orders",
+            "SELECT COUNT(*) AS total, SUM(CASE WHEN status IN ('diagnosing','waiting_parts','in_repair') THEN 1 ELSE 0 END) AS in_progress, SUM(CASE WHEN status='ready' THEN 1 ELSE 0 END) AS ready, SUM(CASE WHEN status IN ('received','diagnosing') THEN 1 ELSE 0 END) AS pending_diagnoses, SUM(CASE WHEN (status='ready' AND date(completed_at_utc,'localtime')=date('now','localtime')) OR (status='delivered' AND date(delivered_at_utc,'localtime')=date('now','localtime')) THEN 1 ELSE 0 END) AS completed_today FROM repair_orders",
         )
         .fetch_one(operation.connection())
         .await?;
