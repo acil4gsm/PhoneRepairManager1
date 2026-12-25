@@ -201,6 +201,16 @@ fn rollback_restore_after_key_store_failure(
     Ok(())
 }
 
+/// Remove the rollback file before deleting the commit marker. If rollback cleanup
+/// fails, keeping the marker lets the next startup retry finalization safely.
+fn finalize_pending_restore(marker_path: &Path, rollback_path: &Path) -> Result<(), BackupError> {
+    if rollback_path.exists() {
+        fs::remove_file(rollback_path)?;
+    }
+    fs::remove_file(marker_path)?;
+    Ok(())
+}
+
 /// Stage a fully verified database and its key for an atomic next-startup replacement.
 pub(crate) async fn stage_restore(
     archive_path: &Path,
@@ -359,8 +369,7 @@ pub(crate) async fn apply_pending_restore(database_path: &Path) -> Result<(), Ba
         return Err(BackupError::PendingRestoreInvalid);
     }
 
-    fs::remove_file(&marker_path)?;
-    let _ = fs::remove_file(&rollback_path);
+    finalize_pending_restore(&marker_path, &rollback_path)?;
     let _ = entry.delete_credential();
     Ok(())
 }
@@ -1088,6 +1097,48 @@ mod tests {
         )
         .unwrap());
         assert_eq!(fs::read(&staged_path).unwrap(), b"committed staged database");
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn restore_finalization_keeps_marker_when_rollback_cleanup_fails() {
+        let directory = std::env::temp_dir().join(format!(
+            "prm-restore-finalize-failure-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+
+        let marker_path = directory.join(".prm-restore.pending");
+        let rollback_path = directory.join(".prm-restore.rollback");
+        fs::write(&marker_path, b"PRMRESTORE01").unwrap();
+        fs::create_dir(&rollback_path).unwrap();
+
+        assert!(finalize_pending_restore(&marker_path, &rollback_path).is_err());
+        assert!(marker_path.exists());
+        assert!(rollback_path.exists());
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn restore_finalization_removes_rollback_before_marker() {
+        let directory = std::env::temp_dir().join(format!(
+            "prm-restore-finalize-success-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+
+        let marker_path = directory.join(".prm-restore.pending");
+        let rollback_path = directory.join(".prm-restore.rollback");
+        fs::write(&marker_path, b"PRMRESTORE01").unwrap();
+        fs::write(&rollback_path, b"original encrypted database").unwrap();
+
+        finalize_pending_restore(&marker_path, &rollback_path).unwrap();
+        assert!(!rollback_path.exists());
+        assert!(!marker_path.exists());
 
         fs::remove_dir_all(directory).unwrap();
     }
