@@ -972,6 +972,14 @@ pub struct RecordInventoryMovementInput {
     pub note: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ConsumeRepairPartInput {
+    pub operation_uuid: String,
+    pub repair_order_id: String,
+    pub inventory_item_id: String,
+    pub quantity: i64,
+}
+
 fn inventory_item_from_row(
     row: sqlx::sqlite::SqliteRow,
 ) -> Result<InventoryItemRecord, sqlx::Error> {
@@ -1349,6 +1357,159 @@ pub async fn record_inventory_movement(
     .await?;
     let row = sqlx::query("SELECT id, inventory_item_id, quantity_delta, movement_type, reference_type, reference_id, unit_cost_minor, note, created_at_utc FROM inventory_movements WHERE id = ?")
         .bind(&movement_id).fetch_one(&mut *tx).await?;
+    let movement = InventoryMovementRecord {
+        id: row.try_get("id")?,
+        inventory_item_id: row.try_get("inventory_item_id")?,
+        quantity_delta: row.try_get("quantity_delta")?,
+        movement_type: row.try_get("movement_type")?,
+        reference_type: row.try_get("reference_type")?,
+        reference_id: row.try_get("reference_id")?,
+        unit_cost_minor: row.try_get("unit_cost_minor")?,
+        note: row.try_get("note")?,
+        created_at_utc: row.try_get("created_at_utc")?,
+    };
+    tx.commit().await?;
+    Ok(movement)
+}
+
+/// Consume one inventory item for an active repair order.
+/// The operation UUID is the idempotency key and is stored in the immutable movement ledger.
+#[tauri::command]
+pub async fn consume_repair_part(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    input: ConsumeRepairPartInput,
+) -> Result<InventoryMovementRecord, AppError> {
+    let uuid_bytes = input.operation_uuid.as_bytes();
+    let valid_operation_uuid = uuid_bytes.len() == 36
+        && uuid_bytes.iter().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                *byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        });
+    if !valid_operation_uuid
+        || input.repair_order_id.len() != 36
+        || input.inventory_item_id.len() != 36
+        || input.quantity <= 0
+    {
+        return Err(AppError::invalid_input());
+    }
+
+    let token = Zeroizing::new(token);
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    let session = auth_service::require_permission(
+        operation.connection(),
+        &token,
+        "repairs.manage",
+    )
+    .await
+    .map_err(AppError::from_auth)?;
+    auth_service::require_permission(
+        operation.connection(),
+        &token,
+        "inventory.manage",
+    )
+    .await
+    .map_err(AppError::from_auth)?;
+
+    let mut tx = operation.connection().begin().await?;
+    let note = format!("repair_order_id={}", input.repair_order_id);
+
+    if let Some(row) = sqlx::query(
+        "SELECT id, inventory_item_id, quantity_delta, movement_type, reference_type, reference_id, unit_cost_minor, note, created_at_utc FROM inventory_movements WHERE reference_type = 'repair_order_use' AND reference_id = ?",
+    )
+    .bind(&input.operation_uuid)
+    .fetch_optional(&mut *tx)
+    .await?
+    {
+        let movement = InventoryMovementRecord {
+            id: row.try_get("id")?,
+            inventory_item_id: row.try_get("inventory_item_id")?,
+            quantity_delta: row.try_get("quantity_delta")?,
+            movement_type: row.try_get("movement_type")?,
+            reference_type: row.try_get("reference_type")?,
+            reference_id: row.try_get("reference_id")?,
+            unit_cost_minor: row.try_get("unit_cost_minor")?,
+            note: row.try_get("note")?,
+            created_at_utc: row.try_get("created_at_utc")?,
+        };
+        if movement.inventory_item_id != input.inventory_item_id
+            || movement.quantity_delta != -input.quantity
+            || movement.movement_type != "repair_use"
+            || movement.note.as_deref() != Some(note.as_str())
+        {
+            tx.rollback().await?;
+            return Err(AppError::invalid_input());
+        }
+        tx.commit().await?;
+        return Ok(movement);
+    }
+
+    let repair_status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM repair_orders WHERE id = ?")
+            .bind(&input.repair_order_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if repair_status.as_deref() != Some("in_repair") {
+        tx.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
+
+    let item = sqlx::query(
+        "SELECT is_active, quantity_on_hand, cost_minor FROM inventory_items WHERE id = ?",
+    )
+    .bind(&input.inventory_item_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(item) = item else {
+        tx.rollback().await?;
+        return Err(AppError::invalid_input());
+    };
+    let is_active: i64 = item.try_get("is_active")?;
+    let available: i64 = item.try_get("quantity_on_hand")?;
+    let unit_cost_minor: i64 = item.try_get("cost_minor")?;
+    if is_active != 1 || available < input.quantity {
+        tx.rollback().await?;
+        return Err(AppError::invalid_input());
+    }
+
+    let movement_id = new_customer_id()?;
+    sqlx::query(
+        "INSERT INTO inventory_movements (id, inventory_item_id, quantity_delta, movement_type, reference_type, reference_id, unit_cost_minor, note, created_by_user_id) VALUES (?, ?, ?, 'repair_use', 'repair_order_use', ?, ?, ?, ?)",
+    )
+    .bind(&movement_id)
+    .bind(&input.inventory_item_id)
+    .bind(-input.quantity)
+    .bind(&input.operation_uuid)
+    .bind(unit_cost_minor)
+    .bind(&note)
+    .bind(&session.user.id)
+    .execute(&mut *tx)
+    .await?;
+
+    auth_service::insert_audit(
+        &mut tx,
+        Some(&session.user.id),
+        None,
+        "repair.part.consume",
+        "repair_order",
+        Some(&input.repair_order_id),
+        "success",
+        None,
+    )
+    .await?;
+
+    let row = sqlx::query(
+        "SELECT id, inventory_item_id, quantity_delta, movement_type, reference_type, reference_id, unit_cost_minor, note, created_at_utc FROM inventory_movements WHERE id = ?",
+    )
+    .bind(&movement_id)
+    .fetch_one(&mut *tx)
+    .await?;
     let movement = InventoryMovementRecord {
         id: row.try_get("id")?,
         inventory_item_id: row.try_get("inventory_item_id")?,
