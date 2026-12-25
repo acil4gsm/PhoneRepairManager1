@@ -36,6 +36,8 @@ libsqlite3-sys = { version = "=0.40.0", default-features = false, features = ["b
 sqlx-sqlite = { path = "vendor/sqlx-sqlite" }
 
 
+# V1.0 Windows builds use the native Credential Manager backend directly.
+# Avoid the generic keyring wrapper: it pulls unsupported Unix D-Bus backends into Cargo.lock.
 [target.'cfg(windows)'.dependencies]
 keyring-core = "=1.1.0"
 windows-native-keyring-store = { version = "=1.1.0", default-features = false }
