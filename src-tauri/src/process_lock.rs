@@ -183,7 +183,9 @@ mod tests {
             "parent process must be blocked while child owns the lock"
         );
 
-        child.kill().expect("child process should be forcibly terminated");
+        child
+            .kill()
+            .expect("child process should be forcibly terminated");
         let _ = child.wait().expect("child termination should be reaped");
 
         let reacquired = DatabaseProcessLock::acquire(&database_path)
