@@ -306,6 +306,9 @@ mod tests {
         let pool=startup.database().unwrap().test_pool();
         sqlx::query("INSERT INTO suppliers(id,supplier_code,name) VALUES(?,?,?)")
             .bind(&supplier).bind(format!("SUP-{suffix}")).bind("Credit Supplier").execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO supplier_bills(id,bill_number,supplier_id,currency_code,fx_rate_micros,total_minor,base_total_minor,status,created_by_user_id) VALUES(?,?,?,'DZD',1000000,20000,20000,?,?)")
+            .bind(&bill).bind(format!("BILL-{suffix}")).bind(&supplier)
+            .bind(if paid.unwrap_or(0)>0{"partially_paid"}else{"issued"}).bind(user_id).execute(pool).await.unwrap();
         let mut items=Vec::new();let mut lines=Vec::new();
         for n in 1..=2 {
             let item=format!("00000000-0000-4000-8000-00000000{}0{}",suffix,n+2);
@@ -316,9 +319,6 @@ mod tests {
                 .bind(&line).bind(&bill).bind(format!("Line {n}")).bind(&item).execute(pool).await.unwrap();
             items.push(item);lines.push(line);
         }
-        sqlx::query("INSERT INTO supplier_bills(id,bill_number,supplier_id,currency_code,fx_rate_micros,total_minor,base_total_minor,status,created_by_user_id) VALUES(?,?,?,'DZD',1000000,20000,20000,?,?)")
-            .bind(&bill).bind(format!("BILL-{suffix}")).bind(&supplier)
-            .bind(if paid.unwrap_or(0)>0{"partially_paid"}else{"issued"}).bind(user_id).execute(pool).await.unwrap();
         if let Some(amount)=paid {
             let payment=format!("00000000-0000-4000-8000-00000000{}07",suffix);
             let allocation=format!("00000000-0000-4000-8000-00000000{}08",suffix);
