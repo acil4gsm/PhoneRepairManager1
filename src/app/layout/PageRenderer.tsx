@@ -15,6 +15,7 @@ import type {
 const Dashboard = lazy(() => import('../../features/dashboard/Dashboard'))
 const Settings = lazy(() => import('../../features/settings/Settings'))
 const Employees = lazy(() => import('../../features/employees/Employees'))
+const AuditLog = lazy(() => import('../../features/audit/AuditLog'))
 const Customers = lazy(() => import('../../features/customers/Customers'))
 const Devices = lazy(() => import('../../features/devices/Devices'))
 const RepairOrders = lazy(() => import('../../features/repairs/RepairOrders'))
