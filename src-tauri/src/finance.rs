@@ -1634,3 +1634,310 @@ mod supplier_bill_receipt_workflow_tests {
         });
     }
 }
+
+
+#[cfg(test)]
+mod cross_module_shop_workflow_tests {
+    use super::*;
+    use crate::{
+        commands::{
+            bootstrap_super_admin, consume_repair_part, create_customer, create_device,
+            create_inventory_item, create_repair_order, record_inventory_movement,
+            transition_repair_status, ConsumeRepairPartInput, CreateCustomerInput,
+            CreateInventoryItemInput, CreateRepairOrderInput, DeviceInput,
+            RecordInventoryMovementInput,
+        },
+        database::DatabaseState,
+        purchasing::{
+            create_purchase_order, create_purchase_receipt, create_supplier, place_purchase_order,
+            post_purchase_receipt, CreatePurchaseOrderInput, CreatePurchaseReceiptInput,
+            CreateSupplierInput, PurchaseOrderLineInput, PurchaseReceiptLineInput,
+        },
+    };
+    use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
+    use tauri::Manager;
+
+    static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+    #[test]
+    fn purchase_receipt_repair_part_and_pos_sale_share_one_stock_ledger() {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime should initialize")
+            .block_on(async {
+                let pool = SqlitePoolOptions::new()
+                    .max_connections(1)
+                    .connect("sqlite::memory:")
+                    .await
+                    .expect("isolated in-memory database should open");
+                MIGRATOR.run(&pool).await.expect("migrations should apply");
+
+                let app = tauri::test::mock_app();
+                assert!(app.manage(AppStartupState::ready(DatabaseState::from_test_pool(pool))));
+                let startup = app.state::<AppStartupState>();
+                let admin = crate::commands::bootstrap_super_admin(
+                    startup.clone(),
+                    "cross-workflow-admin".to_owned(),
+                    "Cross Workflow Admin".to_owned(),
+                    "test-only-password-with-sufficient-length".to_owned(),
+                    None,
+                )
+                .await
+                .expect("test Super Admin should be created");
+
+                let customer = create_customer(
+                    startup.clone(),
+                    admin.token.clone(),
+                    CreateCustomerInput {
+                        customer_number: "C-XFLOW-001".to_owned(),
+                        full_name: "Cross Workflow Customer".to_owned(),
+                        phone: "0550000201".to_owned(),
+                        email: None,
+                        address: None,
+                        notes: None,
+                    },
+                )
+                .await
+                .expect("customer should be created");
+                let device = create_device(
+                    startup.clone(),
+                    admin.token.clone(),
+                    DeviceInput {
+                        customer_id: customer.id.clone(),
+                        device_type: "phone".to_owned(),
+                        brand: "Test".to_owned(),
+                        model: "Workflow One".to_owned(),
+                        serial_number: Some("XFLOW-SN-001".to_owned()),
+                        imei: None,
+                        color: None,
+                        notes: None,
+                    },
+                )
+                .await
+                .expect("customer device should be created");
+
+                let item = create_inventory_item(
+                    startup.clone(),
+                    admin.token.clone(),
+                    CreateInventoryItemInput {
+                        sku: "XFLOW-PART-001".to_owned(),
+                        barcode: None,
+                        name: "Universal charging port".to_owned(),
+                        category: "spare_parts".to_owned(),
+                        brand: Some("Test".to_owned()),
+                        compatible_models: None,
+                        reorder_level: 1,
+                        cost_minor: 1_000,
+                        sale_price_minor: 1_800,
+                    },
+                )
+                .await
+                .expect("inventory item should be created");
+                record_inventory_movement(
+                    startup.clone(),
+                    admin.token.clone(),
+                    RecordInventoryMovementInput {
+                        inventory_item_id: item.id.clone(),
+                        quantity_delta: 4,
+                        movement_type: "opening".to_owned(),
+                        unit_cost_minor: Some(1_000),
+                        note: Some("Cross-workflow opening stock".to_owned()),
+                    },
+                )
+                .await
+                .expect("opening stock should be recorded");
+
+                let supplier = create_supplier(
+                    startup.clone(),
+                    admin.token.clone(),
+                    CreateSupplierInput {
+                        supplier_code: "SUP-XFLOW-001".to_owned(),
+                        name: "Cross Workflow Supplier".to_owned(),
+                        phone: None,
+                        email: None,
+                        address: None,
+                        notes: None,
+                    },
+                )
+                .await
+                .expect("supplier should be created");
+                let order = create_purchase_order(
+                    startup.clone(),
+                    admin.token.clone(),
+                    CreatePurchaseOrderInput {
+                        po_number: "PO-XFLOW-001".to_owned(),
+                        supplier_id: supplier.id,
+                        notes: Some("Receive stock for integrated workflow".to_owned()),
+                        lines: vec![PurchaseOrderLineInput {
+                            inventory_item_id: item.id.clone(),
+                            ordered_quantity: 6,
+                            unit_cost_minor: 1_000,
+                        }],
+                    },
+                )
+                .await
+                .expect("purchase order should be created");
+                let placed = place_purchase_order(
+                    startup.clone(),
+                    admin.token.clone(),
+                    order.id.clone(),
+                    order.version,
+                )
+                .await
+                .expect("purchase order should be placed");
+                let receipt = create_purchase_receipt(
+                    startup.clone(),
+                    admin.token.clone(),
+                    CreatePurchaseReceiptInput {
+                        receipt_number: "GRN-XFLOW-001".to_owned(),
+                        purchase_order_id: order.id,
+                        notes: None,
+                        lines: vec![PurchaseReceiptLineInput {
+                            purchase_order_line_id: placed.lines[0].id.clone(),
+                            received_quantity: 6,
+                            unit_cost_minor: 1_000,
+                        }],
+                    },
+                )
+                .await
+                .expect("receipt should be created from the placed order");
+                let posted_receipt = post_purchase_receipt(
+                    startup.clone(),
+                    admin.token.clone(),
+                    receipt.id,
+                    receipt.version,
+                )
+                .await
+                .expect("purchase receipt should post to the stock ledger");
+                assert_eq!(posted_receipt.status, "posted");
+
+                let repair = create_repair_order(
+                    startup.clone(),
+                    admin.token.clone(),
+                    CreateRepairOrderInput {
+                        job_number: "JOB-XFLOW-001".to_owned(),
+                        customer_id: customer.id,
+                        device_id: device.id,
+                        problem_description: "Charging port does not work".to_owned(),
+                        promised_at_utc: None,
+                        estimated_cost_minor: Some(3_500),
+                    },
+                )
+                .await
+                .expect("repair job should be created");
+                let diagnosing = transition_repair_status(
+                    startup.clone(),
+                    admin.token.clone(),
+                    repair.id.clone(),
+                    repair.version,
+                    "diagnosing".to_owned(),
+                    None,
+                )
+                .await
+                .expect("repair job should enter diagnosis");
+                let in_repair = transition_repair_status(
+                    startup.clone(),
+                    admin.token.clone(),
+                    repair.id.clone(),
+                    diagnosing.version,
+                    "in_repair".to_owned(),
+                    None,
+                )
+                .await
+                .expect("repair job should enter repair");
+                assert_eq!(in_repair.status, "in_repair");
+
+                let repair_use = ConsumeRepairPartInput {
+                    operation_uuid: "00000000-0000-4000-8000-000000000901".to_owned(),
+                    repair_order_id: repair.id,
+                    inventory_item_id: item.id.clone(),
+                    quantity: 2,
+                };
+                consume_repair_part(startup.clone(), admin.token.clone(), repair_use.clone())
+                    .await
+                    .expect("repair should consume two parts");
+                consume_repair_part(startup.clone(), admin.token.clone(), repair_use)
+                    .await
+                    .expect("retry should be idempotent and not consume stock twice");
+
+                let sale = post_pos_sale(
+                    startup.clone(),
+                    admin.token.clone(),
+                    PostPosSaleInput {
+                        operation_uuid: "pos-cross-workflow-operation-001".to_owned(),
+                        sale_number: "SALE-XFLOW-001".to_owned(),
+                        invoice_number: "INV-XFLOW-001".to_owned(),
+                        customer_id: None,
+                        currency_code: "DZD".to_owned(),
+                        discount_minor: 0,
+                        lines: vec![PosSaleLineInput {
+                            inventory_item_id: item.id.clone(),
+                            quantity: 3,
+                        }],
+                    },
+                )
+                .await
+                .expect("POS sale should use the remaining stock");
+                assert_eq!(sale.total_minor, 5_400);
+
+                let excessive_sale = post_pos_sale(
+                    startup.clone(),
+                    admin.token.clone(),
+                    PostPosSaleInput {
+                        operation_uuid: "pos-cross-workflow-operation-002".to_owned(),
+                        sale_number: "SALE-XFLOW-002".to_owned(),
+                        invoice_number: "INV-XFLOW-002".to_owned(),
+                        customer_id: None,
+                        currency_code: "DZD".to_owned(),
+                        discount_minor: 0,
+                        lines: vec![PosSaleLineInput {
+                            inventory_item_id: item.id.clone(),
+                            quantity: 6,
+                        }],
+                    },
+                )
+                .await
+                .expect_err("POS must not sell more than the remaining stock");
+                assert_eq!(excessive_sale.code, crate::app_error::AppErrorCode::InvalidInput);
+
+                let database = startup.database().expect("test database should remain ready");
+                let mut operation = database.acquire_operation().await.unwrap();
+                let final_stock: i64 = sqlx::query_scalar(
+                    "SELECT quantity_on_hand FROM inventory_items WHERE id = ?",
+                )
+                .bind(&item.id)
+                .fetch_one(operation.connection())
+                .await
+                .unwrap();
+                assert_eq!(final_stock, 5, "4 opening + 6 received - 2 repair - 3 sale = 5");
+
+                let repair_movements: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM inventory_movements WHERE reference_type='repair_order_use' AND inventory_item_id=?",
+                )
+                .bind(&item.id)
+                .fetch_one(operation.connection())
+                .await
+                .unwrap();
+                assert_eq!(repair_movements, 1, "idempotent retry must not duplicate repair use");
+
+                let posted_receipt_journal: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM journal_entries WHERE source_type='purchase_receipt' AND status='posted'",
+                )
+                .fetch_one(operation.connection())
+                .await
+                .unwrap();
+                assert_eq!(posted_receipt_journal, 1);
+
+                let unbalanced_journals: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM journal_entries je WHERE je.status='posted' AND (SELECT COALESCE(SUM(debit_minor),0) FROM journal_lines WHERE journal_entry_id=je.id) != (SELECT COALESCE(SUM(credit_minor),0) FROM journal_lines WHERE journal_entry_id=je.id)",
+                )
+                .fetch_one(operation.connection())
+                .await
+                .unwrap();
+                assert_eq!(unbalanced_journals, 0, "all posted journals must balance");
+                drop(operation);
+                database.shutdown().await;
+            });
+    }
+}
