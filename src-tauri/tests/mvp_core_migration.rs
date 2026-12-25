@@ -934,10 +934,9 @@ fn supplier_credit_note_lines_must_belong_to_the_exact_source_bill() {
                 .execute(&pool).await.unwrap();
         }
         for (line_id, bill_id) in [(line_a, bill_a), (line_b, bill_b)] {
-            sqlx::query("INSERT INTO supplier_bill_lines(id,bill_id,description,amount_minor) VALUES(?,?,?,1000)")
-                .bind(line_id).bind(bill_id).bind("Test item line").execute(&pool).await.unwrap();
-            sqlx::query("UPDATE supplier_bill_lines SET inventory_item_id=?,invoiced_quantity=2,unit_cost_minor=500,base_amount_minor=1000 WHERE id=?")
-                .bind(item_id).bind(line_id).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO supplier_bill_lines(id,bill_id,description,amount_minor,inventory_item_id,invoiced_quantity,unit_cost_minor,base_amount_minor) VALUES(?,?,?,1000,?,2,500,1000)")
+                .bind(line_id).bind(bill_id).bind("Test item line").bind(item_id)
+                .execute(&pool).await.unwrap();
         }
 
         sqlx::query("INSERT INTO supplier_credit_notes(id,credit_note_number,supplier_bill_id,supplier_id,currency_code,fx_rate_micros,total_minor,base_total_minor,reason,created_by_user_id) VALUES(?,?,?,?,'DZD',1000000,500,500,'Returned goods',?)")
