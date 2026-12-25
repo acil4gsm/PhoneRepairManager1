@@ -213,7 +213,7 @@ pub async fn post_pos_sale(
         sqlx::query("INSERT INTO invoice_lines(id,invoice_id,inventory_item_id,sku_snapshot,name_snapshot,quantity,unit_price_minor,unit_cost_minor,line_total_minor,base_line_total_minor) VALUES(?,?,?,?,?,?,?,?,?,?)")
             .bind(&line_id).bind(&invoice_id).bind(&item_id).bind(&sku).bind(&name).bind(qty).bind(price).bind(cost).bind(line_total).bind(base_line)
             .execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO inventory_movements(id,inventory_item_id,quantity_delta,movement_type,reference_type,reference_id,unit_cost_minor,note,created_by_user_id) VALUES(?,?,?,'sale','invoice_line',?,?,?,'POS sale',?)")
+        sqlx::query("INSERT INTO inventory_movements(id,inventory_item_id,quantity_delta,movement_type,reference_type,reference_id,unit_cost_minor,note,created_by_user_id) VALUES(?,?,?,'sale','invoice_line',?,?,'POS sale',?)")
             .bind(new_id()?).bind(&item_id).bind(-qty).bind(&line_id).bind(cost).bind(&session.user.id)
             .execute(&mut *tx).await?;
     }
