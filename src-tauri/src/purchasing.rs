@@ -1262,7 +1262,7 @@ pub async fn post_supplier_return(
     }
     if return_value_minor > 0 {
         let available_grni: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(SUM(jl.credit_minor-jl.debit_minor),0) FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN financial_accounts fa ON fa.id=jl.account_id LEFT JOIN purchase_receipts pr ON je.source_type='purchase_receipt' AND pr.id=je.source_id LEFT JOIN purchase_orders po ON po.id=pr.purchase_order_id LEFT JOIN supplier_bills sb ON je.source_type='supplier_bill' AND sb.id=je.source_id WHERE fa.code='2200' AND je.status='posted' AND (po.supplier_id=? OR sb.supplier_id=?)",
+            "SELECT COALESCE(SUM(jl.credit_minor-jl.debit_minor),0) FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN financial_accounts fa ON fa.id=jl.account_id LEFT JOIN purchase_receipts pr ON je.source_type='purchase_receipt' AND pr.id=je.source_id LEFT JOIN purchase_orders po ON po.id=pr.purchase_order_id LEFT JOIN supplier_bills sb ON je.source_type='supplier_bill' AND sb.id=je.source_id LEFT JOIN supplier_returns sr ON je.source_type='supplier_return' AND sr.id=je.source_id WHERE fa.code='2200' AND je.status='posted' AND (po.supplier_id=? OR sb.supplier_id=? OR sr.supplier_id=?)",
         )
         .bind(&supplier_id)
         .bind(&supplier_id)
