@@ -149,6 +149,20 @@ fn pending_restore_paths(database_path: &Path) -> Result<(PathBuf, PathBuf, Path
 
 /// Recover the original database if an interrupted restore lost its staged file
 /// after moving the original database to the rollback path.
+/// Remove an abandoned staged file only when no restore commit or rollback exists.
+fn remove_uncommitted_staged_restore(
+    marker_path: &Path,
+    staged_path: &Path,
+    rollback_path: &Path,
+) -> Result<bool, BackupError> {
+    if marker_path.exists() || rollback_path.exists() || !staged_path.exists() {
+        return Ok(false);
+    }
+
+    fs::remove_file(staged_path)?;
+    Ok(true)
+}
+
 fn recover_original_database_if_stage_missing(
     database_path: &Path,
     staged_path: &Path,
@@ -197,10 +211,8 @@ pub(crate) async fn stage_restore(
     if marker_path.exists() || rollback_path.exists() {
         return Err(BackupError::PendingRestoreExists);
     }
-    // Without a commit marker or rollback file, a staged file is an interrupted,
-    // uncommitted preparation artifact and can be safely discarded.
-    if staged_path.exists() {
-        fs::remove_file(&staged_path)?;
+    // A staged file without a commit marker or rollback is an abandoned preparation.
+    if remove_uncommitted_staged_restore(&marker_path, &staged_path, &rollback_path)? {
         if let Ok(entry) = pending_restore_entry() {
             let _ = entry.delete_credential();
         }
@@ -1031,6 +1043,51 @@ mod tests {
         assert!(!database_path.exists());
         assert_eq!(fs::read(&staged_path).unwrap(), b"staged database");
         assert_eq!(fs::read(&rollback_path).unwrap(), b"rollback database");
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn abandoned_staged_restore_is_removed_only_without_marker_or_rollback() {
+        let directory = std::env::temp_dir().join(format!(
+            "prm-restore-abandoned-stage-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+
+        let marker_path = directory.join(".prm-restore.pending");
+        let staged_path = directory.join(".prm-restore.database");
+        let rollback_path = directory.join(".prm-restore.rollback");
+
+        fs::write(&staged_path, b"uncommitted staged database").unwrap();
+        assert!(remove_uncommitted_staged_restore(
+            &marker_path,
+            &staged_path,
+            &rollback_path
+        )
+        .unwrap());
+        assert!(!staged_path.exists());
+
+        fs::write(&staged_path, b"committed staged database").unwrap();
+        fs::write(&marker_path, b"PRMRESTORE01").unwrap();
+        assert!(!remove_uncommitted_staged_restore(
+            &marker_path,
+            &staged_path,
+            &rollback_path
+        )
+        .unwrap());
+        assert_eq!(fs::read(&staged_path).unwrap(), b"committed staged database");
+
+        fs::remove_file(&marker_path).unwrap();
+        fs::write(&rollback_path, b"original database").unwrap();
+        assert!(!remove_uncommitted_staged_restore(
+            &marker_path,
+            &staged_path,
+            &rollback_path
+        )
+        .unwrap());
+        assert_eq!(fs::read(&staged_path).unwrap(), b"committed staged database");
 
         fs::remove_dir_all(directory).unwrap();
     }
