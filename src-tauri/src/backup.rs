@@ -147,8 +147,6 @@ fn pending_restore_paths(database_path: &Path) -> Result<(PathBuf, PathBuf, Path
     ))
 }
 
-/// Recover the original database if an interrupted restore lost its staged file
-/// after moving the original database to the rollback path.
 /// Remove an abandoned staged file only when no restore commit or rollback exists.
 fn remove_uncommitted_staged_restore(
     marker_path: &Path,
@@ -163,6 +161,8 @@ fn remove_uncommitted_staged_restore(
     Ok(true)
 }
 
+/// Recover the original database if an interrupted restore lost its staged file
+/// after moving the original database to the rollback path.
 fn recover_original_database_if_stage_missing(
     database_path: &Path,
     staged_path: &Path,
