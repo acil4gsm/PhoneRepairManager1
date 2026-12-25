@@ -3869,7 +3869,6 @@ mod repair_part_consumption_tests {
     }
 }
 
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AuditEventRecord {
     pub id: String,
