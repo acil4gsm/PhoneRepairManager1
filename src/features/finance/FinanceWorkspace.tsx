@@ -17,6 +17,8 @@ interface FxRate { id: string; currency_code: string; rate_micros: number; effec
 interface Supplier { id: string; supplier_code: string; name: string }
 interface PurchaseOrder { id: string; po_number: string; supplier_id: string; status: string }
 interface SupplierBill { id: string; bill_number: string; supplier_id: string; supplier_name: string; base_total_minor: number; paid_base_minor: number; balance_base_minor: number; status: string; due_at_utc: string | null }
+interface SupplierCreditNote { id: string; credit_note_number: string; supplier_bill_id: string; bill_number: string; supplier_id: string; supplier_name: string; currency_code: string; total_minor: number; base_total_minor: number; status: string; reason: string; created_at_utc: string; posted_at_utc: string | null; version: number }
+interface SupplierCreditNoteBillLine { supplier_bill_line_id: string; purchase_receipt_line_id: string | null; inventory_item_id: string; sku_snapshot: string; name_snapshot: string; invoiced_quantity: number; credited_quantity: number; remaining_quantity: number; unit_cost_minor: number; amount_minor: number; base_amount_minor: number }
 interface Summary { sales_base_minor: number; payments_base_minor: number; receivables_base_minor: number; payables_base_minor: number; expenses_minor: number; refunds_base_minor: number }
 interface FinanceReport { sales_base_minor: number; credit_notes_base_minor: number; net_sales_base_minor: number; cogs_base_minor: number; gross_profit_base_minor: number; payments_base_minor: number; refunds_base_minor: number; expenses_base_minor: number; supplier_payments_base_minor: number; net_cash_flow_base_minor: number; receivables_base_minor: number; payables_base_minor: number }
 
@@ -40,6 +42,14 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
   const [billReceiptLinesError, setBillReceiptLinesError] = useState(false)
   const billReceiptRequestId = useRef(0)
   const [bills, setBills] = useState<SupplierBill[]>([])
+  const [supplierCreditNotes, setSupplierCreditNotes] = useState<SupplierCreditNote[]>([])
+  const [creditBillId, setCreditBillId] = useState('')
+  const [creditBillLines, setCreditBillLines] = useState<SupplierCreditNoteBillLine[]>([])
+  const [creditLineQuantities, setCreditLineQuantities] = useState<Record<string,string>>({})
+  const [creditNoteNumber, setCreditNoteNumber] = useState('')
+  const [creditReason, setCreditReason] = useState('')
+  const [creditLinesLoading, setCreditLinesLoading] = useState(false)
+  const [creditLinesError, setCreditLinesError] = useState(false)
   const [summary, setSummary] = useState<Summary | null>(null)
   const [financeReport, setFinanceReport] = useState<FinanceReport | null>(null)
   const [reportFromDate, setReportFromDate] = useState('')
@@ -99,7 +109,14 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
 
   const loadBills = useCallback(async () => {
     if (!isTauri() || !token) return
-    if (canReadBills) setBills(await invoke<SupplierBill[]>('list_supplier_bills', { token, limit: 100, offset: 0 }))
+    if (canReadBills) {
+      const [billRows, creditRows] = await Promise.all([
+        invoke<SupplierBill[]>('list_supplier_bills', { token, limit: 100, offset: 0 }),
+        invoke<SupplierCreditNote[]>('list_supplier_credit_notes', { token, limit: 100, offset: 0 }),
+      ])
+      setBills(billRows)
+      setSupplierCreditNotes(creditRows)
+    }
     if (permissions.includes('purchasing.read')) {
       const [supplierRows, orderRows] = await Promise.all([
         invoke<Supplier[]>('list_suppliers', { token, search: null, includeInactive: false, limit: 100, offset: 0 }),
@@ -279,6 +296,41 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
     finally { setBusy(false) }
   }
 
+  async function selectCreditBill(supplierBillId: string) {
+    setCreditBillId(supplierBillId); setCreditBillLines([]); setCreditLineQuantities({}); setCreditLinesError(false)
+    if (!token || !supplierBillId) return
+    setCreditLinesLoading(true)
+    try { setCreditBillLines(await invoke<SupplierCreditNoteBillLine[]>('list_supplier_credit_note_bill_lines', { token, supplierBillId })) }
+    catch { setCreditLinesError(true) } finally { setCreditLinesLoading(false) }
+  }
+  async function submitSupplierCreditNote(event: FormEvent) {
+    event.preventDefault()
+    if (!token || !creditBillId) return
+    const lines = creditBillLines.flatMap(line => {
+      const raw=creditLineQuantities[line.supplier_bill_line_id]??''
+      if (!raw.trim()) return []
+      const quantity=Number(raw)
+      return Number.isSafeInteger(quantity)&&quantity>0&&quantity<=line.remaining_quantity
+        ? [{supplier_bill_line_id:line.supplier_bill_line_id,credited_quantity:quantity}]
+        : [{supplier_bill_line_id:line.supplier_bill_line_id,credited_quantity:-1}]
+    })
+    if (!creditNoteNumber.trim()||!creditReason.trim()||lines.length===0||lines.some(line=>line.credited_quantity<=0)) { setError(t('finance.creditNoteInvalidLines')); return }
+    setBusy(true);setError('')
+    try {
+      const draft=await invoke<SupplierCreditNote>('create_supplier_credit_note',{token,input:{credit_note_number:creditNoteNumber,supplier_bill_id:creditBillId,reason:creditReason,lines}})
+      await invoke('post_supplier_credit_note',{token,creditNoteId:draft.id,expectedVersion:draft.version})
+      setCreditNoteNumber('');setCreditReason('');setCreditBillId('');setCreditBillLines([]);setCreditLineQuantities({})
+      setMessage(t('finance.supplierCreditNotePosted'));await loadBills()
+    } catch { setError(t('finance.supplierCreditNoteFailed'));await loadBills().catch(()=>undefined) }
+    finally { setBusy(false) }
+  }
+  async function cancelSupplierCreditNote(note: SupplierCreditNote) {
+    if (!token||note.status!=='draft') return
+    setBusy(true);setError('')
+    try { await invoke('cancel_supplier_credit_note',{token,creditNoteId:note.id,expectedVersion:note.version});setMessage(t('finance.supplierCreditNoteCancelled'));await loadBills() }
+    catch { setError(t('finance.supplierCreditNoteFailed')) } finally { setBusy(false) }
+  }
+
   if (!isTauri()) return <section className="rounded-2xl border p-8 text-center" style={cardStyle}>{t('finance.desktopOnly')}</section>
 
   const header = mode === 'sales' ? t('page.invoices') : mode === 'expenses' ? t('page.expenses') : t('page.reports')
@@ -360,7 +412,17 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
             </div>}<input required value={billNumber} onChange={e=>setBillNumber(e.target.value)} placeholder={t('finance.billNumber')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required value={billDescription} onChange={e=>setBillDescription(e.target.value)} placeholder={t('finance.descriptionField')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required aria-label={t('finance.amount')} value={billPurchaseOrderId ? formatMinorUnits(billReceiptTotal) : billAmount} onChange={e=>setBillAmount(e.target.value)} readOnly={Boolean(billPurchaseOrderId)} inputMode="decimal" placeholder={t('finance.amount')} aria-describedby={billPurchaseOrderId ? 'supplier-bill-calculated-total' : undefined} className="rounded-lg border px-3 py-2" style={cardStyle}/>{billPurchaseOrderId&&<p id="supplier-bill-calculated-total" className="text-xs md:col-span-2" style={{color:colors.muted}}>{t('finance.calculatedBillTotal')}</p>}<input type="date" value={billDueDate} onChange={e=>setBillDueDate(e.target.value)} className="rounded-lg border px-3 py-2" style={cardStyle}/></div>
             <button disabled={busy || billReceiptLinesLoading || (Boolean(billPurchaseOrderId) && (!billReceiptSelection || billReceiptSelection.lines.length===0 || billReceiptSelection.totalMinor<=0))} className="rounded-xl px-4 py-2 text-sm" style={buttonStyle}>{t('finance.postBill')}</button>
           </form>}
-          {canReadBills && <section className="rounded-2xl border p-4" style={cardStyle}><h2 className="mb-3 font-semibold">{t('finance.supplierBills')}</h2><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr style={{color:colors.muted}}><th className="p-2 text-start">{t('finance.billNumber')}</th><th className="p-2 text-start">{t('finance.supplier')}</th><th className="p-2 text-end">{t('finance.balance')}</th><th className="p-2 text-end">{t('finance.status')}</th><th/></tr></thead><tbody>{bills.map(b=><tr key={b.id} className="border-t" style={{borderColor:colors.border}}><td className="p-2">{b.bill_number}</td><td className="p-2">{b.supplier_name}</td><td className="p-2 text-end">{format(b.balance_base_minor)}</td><td className="p-2 text-end">{t(`finance.billStatus.${b.status}` as TranslationKey)}</td><td className="p-2 text-end">{canManageBills&&b.balance_base_minor>0?<div className="flex items-center justify-end gap-2"><input aria-label={t('finance.partialPaymentAmount')} value={billPaymentAmounts[b.id]??''} onChange={e=>setBillPaymentAmounts(values=>({...values,[b.id]:e.target.value}))} inputMode="decimal" placeholder={format(b.balance_base_minor)} className="w-28 rounded-lg border px-2 py-1 text-end" style={cardStyle}/><button onClick={()=>void payBill(b)} disabled={busy} className="underline">{t('finance.payBill')}</button></div>:null}</td></tr>)}</tbody></table></div></section>}
+          {canReadBills && <section className="rounded-2xl border p-4 space-y-4" style={cardStyle}>
+            <h2 className="font-semibold">{t('finance.supplierBills')}</h2>
+            <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr style={{color:colors.muted}}><th className="p-2 text-start">{t('finance.billNumber')}</th><th className="p-2 text-start">{t('finance.supplier')}</th><th className="p-2 text-end">{t('finance.balance')}</th><th className="p-2 text-end">{t('finance.status')}</th><th/></tr></thead><tbody>{bills.map(b=><tr key={b.id} className="border-t" style={{borderColor:colors.border}}><td className="p-2">{b.bill_number}</td><td className="p-2">{b.supplier_name}</td><td className="p-2 text-end">{format(b.balance_base_minor)}</td><td className="p-2 text-end">{t(`finance.billStatus.${b.status}` as TranslationKey)}</td><td className="p-2 text-end"><div className="flex flex-wrap items-center justify-end gap-2">{canManageBills&&b.balance_base_minor>0&&<><input aria-label={t('finance.partialPaymentAmount')} value={billPaymentAmounts[b.id]??''} onChange={e=>setBillPaymentAmounts(values=>({...values,[b.id]:e.target.value}))} inputMode="decimal" placeholder={format(b.balance_base_minor)} className="w-28 rounded-lg border px-2 py-1 text-end" style={cardStyle}/><button onClick={()=>void payBill(b)} disabled={busy} className="underline">{t('finance.payBill')}</button></>}{canManageBills&&b.status!=='cancelled'&&<button type="button" onClick={()=>void selectCreditBill(b.id)} disabled={busy} className="underline">{t('finance.createSupplierCreditNote')}</button>}</div></td></tr>)}</tbody></table></div>
+            {canManageBills&&creditBillId&&<form onSubmit={submitSupplierCreditNote} className="space-y-3 rounded-xl border p-3" style={{borderColor:colors.border}}>
+              <h3 className="font-semibold">{t('finance.createSupplierCreditNote')} · {bills.find(b=>b.id===creditBillId)?.bill_number}</h3>
+              <div className="grid gap-2 md:grid-cols-2"><input required maxLength={48} value={creditNoteNumber} onChange={e=>setCreditNoteNumber(e.target.value)} placeholder={t('finance.supplierCreditNoteNumber')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required maxLength={500} value={creditReason} onChange={e=>setCreditReason(e.target.value)} placeholder={t('finance.creditNoteReason')} className="rounded-lg border px-3 py-2" style={cardStyle}/></div>
+              {creditLinesLoading?<p role="status" className="text-sm">{t('finance.creditNoteLinesLoading')}</p>:creditLinesError?<div role="alert" className="flex gap-3 text-sm"><span>{t('finance.creditNoteLinesFailed')}</span><button type="button" className="underline" onClick={()=>void selectCreditBill(creditBillId)}>{t('finance.retryCreditNoteLines')}</button></div>:creditBillLines.length===0?<p className="text-sm" style={{color:colors.muted}}>{t('finance.noCreditNoteLines')}</p>:creditBillLines.map(line=><div key={line.supplier_bill_line_id} className="grid gap-2 border-b py-2 text-sm md:grid-cols-[minmax(0,1fr)_8rem]" style={{borderColor:colors.border}}><div><p className="font-medium">{line.sku_snapshot} · {line.name_snapshot}</p><p style={{color:colors.muted}}>{t('finance.invoicedQuantity')}: {line.invoiced_quantity} · {t('finance.creditedQuantity')}: {line.credited_quantity} · {t('finance.remainingCreditQuantity')}: {line.remaining_quantity}</p><p style={{color:colors.muted}}>{format(line.base_amount_minor)} · {t('finance.unitCost')}: {format(line.unit_cost_minor)}</p></div><input type="number" min="0" max={line.remaining_quantity} step="1" disabled={line.remaining_quantity<=0} value={creditLineQuantities[line.supplier_bill_line_id]??''} onChange={e=>setCreditLineQuantities(values=>({...values,[line.supplier_bill_line_id]:e.target.value}))} aria-label={`${t('finance.creditedQuantity')} — ${line.name_snapshot}`} placeholder="0" className="rounded-lg border px-3 py-2" style={cardStyle}/></div>)}
+              <div className="flex flex-wrap gap-2"><button disabled={busy||creditLinesLoading||creditBillLines.length===0} className="rounded-lg px-4 py-2 text-sm" style={buttonStyle}>{t('finance.postSupplierCreditNote')}</button><button type="button" disabled={busy} onClick={()=>{setCreditBillId('');setCreditBillLines([]);setCreditLineQuantities({})}} className="rounded-lg border px-4 py-2 text-sm" style={{borderColor:colors.border}}>{t('common.cancel')}</button></div>
+            </form>}
+            <div className="space-y-2"><h3 className="font-semibold">{t('finance.supplierCreditNotes')}</h3>{supplierCreditNotes.length===0?<p className="text-sm" style={{color:colors.muted}}>{t('finance.noSupplierCreditNotes')}</p>:supplierCreditNotes.map(note=><div key={note.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm" style={{borderColor:colors.border}}><span>{note.credit_note_number} · {note.bill_number} · {note.supplier_name} · {format(note.base_total_minor)}</span><span className="flex items-center gap-2">{t(`finance.creditNoteStatus.${note.status}` as TranslationKey)}{canManageBills&&note.status==='draft'&&<button type="button" disabled={busy} onClick={()=>void cancelSupplierCreditNote(note)} className="underline">{t('finance.cancelCreditNote')}</button>}</span></div>)}</div>
+          </section>}
         </>
       )}
 
