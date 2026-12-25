@@ -36,6 +36,8 @@ export default function Sidebar({
   onToggleCollapse,
   t,
 }: SidebarProps) {
+  const visibleNavigation = navigation.filter(item => item.name !== 'Audit Log' || canReadAudit)
+
   return (
     <aside
       className={`fixed inset-y-0 start-0 z-40 flex flex-col text-white transition-all duration-300 lg:static lg:translate-x-0 ${
