@@ -6,10 +6,6 @@ CREATE TRIGGER IF NOT EXISTS trg_supplier_bill_line_provenance_complete
 BEFORE INSERT ON supplier_bill_lines
 WHEN NEW.purchase_order_line_id IS NOT NULL
   OR NEW.purchase_receipt_line_id IS NOT NULL
-  OR NEW.inventory_item_id IS NOT NULL
-  OR NEW.invoiced_quantity IS NOT NULL
-  OR NEW.unit_cost_minor IS NOT NULL
-  OR NEW.base_amount_minor IS NOT NULL
 BEGIN
     SELECT RAISE(ABORT,'supplier_bill_line_provenance_incomplete')
     WHERE NEW.purchase_order_line_id IS NULL
