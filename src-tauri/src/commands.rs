@@ -3932,7 +3932,178 @@ pub async fn list_audit_events(
 
 #[cfg(test)]
 mod audit_event_tests {
-    use super::validate_audit_page;
+    use super::*;
+    use crate::{app_error::AppErrorCode, database::DatabaseState};
+    use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
+    use tauri::Manager;
+
+    static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+    fn run<F>(future: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime should initialize")
+            .block_on(future);
+    }
+
+    #[test]
+    fn audit_command_enforces_permission_and_returns_only_safe_paginated_metadata() {
+        run(async {
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .expect("isolated in-memory database should open");
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+
+            let database = DatabaseState::from_test_pool(pool);
+            let app = tauri::test::mock_app();
+            assert!(app.manage(AppStartupState::ready(database)));
+            let startup = app.state::<AppStartupState>();
+
+            let admin = bootstrap_super_admin(
+                startup.clone(),
+                "audit-test-admin".to_owned(),
+                "Audit Test Administrator".to_owned(),
+                "test-only-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("test Super Admin should be created");
+
+            create_employee(
+                startup.clone(),
+                admin.token.clone(),
+                "audit.technician".to_owned(),
+                "Audit Technician".to_owned(),
+                "technician-test-password-with-sufficient-length".to_owned(),
+                "technician".to_owned(),
+            )
+            .await
+            .expect("technician account should be created");
+
+            let technician = login(
+                startup.clone(),
+                "audit.technician".to_owned(),
+                "technician-test-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("technician should be able to sign in");
+
+            let denied = list_audit_events(startup.clone(), technician.token, 50, 0)
+                .await
+                .expect_err("technician without audit.read must be denied");
+            assert_eq!(denied.code, AppErrorCode::PermissionDenied);
+
+            {
+                let database = startup.database().expect("test database should be ready");
+                let mut operation = database
+                    .acquire_operation()
+                    .await
+                    .expect("test database should allow audit fixtures");
+                sqlx::query(
+                    "INSERT INTO audit_events (id, occurred_at_utc, actor_user_id, client_instance_id, action_code, entity_type, entity_id, result, reason_code, request_id, correlation_id, details_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                )
+                .bind("11111111-1111-4111-8111-111111111111")
+                .bind("2026-01-01T00:00:00.000Z")
+                .bind(&admin.user.id)
+                .bind("private-client-instance")
+                .bind("audit.test.older")
+                .bind("test_entity")
+                .bind("older-entity")
+                .bind("success")
+                .bind("test_reason")
+                .bind("private-request-id")
+                .bind("private-correlation-id")
+                .bind(r#"{"private_payload":"AUDIT_SECRET_SENTINEL"}"#)
+                .execute(operation.connection())
+                .await
+                .expect("older audit fixture should be inserted");
+
+                sqlx::query(
+                    "INSERT INTO audit_events (id, occurred_at_utc, actor_user_id, client_instance_id, action_code, entity_type, entity_id, result, reason_code, request_id, correlation_id, details_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                )
+                .bind("22222222-2222-4222-8222-222222222222")
+                .bind("2026-01-02T00:00:00.000Z")
+                .bind(&admin.user.id)
+                .bind("private-client-instance")
+                .bind("audit.test.newer")
+                .bind("test_entity")
+                .bind("newer-entity")
+                .bind("denied")
+                .bind("test_denial")
+                .bind("private-request-id")
+                .bind("private-correlation-id")
+                .bind(r#"{"private_payload":"AUDIT_SECRET_SENTINEL"}"#)
+                .execute(operation.connection())
+                .await
+                .expect("newer audit fixture should be inserted");
+            }
+
+            let first_page = list_audit_events(startup.clone(), admin.token.clone(), 1, 0)
+                .await
+                .expect("Super Admin should read the first audit page");
+            assert_eq!(first_page.len(), 1);
+            assert_eq!(first_page[0].id, "22222222-2222-4222-8222-222222222222");
+            assert_eq!(first_page[0].action_code, "audit.test.newer");
+            assert_eq!(
+                first_page[0].actor_display_name.as_deref(),
+                Some("Audit Test Administrator")
+            );
+
+            let second_page = list_audit_events(startup.clone(), admin.token.clone(), 1, 1)
+                .await
+                .expect("Super Admin should read the second audit page");
+            assert_eq!(second_page.len(), 1);
+            assert_eq!(second_page[0].id, "11111111-1111-4111-8111-111111111111");
+
+            let serialized = serde_json::to_value(&first_page[0])
+                .expect("safe audit record should serialize");
+            let keys = serialized
+                .as_object()
+                .expect("audit record should serialize as an object")
+                .keys()
+                .map(String::as_str)
+                .collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(
+                keys,
+                [
+                    "action_code",
+                    "actor_display_name",
+                    "entity_id",
+                    "entity_type",
+                    "id",
+                    "occurred_at_utc",
+                    "reason_code",
+                    "result",
+                ]
+                .into_iter()
+                .collect()
+            );
+            let serialized_text = serialized.to_string();
+            for private_value in [
+                "AUDIT_SECRET_SENTINEL",
+                "private-client-instance",
+                "private-request-id",
+                "private-correlation-id",
+                "details_json",
+            ] {
+                assert!(
+                    !serialized_text.contains(private_value),
+                    "audit response must not expose {private_value}"
+                );
+            }
+
+            if let Some(database) = startup.database() {
+                database.shutdown().await;
+            }
+        });
+    }
 
     #[test]
     fn audit_page_validation_enforces_bounded_limit_and_nonnegative_offset() {
