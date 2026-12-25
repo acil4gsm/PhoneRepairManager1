@@ -444,13 +444,13 @@ mod tests {
                 operation_uuid: "supplier-credit-apply-operation-0002".into(),
                 supplier_credit_note_id: note.id.clone(),
                 supplier_bill_id: target_bill.into(),
-                amount_base_minor: 4_000,
+                amount_base_minor: 2_000,
             },
         )
         .await;
         assert!(
             excessive.is_err(),
-            "allocation cannot exceed remaining source credit"
+            "allocation cannot exceed remaining target bill balance"
         );
 
         let allocations: i64 = sqlx::query_scalar(
