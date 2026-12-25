@@ -693,3 +693,111 @@ mod tests {
         assert!(normalize_username(&"a".repeat(65)).is_none());
     }
 }
+
+
+#[cfg(test)]
+mod permission_matrix_tests {
+    use super::*;
+    use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
+
+    static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+    fn run<F>(future: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime should initialize")
+            .block_on(future);
+    }
+
+    #[test]
+    fn role_permissions_are_enforced_and_super_admin_has_explicit_override() {
+        run(async {
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .expect("isolated in-memory database should open");
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let mut connection = pool.acquire().await.unwrap();
+
+            let owner = bootstrap_super_admin(
+                &mut connection,
+                "permission.owner",
+                "Permission Test Owner",
+                "owner-test-password-with-sufficient-length",
+                None,
+            )
+            .await
+            .expect("test Super Admin should bootstrap");
+
+            assert!(
+                require_permission(&mut connection, &owner.token, "permission.not.seeded")
+                    .await
+                    .is_ok(),
+                "the protected Super Admin override must be explicit and independent of role grants"
+            );
+
+            let technician_id = new_id().expect("secure user id should be generated");
+            let technician_password = "technician-test-password-0001";
+            let technician_hash =
+                crate::auth::hash_password(technician_password).expect("test password should hash");
+            sqlx::query(
+                "INSERT INTO users (id, username, username_normalized, display_name, password_hash) VALUES (?, 'permission.tech', 'permission.tech', 'Permission Technician', ?)",
+            )
+            .bind(&technician_id)
+            .bind(technician_hash)
+            .execute(&mut *connection)
+            .await
+            .expect("technician test user should be inserted");
+
+            sqlx::query(
+                "INSERT INTO user_roles (user_id, role_id, granted_by) SELECT ?, id, ? FROM roles WHERE code = 'technician'",
+            )
+            .bind(&technician_id)
+            .bind(&owner.user.id)
+            .execute(&mut *connection)
+            .await
+            .expect("technician role should be assigned");
+
+            let technician = login(
+                &mut connection,
+                "PERMISSION.TECH",
+                technician_password,
+                None,
+            )
+            .await
+            .expect("technician should authenticate");
+
+            assert!(
+                require_permission(&mut connection, &technician.token, "repairs.manage")
+                    .await
+                    .is_ok(),
+                "technicians must be able to manage repair workflows"
+            );
+            for denied in ["inventory.manage", "purchasing.manage", "sales.create", "users.manage", "roles.manage", "backup.manage"] {
+                assert!(
+                    matches!(
+                        require_permission(&mut connection, &technician.token, denied).await,
+                        Err(AuthServiceError::PermissionDenied)
+                    ),
+                    "technician must not receive {denied}"
+                );
+            }
+
+            logout(&mut connection, &technician.token, None)
+                .await
+                .expect("technician logout should succeed");
+            assert!(matches!(
+                validate_session(&mut connection, &technician.token).await,
+                Err(AuthServiceError::InvalidSession)
+            ));
+
+            drop(connection);
+            pool.close().await;
+        });
+    }
+}
