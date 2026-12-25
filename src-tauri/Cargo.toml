@@ -37,7 +37,8 @@ sqlx-sqlite = { path = "vendor/sqlx-sqlite" }
 
 
 [target.'cfg(windows)'.dependencies]
-keyring = { version = "=4.2.0", default-features = false, features = ["windows-native-keyring-store"] }
+keyring-core = "=1.1.0"
+windows-native-keyring-store = { version = "=1.1.0", default-features = false }
 windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
