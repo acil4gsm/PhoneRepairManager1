@@ -343,6 +343,7 @@ const ar: Record<keyof typeof en, string> = {
   'finance.postExpense': "ترحيل المصروف",
   'finance.newSupplierBill': "تسجيل فاتورة مورد",
   'finance.selectSupplier': "اختر المورد",
+  'finance.purchaseOrderLink': 'ربط بأمر شراء مستلَم (اختياري)',
   'finance.billNumber': "رقم فاتورة المورد",
   'finance.postBill': "ترحيل فاتورة المورد",
   'finance.supplierBills': "مستحقات الموردين",
