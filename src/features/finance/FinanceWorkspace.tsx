@@ -18,6 +18,7 @@ interface Supplier { id: string; supplier_code: string; name: string }
 interface PurchaseOrder { id: string; po_number: string; supplier_id: string; status: string }
 interface SupplierBill { id: string; bill_number: string; supplier_id: string; supplier_name: string; base_total_minor: number; paid_base_minor: number; balance_base_minor: number; status: string; due_at_utc: string | null }
 interface SupplierCreditNote { id: string; credit_note_number: string; supplier_bill_id: string; bill_number: string; supplier_id: string; supplier_name: string; currency_code: string; total_minor: number; base_total_minor: number; status: string; reason: string; created_at_utc: string; posted_at_utc: string | null; version: number }
+interface SupplierCreditBalance { id: string; credit_note_number: string; source_bill_number: string; supplier_id: string; supplier_name: string; available_base_minor: number }
 interface SupplierCreditNoteBillLine { supplier_bill_line_id: string; purchase_receipt_line_id: string | null; inventory_item_id: string; sku_snapshot: string; name_snapshot: string; invoiced_quantity: number; credited_quantity: number; remaining_quantity: number; unit_cost_minor: number; amount_minor: number; base_amount_minor: number }
 interface Summary { sales_base_minor: number; payments_base_minor: number; receivables_base_minor: number; payables_base_minor: number; expenses_minor: number; refunds_base_minor: number }
 interface FinanceReport { sales_base_minor: number; credit_notes_base_minor: number; net_sales_base_minor: number; cogs_base_minor: number; gross_profit_base_minor: number; payments_base_minor: number; refunds_base_minor: number; expenses_base_minor: number; supplier_payments_base_minor: number; net_cash_flow_base_minor: number; receivables_base_minor: number; payables_base_minor: number }
@@ -43,6 +44,10 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
   const billReceiptRequestId = useRef(0)
   const [bills, setBills] = useState<SupplierBill[]>([])
   const [supplierCreditNotes, setSupplierCreditNotes] = useState<SupplierCreditNote[]>([])
+  const [supplierCreditBalances, setSupplierCreditBalances] = useState<SupplierCreditBalance[]>([])
+  const [applyCreditNoteId, setApplyCreditNoteId] = useState('')
+  const [applyCreditBillId, setApplyCreditBillId] = useState('')
+  const [applyCreditAmount, setApplyCreditAmount] = useState('')
   const [creditBillId, setCreditBillId] = useState('')
   const [creditBillLines, setCreditBillLines] = useState<SupplierCreditNoteBillLine[]>([])
   const [creditLineQuantities, setCreditLineQuantities] = useState<Record<string,string>>({})
@@ -116,6 +121,7 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
       ])
       setBills(billRows)
       setSupplierCreditNotes(creditRows)
+      setSupplierCreditBalances(await invoke<SupplierCreditBalance[]>('list_supplier_credit_balances', { token, limit: 100, offset: 0 }))
     }
     if (permissions.includes('purchasing.read')) {
       const [supplierRows, orderRows] = await Promise.all([
@@ -324,6 +330,32 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
     } catch { setError(t('finance.supplierCreditNoteFailed'));await loadBills().catch(()=>undefined) }
     finally { setBusy(false) }
   }
+  async function applySupplierCredit() {
+    const source = supplierCreditBalances.find(note => note.id === applyCreditNoteId)
+    const target = bills.find(bill => bill.id === applyCreditBillId)
+    const sourceNote = supplierCreditNotes.find(note => note.id === applyCreditNoteId)
+    const amount = parseMinorUnits(applyCreditAmount)
+    if (!token || !source || !sourceNote || !target || source.supplier_id !== target.supplier_id
+      || target.id === sourceNote.supplier_bill_id || amount === null || amount <= 0
+      || amount > source.available_base_minor || amount > target.balance_base_minor) {
+      setError(t('finance.supplierCreditAllocationInvalid')); return
+    }
+    setBusy(true); setError('')
+    try {
+      await invoke('apply_supplier_credit_to_bill', {
+        token,
+        input: { operation_uuid: crypto.randomUUID(), supplier_credit_note_id: source.id,
+          supplier_bill_id: target.id, amount_base_minor: amount },
+      })
+      setApplyCreditNoteId(''); setApplyCreditBillId(''); setApplyCreditAmount('')
+      setMessage(t('finance.supplierCreditAllocationPosted'))
+      await loadBills()
+    } catch {
+      setError(t('finance.supplierCreditAllocationFailed'))
+      await loadBills().catch(() => undefined)
+    } finally { setBusy(false) }
+  }
+
   async function cancelSupplierCreditNote(note: SupplierCreditNote) {
     if (!token||note.status!=='draft') return
     setBusy(true);setError('')
@@ -381,6 +413,25 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
               <input value={paymentAmount} onChange={e=>setPaymentAmount(e.target.value)} inputMode="decimal" placeholder={t('finance.paymentAmount')} className="rounded-lg border px-3 py-2" style={cardStyle}/>
               <select value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value)} className="rounded-lg border px-3 py-2" style={cardStyle}><option value="cash">{t('finance.cash')}</option><option value="bank_transfer">{t('finance.bankTransfer')}</option><option value="card">{t('finance.card')}</option><option value="mobile">{t('finance.mobile')}</option><option value="other">{t('finance.other')}</option></select>
               <button disabled={busy} className="rounded-lg px-4 py-2 text-sm" style={buttonStyle}>{t('finance.recordPayment')}</button>
+            </form>}
+            {canManageBills && supplierCreditBalances.length > 0 && <form onSubmit={event => { event.preventDefault(); void applySupplierCredit() }} className="space-y-3 rounded-xl border p-3" style={{borderColor:colors.border}}>
+              <h3 className="font-semibold">{t('finance.applySupplierCredit')}</h3>
+              <div className="grid gap-2 md:grid-cols-3">
+                <select required value={applyCreditNoteId} onChange={event => { setApplyCreditNoteId(event.target.value); setApplyCreditBillId('') }} className="rounded-lg border px-3 py-2" style={cardStyle}>
+                  <option value="">{t('finance.selectSupplierCredit')}</option>
+                  {supplierCreditBalances.map(note => <option key={note.id} value={note.id}>{note.credit_note_number} · {note.supplier_name} · {format(note.available_base_minor)}</option>)}
+                </select>
+                <select required value={applyCreditBillId} onChange={event => setApplyCreditBillId(event.target.value)} disabled={!applyCreditNoteId} className="rounded-lg border px-3 py-2" style={cardStyle}>
+                  <option value="">{t('finance.selectTargetBill')}</option>
+                  {bills.filter(bill => {
+                    const source = supplierCreditBalances.find(note => note.id === applyCreditNoteId)
+                    const sourceNote = supplierCreditNotes.find(note => note.id === applyCreditNoteId)
+                    return source && sourceNote && bill.supplier_id === source.supplier_id && bill.id !== sourceNote.supplier_bill_id && bill.balance_base_minor > 0
+                  }).map(bill => <option key={bill.id} value={bill.id}>{bill.bill_number} · {format(bill.balance_base_minor)}</option>)}
+                </select>
+                <input required value={applyCreditAmount} onChange={event => setApplyCreditAmount(event.target.value)} inputMode="decimal" placeholder={t('finance.supplierCreditAmount')} className="rounded-lg border px-3 py-2" style={cardStyle}/>
+              </div>
+              <button disabled={busy || !applyCreditNoteId || !applyCreditBillId} className="rounded-lg px-4 py-2 text-sm" style={buttonStyle}>{t('finance.postSupplierCreditAllocation')}</button>
             </form>}
           </section>}
         </>
