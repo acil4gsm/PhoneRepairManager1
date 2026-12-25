@@ -368,6 +368,7 @@ const ar: Record<keyof typeof en, string> = {
   'finance.receiptLinesLoading': "جارٍ تحميل بنود إيصالات الاستلام المُرحّلة…",
   'finance.noBillableReceiptLines': "لا توجد كميات غير مفوترة في إيصالات الاستلام المُرحّلة لهذا الأمر.",
   'finance.receiptLinesLoadFailed': "تعذّر تحميل بنود الإيصالات. حدّث أمر الشراء ثم حاول مجدداً.",
+  'finance.refreshReceiptLines': "إعادة تحميل بنود إيصالات الاستلام",
   'finance.receiptNumber': "إيصال الاستلام",
   'finance.receivedQuantity': "المستلم",
   'finance.alreadyInvoiced': "المفوتر سابقاً",
