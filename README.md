@@ -20,12 +20,14 @@ These are V1.0 product targets; they should not be interpreted as already implem
 
 - React 19 + TypeScript + Vite + Tailwind CSS v4 frontend, hosted by a Tauri 2 Windows desktop application.
 - Rust/SQLx integration with a vendored SQLCipher-enabled SQLite driver and OS credential-store-backed database key lifecycle.
-- Thirteen additive migrations currently define application metadata, authentication/RBAC, customers/devices/repairs/inventory, purchasing/receipts/returns, POS/sales, finance allocations, cash over/short, and bank reconciliation.
+- Twenty-two ordered SQL migrations currently define application metadata, authentication/RBAC, customers/devices/repairs/inventory, purchasing/receipts/returns, POS/sales, finance allocations, cash over/short, and bank reconciliation.
 - First-run protected Super Admin, Argon2id password hashing, opaque sessions with 30-minute idle expiry, failed-login audit records, backend permission checks, and employee administration.
 - Database-backed customer, device, repair-order, inventory, supplier, purchase-order, receipt, supplier-return, employee, and finance workflows.
 - Repair part consumption is linked to the immutable inventory movement ledger, uses an idempotency key, and is restricted to active in-repair orders with sufficient stock.
-- POS sales, immutable invoice snapshots, payment allocations, customer advances, credit notes/refunds, expenses, supplier bills/payments, cash sessions, bank reconciliation, and financial reports.
-- Supplier bills can optionally link to a purchase order and are currently capped against aggregate posted receipt value. This is not yet line-by-line three-way matching, and supplier returns are not yet netted against that cap.
+- POS sales, immutable invoice snapshots, payment allocations, customer advances, customer credit notes/refunds, expenses, supplier bills/payments, cash sessions, bank reconciliation, and financial reports.
+- Supplier credit notes support posting with inventory/AP effects, source-line provenance checks, and allocation of available credit to later bills for the same supplier. Allocations are idempotent and database-guarded against the source bill, excess credit, and excess target-bill balance.
+- Supplier returns are tied to their originating purchase-order and receipt lines; database guards validate supplier/item/cost provenance and remaining received quantities.
+- Supplier bills can optionally link to a purchase order and are capped against aggregate posted receipt value. Full line-by-line purchase-order/receipt/invoice three-way matching, including netting supplier returns against invoice caps, remains outstanding.
 - Dashboard aggregates are read from persisted database records and independently permission-checked by domain.
 - Manual and scheduled encrypted backups, recovery-code setup, archive validation, retention, internal/external destination handling, missed-run catch-up, and staged restore workflows exist. Windows fault-injection and full restore acceptance drills remain outstanding.
 - English, Arabic (RTL), and French translations are present across the current core workflows.
@@ -91,8 +93,8 @@ Normal build/test workflows use GitHub-hosted standard runners for frontend chec
 
 - Implement the approved seven-calendar-day trial and signed offline license lifecycle; no runtime licensing module is present yet.
 - Implement LAN Host/Client networking, TLS identity, device enrollment/revocation, and multi-client consistency; the current repository contains the protocol design but no LAN runtime.
-- Complete line-level purchase-order/receipt/invoice matching and account for supplier returns and credit notes.
-- Complete the remaining repair, inventory, POS, cash, accounting-policy, and document-numbering acceptance suites.
+- Complete line-level purchase-order/receipt/invoice matching, including netting supplier returns against invoice caps. Supplier credit-note posting and later-bill allocation are implemented, but still require full acceptance coverage.
+- Complete browser-rendered UI E2E and the remaining repair, inventory, POS, cash, accounting-policy, and document-numbering acceptance suites. Current cross-module Rust tests exercise backend commands and database invariants; they are not browser E2E tests.
 - Complete backup/restore fault-injection and real Windows 10/11 restore drills.
 - Complete barcode/QR and printing workflows, role/permission matrix coverage, and end-to-end localization/accessibility tests.
 - Complete Windows 10/11 clean install, upgrade, uninstall, offline, Smart App Control, code-signing, and release-provenance validation.
