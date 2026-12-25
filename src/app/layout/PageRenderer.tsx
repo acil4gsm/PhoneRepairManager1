@@ -128,7 +128,7 @@ export default function PageRenderer({
       ) : activePage === 'Devices' ? (
         <Devices token={authToken} canRead={canReadDevices} canWrite={canWriteDevices} language={language} theme={theme} colors={colors} t={t} />
       ) : activePage === 'Repair Orders' ? (
-        <RepairOrders token={authToken} canRead={canReadRepairs} canWrite={canManageRepairs} language={language} theme={theme} colors={colors} t={t} />
+        <RepairOrders token={authToken} canRead={canReadRepairs} canWrite={canManageRepairs} canManageInventory={canManageInventory} language={language} theme={theme} colors={colors} t={t} />
       ) : activePage === 'Inventory' ? (
         <Inventory key={`${authToken ?? 'signed-out'}:${canReadInventory}`} token={authToken} canRead={canReadInventory} canManage={canManageInventory} language={language} theme={theme} colors={colors} t={t} />
       ) : activePage === 'Suppliers' ? (
