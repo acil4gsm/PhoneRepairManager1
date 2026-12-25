@@ -15,6 +15,7 @@ mod process_lock;
 #[rustfmt::skip]
 mod purchasing;
 mod startup;
+#[rustfmt::skip]
 mod supplier_credit_notes;
 
 use startup::{AppStartupState, StartupErrorCode};
