@@ -1530,6 +1530,24 @@ mod tests {
                     "a one-bit ciphertext modification must not validate"
                 );
 
+                // A corrupted archive must not leave a staged database or commit marker.
+                // This exercises stage_restore's failure cleanup without requiring a
+                // successful OS credential-store write in the test environment.
+                assert!(
+                    stage_restore(
+                        &corrupted_archive,
+                        &restored_path,
+                        "backup recovery password for tests",
+                    )
+                    .await
+                    .is_err()
+                );
+                let (restore_marker, restore_staged, restore_rollback) =
+                    pending_restore_paths(&restored_path).unwrap();
+                assert!(!restore_marker.exists());
+                assert!(!restore_staged.exists());
+                assert!(!restore_rollback.exists());
+
                 // Extract the verified SQLCipher payload and prove its rows survive export.
                 let mut archive = File::open(&archive_path).unwrap();
                 let header = read_header(&mut archive).unwrap();
