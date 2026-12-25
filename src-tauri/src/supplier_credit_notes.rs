@@ -284,12 +284,25 @@ mod tests {
     use super::*;
     use crate::{commands::{bootstrap_super_admin,create_employee,login},database::DatabaseState};
     use sqlx::{migrate::Migrator,sqlite::SqlitePoolOptions};
+    use std::{future::Future,task::Poll};
     use tauri::Manager;
 
     static MIGRATOR:Migrator=sqlx::migrate!("./migrations");
 
     fn run<F>(future:F) where F:std::future::Future<Output=()>+Send+'static {
         tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(future);
+    }
+
+    async fn join_two<A:Future,B:Future>(a:A,b:B)->(A::Output,B::Output) {
+        let mut a=Box::pin(a);let mut b=Box::pin(b);
+        let mut a_result=None;let mut b_result=None;
+        std::future::poll_fn(move |cx| {
+            if a_result.is_none() { if let Poll::Ready(value)=a.as_mut().poll(cx) { a_result=Some(value); } }
+            if b_result.is_none() { if let Poll::Ready(value)=b.as_mut().poll(cx) { b_result=Some(value); } }
+            if a_result.is_some() && b_result.is_some() {
+                Poll::Ready((a_result.take().unwrap(),b_result.take().unwrap()))
+            } else { Poll::Pending }
+        }).await
     }
 
     async fn test_app()->tauri::App<tauri::test::MockRuntime> {
@@ -417,10 +430,10 @@ mod tests {
             }).await.unwrap();
             let first=startup.clone();let second=startup.clone();let token1=admin.token.clone();let token2=admin.token.clone();
             let id1=draft.id.clone();let id2=draft.id.clone();let version=draft.version;
-            let (a,b)=tokio::join!(
+            let (a,b)=join_two(
                 post_supplier_credit_note(first,token1,id1,version),
                 post_supplier_credit_note(second,token2,id2,version)
-            );
+            ).await;
             assert_ne!(a.is_ok(),b.is_ok(),"exactly one concurrent post may succeed");
             let pool=startup.database().unwrap().test_pool();
             let journals:i64=sqlx::query_scalar("SELECT COUNT(*) FROM journal_entries WHERE source_type='supplier_credit_note' AND source_id=? AND status='posted'").bind(&draft.id).fetch_one(pool).await.unwrap();
