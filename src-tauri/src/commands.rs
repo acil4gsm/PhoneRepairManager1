@@ -3443,6 +3443,77 @@ mod employee_command_tests {
             .await
             .expect("test administrator should be created");
 
+            // A second bootstrap must never create or replace the protected owner.
+            assert!(
+                bootstrap_super_admin(
+                    startup.clone(),
+                    "second-owner".to_owned(),
+                    "Second Owner".to_owned(),
+                    "another-test-password-with-sufficient-length".to_owned(),
+                    None,
+                )
+                .await
+                .is_err()
+            );
+
+            // An ordinary Administrator has broad permissions but cannot alter the
+            // protected Super Admin account or demote it through role assignment.
+            let administrator_id = create_employee(
+                startup.clone(),
+                admin.token.clone(),
+                "shop.admin".to_owned(),
+                "Shop Administrator".to_owned(),
+                "employee-test-password-admin-0001".to_owned(),
+                "administrator".to_owned(),
+            )
+            .await
+            .expect("Super Admin should be able to create an ordinary administrator");
+            let ordinary_admin = login(
+                startup.clone(),
+                "shop.admin".to_owned(),
+                "employee-test-password-admin-0001".to_owned(),
+                None,
+            )
+            .await
+            .expect("ordinary administrator should sign in");
+            let initial_employees = list_employees(startup.clone(), admin.token.clone(), 50, 0)
+                .await
+                .expect("initial employees should be listed");
+            let super_admin_version = initial_employees
+                .iter()
+                .find(|record| record.is_super_admin)
+                .expect("protected Super Admin should be listed")
+                .version;
+            assert!(
+                set_employee_active(
+                    startup.clone(),
+                    ordinary_admin.token.clone(),
+                    admin.user.id.clone(),
+                    false,
+                    super_admin_version,
+                )
+                .await
+                .is_err()
+            );
+            assert!(
+                set_employee_roles(
+                    startup.clone(),
+                    ordinary_admin.token.clone(),
+                    admin.user.id.clone(),
+                    vec!["viewer".to_owned()],
+                    super_admin_version,
+                )
+                .await
+                .is_err()
+            );
+            assert!(
+                get_current_session(startup.clone(), admin.token.clone())
+                    .await
+                    .is_ok(),
+                "failed attempts against Super Admin must not revoke its session"
+            );
+            assert_ne!(administrator_id, admin.user.id);
+
             let employee_id = create_employee(
                 startup.clone(),
                 admin.token.clone(),
