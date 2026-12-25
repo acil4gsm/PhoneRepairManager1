@@ -6,6 +6,7 @@ import {
   formatDate,
   translate,
   supportedLanguages,
+  languageMetadata,
 } from '../src/app/i18n/index.ts'
 
 test('currency formatting uses the configured DZD label for each language', () => {
@@ -81,4 +82,11 @@ test('receipt-line quantity guidance is localized rather than left in English', 
   assert.match(translate('ar', 'finance.quantityMustBeWithinRemaining'), /الكمية/)
   assert.match(translate('fr', 'finance.quantityMustBeWithinRemaining'), /quantité/i)
   assert.match(translate('en', 'finance.quantityMustBeWithinRemaining'), /whole-number quantity/i)
+})
+
+
+test('Arabic receipt workflow remains right-to-left while English and French remain left-to-right', () => {
+  assert.equal(languageMetadata.ar.direction, 'rtl')
+  assert.equal(languageMetadata.en.direction, 'ltr')
+  assert.equal(languageMetadata.fr.direction, 'ltr')
 })
