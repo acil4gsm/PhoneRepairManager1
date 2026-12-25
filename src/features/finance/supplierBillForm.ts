@@ -20,6 +20,23 @@ export interface SupplierBillReceiptSelection {
   totalMinor: number
 }
 
+export function calculateSupplierBillReceiptLineTotal(
+  line: SupplierBillableReceiptLine,
+  rawQuantity: string,
+): number | null {
+  const quantity = rawQuantity.trim() === '' ? 0 : Number(rawQuantity)
+  if (
+    !Number.isSafeInteger(quantity)
+    || quantity < 0
+    || quantity > line.remaining_quantity
+    || !Number.isSafeInteger(line.unit_cost_minor)
+    || line.unit_cost_minor <= 0
+  ) return null
+
+  const total = quantity * line.unit_cost_minor
+  return Number.isSafeInteger(total) && total >= 0 ? total : null
+}
+
 /**
  * Derives a safe invoice selection from receipt-backed source data and raw
  * quantity inputs. Returns null if any selected quantity or arithmetic is invalid.
