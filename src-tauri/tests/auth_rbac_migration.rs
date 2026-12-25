@@ -63,6 +63,78 @@ fn migration_applies_and_seeds_default_roles_and_permissions() {
 }
 
 #[test]
+fn every_seeded_role_has_the_exact_approved_permission_set() {
+    run(async {
+        use std::collections::BTreeSet;
+
+        let pool = migrated_memory_pool().await;
+        let expected: [(&str, &[&str]); 7] = [
+            ("administrator", &[
+                "users.read", "users.manage", "roles.manage",
+                "customers.read", "customers.write", "devices.read", "devices.write",
+                "repairs.read", "repairs.manage", "inventory.read", "inventory.manage",
+                "purchasing.read", "purchasing.manage", "sales.read", "sales.create",
+                "sales.return", "payments.read", "payments.manage", "cash.manage",
+                "documents.issue", "reports.read", "audit.read", "settings.manage",
+                "backup.manage", "lan.manage", "expenses.manage",
+                "supplier_payables.read", "supplier_payables.manage", "fx.manage", "cash.read",
+            ]),
+            ("manager", &[
+                "users.read", "customers.read", "customers.write", "devices.read", "devices.write",
+                "repairs.read", "repairs.manage", "inventory.read", "inventory.manage",
+                "purchasing.read", "purchasing.manage", "sales.read", "sales.create", "sales.return",
+                "payments.read", "payments.manage", "cash.manage", "documents.issue",
+                "reports.read", "audit.read", "backup.manage", "expenses.manage",
+                "supplier_payables.read", "supplier_payables.manage", "cash.read", "fx.manage",
+            ]),
+            ("technician", &[
+                "customers.read", "devices.read", "devices.write", "repairs.read",
+                "repairs.manage", "inventory.read",
+            ]),
+            ("salesperson", &[
+                "customers.read", "customers.write", "devices.read", "devices.write",
+                "inventory.read", "sales.read", "sales.create", "documents.issue", "reports.read",
+            ]),
+            ("cashier", &[
+                "customers.read", "sales.read", "sales.create", "sales.return", "payments.read",
+                "payments.manage", "cash.manage", "documents.issue", "reports.read",
+                "cash.read", "inventory.read",
+            ]),
+            ("inventory_clerk", &[
+                "inventory.read", "inventory.manage", "purchasing.read", "purchasing.manage",
+                "reports.read",
+            ]),
+            ("viewer", &[
+                "customers.read", "devices.read", "repairs.read", "inventory.read",
+                "purchasing.read", "sales.read", "payments.read", "reports.read",
+                "supplier_payables.read", "cash.read",
+            ]),
+        ];
+
+        for (role, expected_permissions) in expected {
+            let actual: Vec<String> = sqlx::query_scalar(
+                "SELECT p.code FROM permissions p
+                 JOIN role_permissions rp ON rp.permission_id = p.id
+                 JOIN roles r ON r.id = rp.role_id
+                 WHERE r.code = ? ORDER BY p.code",
+            )
+            .bind(role)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            let actual: BTreeSet<_> = actual.into_iter().collect();
+            let expected: BTreeSet<_> = expected_permissions
+                .iter()
+                .map(|permission| (*permission).to_owned())
+                .collect();
+            assert_eq!(actual, expected, "permission grants changed for role {role}");
+        }
+
+        pool.close().await;
+    });
+}
+
+#[test]
 fn normalized_username_is_unique() {
     run(async {
         let pool = migrated_memory_pool().await;
