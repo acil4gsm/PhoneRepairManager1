@@ -444,6 +444,19 @@ pub async fn get_finance_summary(startup:State<'_,AppStartupState>,token:String)
 #[derive(Debug,Clone,Deserialize)]
 pub struct CreateSupplierBillInput{pub bill_number:String,pub supplier_id:String,pub purchase_order_id:Option<String>,pub currency_code:String,pub total_minor:i64,pub due_at_utc:Option<String>,pub description:String}
 #[tauri::command]
+fn supplier_bill_fits_received_value(
+    received_value: i64,
+    already_billed: i64,
+    requested_base_value: i64,
+) -> bool {
+    received_value > 0
+        && already_billed >= 0
+        && requested_base_value > 0
+        && received_value
+            .checked_sub(already_billed)
+            .is_some_and(|remaining| requested_base_value <= remaining)
+}
+
 pub async fn create_supplier_bill(startup:State<'_,AppStartupState>,token:String,input:CreateSupplierBillInput)->Result<String,AppError>{
  let token=Zeroizing::new(token);if !valid_number(&input.bill_number)||!valid_uuid(&input.supplier_id)||input.total_minor<=0||!matches!(input.currency_code.as_str(),"DZD"|"EUR"|"USD")||input.description.trim().is_empty()||input.description.len()>240||input.purchase_order_id.as_ref().is_some_and(|v|!valid_uuid(v))||input.due_at_utc.as_ref().is_some_and(|v|v.len()>32){return Err(AppError::invalid_input());}
  let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;let s=auth_service::require_permission(op.connection(),&token,"supplier_payables.manage").await.map_err(AppError::from_auth)?;
@@ -463,10 +476,7 @@ pub async fn create_supplier_bill(startup:State<'_,AppStartupState>,token:String
   let already_billed:i64=sqlx::query_scalar(
    "SELECT COALESCE(SUM(base_total_minor),0) FROM supplier_bills WHERE purchase_order_id=? AND status<>'cancelled'"
   ).bind(purchase_order_id).fetch_one(&mut *tx).await?;
-  let Some(remaining_received_value)=received_value.checked_sub(already_billed) else{
-   tx.rollback().await?;return Err(AppError::invalid_input());
-  };
-  if received_value<=0||remaining_received_value<0||base>remaining_received_value{
+  if !supplier_bill_fits_received_value(received_value,already_billed,base){
    tx.rollback().await?;return Err(AppError::invalid_input());
   }
  }
@@ -709,4 +719,21 @@ pub async fn get_finance_report(startup:State<'_,AppStartupState>,token:String,i
  let payables:i64=sqlx::query_scalar("SELECT COALESCE(SUM(b.base_total_minor-COALESCE(p.paid,0)),0) FROM supplier_bills b LEFT JOIN (SELECT supplier_bill_id,SUM(amount_base_minor) paid FROM supplier_payment_allocations GROUP BY supplier_bill_id) p ON p.supplier_bill_id=b.id WHERE b.status<>'cancelled'").fetch_one(op.connection()).await?;
  let net_sales=sales.checked_sub(credits).ok_or_else(AppError::invalid_input)?;let gross=net_sales.checked_sub(cogs).ok_or_else(AppError::invalid_input)?;let net_cash=payments.checked_sub(refunds).and_then(|v|v.checked_sub(supplier_payments)).and_then(|v|v.checked_sub(expenses)).ok_or_else(AppError::invalid_input)?;
  Ok(FinanceReportRecord{sales_base_minor:sales,credit_notes_base_minor:credits,net_sales_base_minor:net_sales,cogs_base_minor:cogs,gross_profit_base_minor:gross,payments_base_minor:payments,refunds_base_minor:refunds,expenses_base_minor:expenses,supplier_payments_base_minor:supplier_payments,net_cash_flow_base_minor:net_cash,receivables_base_minor:receivables,payables_base_minor:payables})
+}
+
+
+#[cfg(test)]
+mod supplier_bill_matching_tests {
+    use super::supplier_bill_fits_received_value;
+
+    #[test]
+    fn linked_supplier_bills_cannot_exceed_posted_received_value() {
+        assert!(supplier_bill_fits_received_value(100_000, 0, 100_000));
+        assert!(supplier_bill_fits_received_value(100_000, 40_000, 60_000));
+        assert!(!supplier_bill_fits_received_value(100_000, 40_000, 60_001));
+        assert!(!supplier_bill_fits_received_value(100_000, 100_001, 1));
+        assert!(!supplier_bill_fits_received_value(0, 0, 1));
+        assert!(!supplier_bill_fits_received_value(100_000, 0, 0));
+        assert!(!supplier_bill_fits_received_value(100_000, -1, 1));
+    }
 }
