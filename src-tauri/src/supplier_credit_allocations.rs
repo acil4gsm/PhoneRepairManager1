@@ -7,7 +7,7 @@ use zeroize::Zeroizing;
 use crate::{
     app_error::AppError,
     auth_service,
-    finance::{post_journal, JournalLine},
+    finance::{JournalLine, post_journal},
     startup::AppStartupState,
 };
 
@@ -18,8 +18,22 @@ fn new_id() -> Result<String, AppError> {
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     Ok(format!(
         "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15]
     ))
 }
 
@@ -49,7 +63,9 @@ pub async fn apply_supplier_credit_to_bill(
         return Err(AppError::invalid_input());
     }
 
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
     let session = auth_service::require_permission(
         operation.connection(),
@@ -83,10 +99,8 @@ pub async fn apply_supplier_credit_to_bill(
         return Ok(id);
     }
 
-    let note = sqlx::query(
-        "SELECT supplier_id,status FROM supplier_credit_notes WHERE id=?",
-    )
-    .bind(&input.supplier_credit_note_id)
+    let note = sqlx::query("SELECT supplier_id,status FROM supplier_credit_notes WHERE id=?")
+        .bind(&input.supplier_credit_note_id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(AppError::invalid_input)?;
@@ -97,10 +111,9 @@ pub async fn apply_supplier_credit_to_bill(
         return Err(AppError::invalid_input());
     }
 
-    let bill = sqlx::query(
-        "SELECT supplier_id,base_total_minor,status FROM supplier_bills WHERE id=?",
-    )
-    .bind(&input.supplier_bill_id)
+    let bill =
+        sqlx::query("SELECT supplier_id,base_total_minor,status FROM supplier_bills WHERE id=?")
+            .bind(&input.supplier_bill_id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(AppError::invalid_input)?;
@@ -167,9 +180,7 @@ pub async fn apply_supplier_credit_to_bill(
         .and_then(|value| value.checked_sub(already_applied))
         .ok_or_else(AppError::invalid_input)?;
 
-    if input.amount_base_minor > source_available
-        || input.amount_base_minor > bill_due
-    {
+    if input.amount_base_minor > source_available || input.amount_base_minor > bill_due {
         tx.rollback().await?;
         return Err(AppError::invalid_input());
     }
@@ -246,7 +257,6 @@ pub async fn apply_supplier_credit_to_bill(
     Ok(allocation_id)
 }
 
-
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SupplierCreditBalanceRecord {
     pub id: String,
@@ -270,9 +280,9 @@ pub async fn list_supplier_credit_balances(
     }
     let database = startup.database().ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    auth_service::require_permission(
-        operation.connection(), &token, "supplier_payables.read",
-    ).await.map_err(AppError::from_auth)?;
+    auth_service::require_permission(operation.connection(), &token, "supplier_payables.read")
+        .await
+        .map_err(AppError::from_auth)?;
     let rows = sqlx::query(
         "SELECT n.id,n.credit_note_number,b.bill_number AS source_bill_number,
                 n.supplier_id,s.name AS supplier_name,
@@ -295,15 +305,24 @@ pub async fn list_supplier_credit_balances(
          HAVING available_base_minor>0
          ORDER BY n.posted_at_utc DESC,n.id
          LIMIT ? OFFSET ?",
-    ).bind(limit).bind(offset).fetch_all(operation.connection()).await?;
-    rows.into_iter().map(|row| Ok(SupplierCreditBalanceRecord {
-        id: row.try_get("id")?,
-        credit_note_number: row.try_get("credit_note_number")?,
-        source_bill_number: row.try_get("source_bill_number")?,
-        supplier_id: row.try_get("supplier_id")?,
-        supplier_name: row.try_get("supplier_name")?,
-        available_base_minor: row.try_get("available_base_minor")?,
-    })).collect::<Result<Vec<_>, sqlx::Error>>().map_err(AppError::from)
+    )
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(operation.connection())
+    .await?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(SupplierCreditBalanceRecord {
+                id: row.try_get("id")?,
+                credit_note_number: row.try_get("credit_note_number")?,
+                source_bill_number: row.try_get("source_bill_number")?,
+                supplier_id: row.try_get("supplier_id")?,
+                supplier_name: row.try_get("supplier_name")?,
+                available_base_minor: row.try_get("available_base_minor")?,
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()
+        .map_err(AppError::from)
 }
 
 #[cfg(test)]
@@ -313,8 +332,8 @@ mod tests {
         commands::bootstrap_super_admin,
         database::DatabaseState,
         supplier_credit_notes::{
-            create_supplier_credit_note, post_supplier_credit_note,
             CreateSupplierCreditNoteInput, SupplierCreditNoteLineInput,
+            create_supplier_credit_note, post_supplier_credit_note,
         },
     };
     use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
@@ -353,8 +372,12 @@ mod tests {
         let pool = startup.database().unwrap().test_pool();
 
         sqlx::query("INSERT INTO suppliers(id,supplier_code,name) VALUES(?,?,?)")
-            .bind(supplier).bind("SUP-CREDIT-ALLOC").bind("Credit Allocation Supplier")
-            .execute(pool).await.unwrap();
+            .bind(supplier)
+            .bind("SUP-CREDIT-ALLOC")
+            .bind("Credit Allocation Supplier")
+            .execute(pool)
+            .await
+            .unwrap();
         sqlx::query("INSERT INTO inventory_items(id,sku,name,category,quantity_on_hand,cost_minor,sale_price_minor) VALUES(?,?,?,'accessories',10,1000,1500)")
             .bind(item).bind("SKU-CREDIT-ALLOC").bind("Credit Allocation Item")
             .execute(pool).await.unwrap();
@@ -385,10 +408,17 @@ mod tests {
                     credited_quantity: 10,
                 }],
             },
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         post_supplier_credit_note(
-            startup.clone(), admin.token.clone(), note.id.clone(), note.version,
-        ).await.unwrap();
+            startup.clone(),
+            admin.token.clone(),
+            note.id.clone(),
+            note.version,
+        )
+        .await
+        .unwrap();
 
         let input = ApplySupplierCreditInput {
             operation_uuid: "supplier-credit-apply-operation-0001".into(),
@@ -396,12 +426,13 @@ mod tests {
             supplier_bill_id: target_bill.into(),
             amount_base_minor: 7_000,
         };
-        let first = apply_supplier_credit_to_bill(
-            startup.clone(), admin.token.clone(), input.clone(),
-        ).await.unwrap();
-        let retry = apply_supplier_credit_to_bill(
-            startup.clone(), admin.token.clone(), input,
-        ).await.unwrap();
+        let first =
+            apply_supplier_credit_to_bill(startup.clone(), admin.token.clone(), input.clone())
+                .await
+                .unwrap();
+        let retry = apply_supplier_credit_to_bill(startup.clone(), admin.token.clone(), input)
+            .await
+            .unwrap();
         assert_eq!(first, retry, "retry must return the original allocation");
 
         let excessive = apply_supplier_credit_to_bill(
@@ -413,12 +444,20 @@ mod tests {
                 supplier_bill_id: target_bill.into(),
                 amount_base_minor: 4_000,
             },
-        ).await;
-        assert!(excessive.is_err(), "allocation cannot exceed remaining source credit");
+        )
+        .await;
+        assert!(
+            excessive.is_err(),
+            "allocation cannot exceed remaining source credit"
+        );
 
         let allocations: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM supplier_credit_allocations WHERE supplier_credit_note_id=?",
-        ).bind(&note.id).fetch_one(pool).await.unwrap();
+        )
+        .bind(&note.id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
         let journals: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM journal_entries WHERE source_type='supplier_credit_allocation' AND source_id=? AND status='posted'",
         ).bind(&first).fetch_one(pool).await.unwrap();
