@@ -84,7 +84,7 @@ fn core_mvp_tables_are_created_by_additive_migrations() {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(schema_version, 13);
+        assert_eq!(schema_version, 16);
         pool.close().await;
     });
 }
@@ -899,6 +899,63 @@ fn phase_six_bank_reconciliation_matches_statement_and_locks_cleared_transaction
             mismatched_snapshot.is_err(),
             "reconciliation item snapshots must match the immutable bank transaction"
         );
+        pool.close().await;
+    });
+}
+
+
+#[test]
+fn supplier_credit_note_lines_must_belong_to_the_exact_source_bill() {
+    run(async {
+        let pool = migrated_pool().await;
+        let user_id = "00000000-0000-4000-8000-000000000901";
+        let supplier_id = "00000000-0000-4000-8000-000000000902";
+        let item_id = "00000000-0000-4000-8000-000000000903";
+        let bill_a = "00000000-0000-4000-8000-000000000904";
+        let bill_b = "00000000-0000-4000-8000-000000000905";
+        let line_a = "00000000-0000-4000-8000-000000000906";
+        let line_b = "00000000-0000-4000-8000-000000000907";
+        let note_id = "00000000-0000-4000-8000-000000000908";
+
+        sqlx::query("INSERT INTO users(id,username,username_normalized,display_name,password_hash) VALUES(?,?,?,?,?)")
+            .bind(user_id).bind("migration-test").bind("migration-test")
+            .bind("Migration Test").bind("$argon2id$test-hash")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO suppliers(id,supplier_code,name) VALUES(?,?,?)")
+            .bind(supplier_id).bind("SUP-CN-TEST").bind("Credit Note Test Supplier")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO inventory_items(id,sku,name,category,cost_minor,sale_price_minor) VALUES(?,?,?,?,?,?)")
+            .bind(item_id).bind("CN-ITEM").bind("Credit Note Item").bind("spares")
+            .bind(500_i64).bind(750_i64).execute(&pool).await.unwrap();
+
+        for (bill_id, bill_number) in [(bill_a, "CN-BILL-A"), (bill_b, "CN-BILL-B")] {
+            sqlx::query("INSERT INTO supplier_bills(id,bill_number,supplier_id,currency_code,fx_rate_micros,total_minor,base_total_minor,created_by_user_id) VALUES(?,?,?,'DZD',1000000,1000,1000,?)")
+                .bind(bill_id).bind(bill_number).bind(supplier_id).bind(user_id)
+                .execute(&pool).await.unwrap();
+        }
+        for (line_id, bill_id) in [(line_a, bill_a), (line_b, bill_b)] {
+            sqlx::query("INSERT INTO supplier_bill_lines(id,bill_id,description,amount_minor) VALUES(?,?,?,1000)")
+                .bind(line_id).bind(bill_id).bind("Test item line").execute(&pool).await.unwrap();
+            sqlx::query("UPDATE supplier_bill_lines SET inventory_item_id=?,invoiced_quantity=2,unit_cost_minor=500,base_amount_minor=1000 WHERE id=?")
+                .bind(item_id).bind(line_id).execute(&pool).await.unwrap();
+        }
+
+        sqlx::query("INSERT INTO supplier_credit_notes(id,credit_note_number,supplier_bill_id,supplier_id,currency_code,fx_rate_micros,total_minor,base_total_minor,reason,created_by_user_id) VALUES(?,?,?,?,'DZD',1000000,500,500,'Returned goods',?)")
+            .bind(note_id).bind("CN-EXACT-SOURCE").bind(bill_a).bind(supplier_id).bind(user_id)
+            .execute(&pool).await.unwrap();
+
+        let cross_bill = sqlx::query("INSERT INTO supplier_credit_note_lines(id,supplier_credit_note_id,supplier_bill_line_id,inventory_item_id,sku_snapshot,name_snapshot,credited_quantity,unit_cost_minor,amount_minor,base_amount_minor) VALUES(?,?,?,?,?,?,1,500,500,500)")
+            .bind("00000000-0000-4000-8000-000000000909")
+            .bind(note_id).bind(line_b).bind(item_id).bind("CN-ITEM").bind("Credit Note Item")
+            .execute(&pool).await;
+        assert!(cross_bill.is_err(), "a credit note must not consume a line from another bill, even for the same supplier");
+
+        let exact_bill = sqlx::query("INSERT INTO supplier_credit_note_lines(id,supplier_credit_note_id,supplier_bill_line_id,inventory_item_id,sku_snapshot,name_snapshot,credited_quantity,unit_cost_minor,amount_minor,base_amount_minor) VALUES(?,?,?,?,?,?,1,500,500,500)")
+            .bind("00000000-0000-4000-8000-000000000910")
+            .bind(note_id).bind(line_a).bind(item_id).bind("CN-ITEM").bind("Credit Note Item")
+            .execute(&pool).await;
+        assert!(exact_bill.is_ok(), "a credit note line from its own source bill should be accepted");
+
         pool.close().await;
     });
 }
