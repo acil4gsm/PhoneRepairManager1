@@ -737,3 +737,399 @@ mod supplier_bill_matching_tests {
         assert!(!supplier_bill_fits_received_value(100_000, -1, 1));
     }
 }
+
+
+#[cfg(test)]
+mod pos_finance_workflow_tests {
+    use super::*;
+    use crate::{
+        commands::{
+            bootstrap_super_admin, create_inventory_item, record_inventory_movement,
+            CreateInventoryItemInput, RecordInventoryMovementInput,
+        },
+        database::DatabaseState,
+    };
+    use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
+    use tauri::Manager;
+
+    static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+    fn run<F>(future: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime should initialize")
+            .block_on(future);
+    }
+
+    #[test]
+    fn pos_payment_return_and_cash_close_workflow_is_atomic_and_idempotent() {
+        run(async {
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .expect("isolated in-memory database should open");
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let database = DatabaseState::from_test_pool(pool);
+            let app = tauri::test::mock_app();
+            assert!(app.manage(AppStartupState::ready(database)));
+            let startup = app.state::<AppStartupState>();
+
+            let admin = bootstrap_super_admin(
+                startup.clone(),
+                "finance-workflow-admin".to_owned(),
+                "Finance Workflow Admin".to_owned(),
+                "test-only-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("test Super Admin should be created");
+
+            let customer_id = new_id().expect("customer id should be generated");
+            {
+                let database = startup.database().expect("test database should be ready");
+                let mut operation = database.acquire_operation().await.unwrap();
+                sqlx::query(
+                    "INSERT INTO customers (id, customer_number, full_name, phone) VALUES (?, 'C-FIN-001', 'Finance Test Customer', '0550000000')",
+                )
+                .bind(&customer_id)
+                .execute(operation.connection())
+                .await
+                .expect("test customer should be inserted");
+            }
+
+            let item = create_inventory_item(
+                startup.clone(),
+                admin.token.clone(),
+                CreateInventoryItemInput {
+                    sku: "POS-FIN-001".to_owned(),
+                    barcode: None,
+                    name: "POS Workflow Test Device".to_owned(),
+                    category: "Phones".to_owned(),
+                    brand: Some("Test".to_owned()),
+                    compatible_models: None,
+                    reorder_level: 1,
+                    cost_minor: 5_000,
+                    sale_price_minor: 10_000,
+                },
+            )
+            .await
+            .expect("inventory item should be created");
+            record_inventory_movement(
+                startup.clone(),
+                admin.token.clone(),
+                RecordInventoryMovementInput {
+                    inventory_item_id: item.id.clone(),
+                    quantity_delta: 5,
+                    movement_type: "opening".to_owned(),
+                    unit_cost_minor: Some(5_000),
+                    note: Some("Isolated finance workflow fixture".to_owned()),
+                },
+            )
+            .await
+            .expect("opening stock should be recorded");
+
+            let cash_session = open_cash_register(
+                startup.clone(),
+                admin.token.clone(),
+                1_000,
+            )
+            .await
+            .expect("cash register should open");
+
+            let sale_input = PostPosSaleInput {
+                operation_uuid: "pos-finance-workflow-operation-001".to_owned(),
+                sale_number: "SALE-FIN-001".to_owned(),
+                invoice_number: "INV-FIN-001".to_owned(),
+                customer_id: Some(customer_id.clone()),
+                currency_code: "DZD".to_owned(),
+                discount_minor: 0,
+                lines: vec![PosSaleLineInput {
+                    inventory_item_id: item.id.clone(),
+                    quantity: 2,
+                }],
+            };
+            let sale = post_pos_sale(
+                startup.clone(),
+                admin.token.clone(),
+                sale_input.clone(),
+            )
+            .await
+            .expect("POS sale should post");
+            assert_eq!(sale.subtotal_minor, 20_000);
+            assert_eq!(sale.total_minor, 20_000);
+            assert_eq!(sale.base_total_minor, 20_000);
+
+            let retry = post_pos_sale(
+                startup.clone(),
+                admin.token.clone(),
+                sale_input.clone(),
+            )
+            .await
+            .expect("identical POS retry should return the original sale");
+            assert_eq!(retry.sale_id, sale.sale_id);
+            assert_eq!(retry.invoice_id, sale.invoice_id);
+
+            let conflicting_retry = post_pos_sale(
+                startup.clone(),
+                admin.token.clone(),
+                PostPosSaleInput {
+                    lines: vec![PosSaleLineInput {
+                        inventory_item_id: item.id.clone(),
+                        quantity: 1,
+                    }],
+                    ..sale_input.clone()
+                },
+            )
+            .await
+            .expect_err("same POS operation id with changed payload must be rejected");
+            assert_eq!(
+                conflicting_retry.code,
+                crate::app_error::AppErrorCode::InvalidInput
+            );
+
+            let excessive_sale = post_pos_sale(
+                startup.clone(),
+                admin.token.clone(),
+                PostPosSaleInput {
+                    operation_uuid: "pos-finance-workflow-operation-002".to_owned(),
+                    sale_number: "SALE-FIN-002".to_owned(),
+                    invoice_number: "INV-FIN-002".to_owned(),
+                    customer_id: Some(customer_id.clone()),
+                    currency_code: "DZD".to_owned(),
+                    discount_minor: 0,
+                    lines: vec![PosSaleLineInput {
+                        inventory_item_id: item.id.clone(),
+                        quantity: 4,
+                    }],
+                },
+            )
+            .await
+            .expect_err("sale must not oversell remaining stock");
+            assert_eq!(
+                excessive_sale.code,
+                crate::app_error::AppErrorCode::InvalidInput
+            );
+
+            let stock_after_sale = crate::commands::list_inventory_items(
+                startup.clone(),
+                admin.token.clone(),
+                None,
+                None,
+                false,
+                false,
+                20,
+                0,
+            )
+            .await
+            .expect("inventory should remain readable");
+            assert_eq!(stock_after_sale[0].quantity_on_hand, 3);
+
+            let payment = record_payment(
+                startup.clone(),
+                admin.token.clone(),
+                RecordPaymentInput {
+                    operation_uuid: "payment-finance-workflow-operation-001".to_owned(),
+                    payment_number: "PAY-FIN-001".to_owned(),
+                    customer_id: Some(customer_id.clone()),
+                    currency_code: "DZD".to_owned(),
+                    amount_minor: 5_000,
+                    method: "cash".to_owned(),
+                    reference_text: None,
+                    allocations: vec![PaymentAllocationInput {
+                        invoice_id: sale.invoice_id.clone(),
+                        amount_base_minor: 5_000,
+                    }],
+                },
+            )
+            .await
+            .expect("customer payment should post and allocate");
+            assert_eq!(payment.unallocated_base_minor, 0);
+
+            let overpayment = record_payment(
+                startup.clone(),
+                admin.token.clone(),
+                RecordPaymentInput {
+                    operation_uuid: "payment-finance-workflow-operation-002".to_owned(),
+                    payment_number: "PAY-FIN-002".to_owned(),
+                    customer_id: Some(customer_id.clone()),
+                    currency_code: "DZD".to_owned(),
+                    amount_minor: 16_000,
+                    method: "cash".to_owned(),
+                    reference_text: None,
+                    allocations: vec![PaymentAllocationInput {
+                        invoice_id: sale.invoice_id.clone(),
+                        amount_base_minor: 16_000,
+                    }],
+                },
+            )
+            .await
+            .expect_err("allocations must not overpay the invoice");
+            assert_eq!(
+                overpayment.code,
+                crate::app_error::AppErrorCode::InvalidInput
+            );
+
+            let invoice_line_id: String = {
+                let database = startup.database().expect("test database should be ready");
+                let mut operation = database.acquire_operation().await.unwrap();
+                sqlx::query_scalar("SELECT id FROM invoice_lines WHERE invoice_id = ?")
+                    .bind(&sale.invoice_id)
+                    .fetch_one(operation.connection())
+                    .await
+                    .expect("posted invoice line should exist")
+            };
+
+            let credit_note = create_credit_note(
+                startup.clone(),
+                admin.token.clone(),
+                CreateCreditNoteInput {
+                    credit_note_number: "CN-FIN-001".to_owned(),
+                    invoice_id: sale.invoice_id.clone(),
+                    reason: "One item returned in the isolated workflow test".to_owned(),
+                    restock: true,
+                    lines: vec![CreditNoteLineInput {
+                        invoice_line_id: invoice_line_id.clone(),
+                        quantity: 1,
+                    }],
+                },
+            )
+            .await
+            .expect("partial customer return should post and restock inventory");
+            assert_eq!(credit_note.amount_minor, 10_000);
+
+            let excessive_credit = create_credit_note(
+                startup.clone(),
+                admin.token.clone(),
+                CreateCreditNoteInput {
+                    credit_note_number: "CN-FIN-002".to_owned(),
+                    invoice_id: sale.invoice_id.clone(),
+                    reason: "Must exceed remaining returnable quantity".to_owned(),
+                    restock: true,
+                    lines: vec![CreditNoteLineInput {
+                        invoice_line_id,
+                        quantity: 2,
+                    }],
+                },
+            )
+            .await
+            .expect_err("credit notes must not return more than the sold quantity");
+            assert_eq!(
+                excessive_credit.code,
+                crate::app_error::AppErrorCode::InvalidInput
+            );
+
+            let refund_id = record_payment_refund(
+                startup.clone(),
+                admin.token.clone(),
+                RecordRefundInput {
+                    refund_number: "REF-FIN-001".to_owned(),
+                    payment_id: payment.id.clone(),
+                    amount_base_minor: 1_000,
+                    method: "cash".to_owned(),
+                    reason: "Partial refund from the isolated workflow test".to_owned(),
+                },
+            )
+            .await
+            .expect("partial payment refund should post");
+
+            let excessive_refund = record_payment_refund(
+                startup.clone(),
+                admin.token.clone(),
+                RecordRefundInput {
+                    refund_number: "REF-FIN-002".to_owned(),
+                    payment_id: payment.id,
+                    amount_base_minor: 5_000,
+                    method: "cash".to_owned(),
+                    reason: "Must exceed the remaining refundable amount".to_owned(),
+                },
+            )
+            .await
+            .expect_err("refunds must not exceed the unrefunded payment amount");
+            assert_eq!(
+                excessive_refund.code,
+                crate::app_error::AppErrorCode::InvalidInput
+            );
+
+            let invoices = list_invoices(
+                startup.clone(),
+                admin.token.clone(),
+                20,
+                0,
+            )
+            .await
+            .expect("issued invoice should remain readable");
+            let invoice = invoices
+                .iter()
+                .find(|row| row.id == sale.invoice_id)
+                .expect("sale invoice should be listed");
+            assert_eq!(invoice.paid_base_minor, 5_000);
+            assert_eq!(invoice.credited_base_minor, 10_000);
+            assert_eq!(invoice.balance_base_minor, 5_000);
+
+            let final_stock = crate::commands::list_inventory_items(
+                startup.clone(),
+                admin.token.clone(),
+                None,
+                None,
+                false,
+                false,
+                20,
+                0,
+            )
+            .await
+            .expect("inventory should reflect the posted return");
+            assert_eq!(final_stock[0].quantity_on_hand, 4);
+
+            let expected_cash = close_cash_register(
+                startup.clone(),
+                admin.token.clone(),
+                cash_session,
+                1,
+                5_000,
+            )
+            .await
+            .expect("cash register should close against the exact expected balance");
+            assert_eq!(expected_cash, 5_000);
+
+            let (journal_count, unbalanced_count): (i64, i64) = {
+                let database = startup.database().expect("test database should remain ready");
+                let mut operation = database.acquire_operation().await.unwrap();
+                let count: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM journal_entries WHERE status = 'posted'",
+                )
+                .fetch_one(operation.connection())
+                .await
+                .unwrap();
+                let unbalanced: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM journal_entries je WHERE je.status = 'posted' AND (SELECT COALESCE(SUM(jl.debit_minor), 0) FROM journal_lines jl WHERE jl.journal_entry_id = je.id) != (SELECT COALESCE(SUM(jl.credit_minor), 0) FROM journal_lines jl WHERE jl.journal_entry_id = je.id)",
+                )
+                .fetch_one(operation.connection())
+                .await
+                .unwrap();
+                (count, unbalanced)
+            };
+            assert!(journal_count >= 4, "sale, payment, credit note and refund should post journal entries");
+            assert_eq!(unbalanced_count, 0, "every posted journal entry must balance");
+
+            let refund_count: i64 = {
+                let database = startup.database().expect("test database should remain ready");
+                let mut operation = database.acquire_operation().await.unwrap();
+                sqlx::query_scalar("SELECT COUNT(*) FROM payment_refunds WHERE id = ?")
+                    .bind(refund_id)
+                    .fetch_one(operation.connection())
+                    .await
+                    .unwrap()
+            };
+            assert_eq!(refund_count, 1);
+
+            if let Some(database) = startup.database() {
+                database.shutdown().await;
+            }
+        });
+    }
+}
