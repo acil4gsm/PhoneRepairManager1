@@ -4,6 +4,8 @@ use keyring_core::{Entry, Error as KeyringError};
 use sha2::{Digest, Sha256};
 #[cfg(windows)]
 use zeroize::Zeroizing;
+#[cfg(windows)]
+use std::sync::OnceLock;
 
 #[cfg(windows)]
 const SERVICE: &str = "com.phonerepairmanager.key-manager-proof";
@@ -26,12 +28,25 @@ fn safe_error(context: &str, error: &KeyringError) -> String {
 }
 
 #[cfg(windows)]
+static STORE_INITIALIZED: OnceLock<ProofResult<()>> = OnceLock::new();
+
+#[cfg(windows)]
+fn initialize_store() -> ProofResult<()> {
+    STORE_INITIALIZED
+        .get_or_init(|| {
+            let store = windows_native_keyring_store::Store::new()
+                .map_err(|_| "Windows Credential Manager is unavailable.".to_string())?;
+            keyring_core::set_default_store(store);
+            Ok(())
+        })
+        .clone()
+}
+
+#[cfg(windows)]
 fn entry(username: &str) -> ProofResult<Entry> {
     // Explicitly select the same native Windows Credential Manager backend
     // used by production; do not rely on a generic platform-default wrapper.
-    let store = windows_native_keyring_store::Store::new()
-        .map_err(|_| "Windows Credential Manager is unavailable.".to_string())?;
-    keyring_core::set_default_store(store);
+    initialize_store()?;
     Entry::new(SERVICE, username).map_err(|error| safe_error("Entry creation failed", &error))
 }
 
