@@ -21,7 +21,7 @@ test('supplier credit note quantities are bounded by uncredited source invoice q
   assert.match(ui, /max=\{line\.remaining_quantity\}/)
   assert.match(ui, /quantity<=line\.remaining_quantity/)
   assert.match(backend, /supplier_bill_line_id/)
-  assert.match(backend, /line\.credited_quantity>invoiced\.saturating_sub\(prior\)/)
+  assert.match(backend, /credited_quantity>invoiced\.saturating_sub\(prior\)/)
   assert.match(postingGuards, /trg_supplier_credit_note_post_validate/)
 })
 
@@ -31,7 +31,7 @@ test('supplier credit note posting combines AP, supplier credit and inventory in
   assert.match(backend, /INVENTORY_ACCOUNT/)
   assert.match(backend, /post_journal\(/)
   assert.match(backend, /INSERT INTO inventory_movements/)
-  assert.match(backend, /supplier_credit_note\.post/)
+  assert.match(backend, /supplier_payables\.credit_note\.post/)
   assert.match(migration, /'1300'.*supplier_credits/)
 })
 
