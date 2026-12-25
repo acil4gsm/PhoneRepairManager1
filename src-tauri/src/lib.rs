@@ -41,6 +41,7 @@ pub fn run() {
             commands::logout,
             commands::get_current_session,
             commands::list_employees,
+            commands::list_audit_events,
             commands::create_employee,
             commands::set_employee_active,
             commands::reset_employee_password,
