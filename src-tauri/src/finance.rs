@@ -10,6 +10,7 @@ const CASH_ACCOUNT: &str = "1000";
 const BANK_ACCOUNT: &str = "1010";
 const AR_ACCOUNT: &str = "1100";
 const INVENTORY_ACCOUNT: &str = "1200";
+const GOODS_RECEIVED_NOT_INVOICED_ACCOUNT: &str = "2200";
 const AP_ACCOUNT: &str = "2000";
 const CUSTOMER_ADVANCE_ACCOUNT: &str = "2100";
 const REVENUE_ACCOUNT: &str = "4000";
@@ -36,9 +37,9 @@ async fn account_id(tx: &mut Transaction<'_, sqlx::Sqlite>, code: &str) -> Resul
         .bind(code).fetch_one(&mut **tx).await
 }
 
-struct JournalLine<'a> { code: &'a str, debit: i64, credit: i64, memo: &'a str }
+pub(crate) struct JournalLine<'a> { pub(crate) code: &'a str, pub(crate) debit: i64, pub(crate) credit: i64, pub(crate) memo: &'a str }
 
-async fn post_journal(
+pub(crate) async fn post_journal(
     tx: &mut Transaction<'_, sqlx::Sqlite>, entry_number: &str, source_type: &str,
     source_id: &str, description: &str, actor: &str, lines: &[JournalLine<'_>],
 ) -> Result<String, AppError> {
@@ -482,7 +483,8 @@ pub async fn create_supplier_bill(startup:State<'_,AppStartupState>,token:String
  }
  let id=new_id()?;sqlx::query("INSERT INTO supplier_bills(id,bill_number,supplier_id,purchase_order_id,currency_code,fx_rate_micros,total_minor,base_total_minor,due_at_utc,created_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(&id).bind(input.bill_number.trim()).bind(&input.supplier_id).bind(input.purchase_order_id.as_deref()).bind(&input.currency_code).bind(rate).bind(input.total_minor).bind(base).bind(input.due_at_utc.as_deref()).bind(&s.user.id).execute(&mut *tx).await?;
  sqlx::query("INSERT INTO supplier_bill_lines(id,bill_id,description,amount_minor) VALUES(?,?,?,?)").bind(new_id()?).bind(&id).bind(input.description.trim()).bind(input.total_minor).execute(&mut *tx).await?;
- post_journal(&mut tx,&format!("J-BILL-{}",id),"supplier_bill",&id,"Supplier bill recognition",&s.user.id,&[JournalLine{code:INVENTORY_ACCOUNT,debit:base,credit:0,memo:"Supplier goods/invoice"},JournalLine{code:AP_ACCOUNT,debit:0,credit:base,memo:"Supplier payable"}]).await?;
+ let debit_account=if input.purchase_order_id.is_some(){GOODS_RECEIVED_NOT_INVOICED_ACCOUNT}else{INVENTORY_ACCOUNT};
+ post_journal(&mut tx,&format!("J-BILL-{}",id),"supplier_bill",&id,"Supplier bill recognition",&s.user.id,&[JournalLine{code:debit_account,debit:base,credit:0,memo:"Supplier goods / GRNI clearing"},JournalLine{code:AP_ACCOUNT,debit:0,credit:base,memo:"Supplier payable"}]).await?;
  auth_service::insert_audit(&mut tx,Some(&s.user.id),None,"supplier_payables.bill.post","supplier_bill",Some(&id),"success",None).await?;tx.commit().await?;Ok(id)
 }
 #[derive(Debug,Clone,Deserialize)]
