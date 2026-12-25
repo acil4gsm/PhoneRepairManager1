@@ -3484,6 +3484,42 @@ mod employee_command_tests {
                 .find(|record| record.is_super_admin)
                 .expect("protected Super Admin should be listed")
                 .version;
+
+            let ordinary_admin_version = initial_employees
+                .iter()
+                .find(|record| record.id == administrator_id)
+                .expect("ordinary administrator should be listed")
+                .version;
+            assert!(
+                set_employee_active(
+                    startup.clone(),
+                    ordinary_admin.token.clone(),
+                    administrator_id.clone(),
+                    false,
+                    ordinary_admin_version,
+                )
+                .await
+                .is_err(),
+                "an administrator must not deactivate its own account"
+            );
+            assert!(
+                set_employee_roles(
+                    startup.clone(),
+                    ordinary_admin.token.clone(),
+                    administrator_id.clone(),
+                    vec!["manager".to_owned()],
+                    ordinary_admin_version,
+                )
+                .await
+                .is_err(),
+                "an administrator must not change its own roles"
+            );
+            assert!(
+                get_current_session(startup.clone(), ordinary_admin.token.clone())
+                    .await
+                    .is_ok(),
+                "rejected self-administration attempts must not revoke the actor session"
+            );
             assert!(
                 set_employee_active(
                     startup.clone(),
