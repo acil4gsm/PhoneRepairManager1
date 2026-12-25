@@ -47,3 +47,37 @@ test('date formatting uses the locale configured for each language', () => {
     assert.ok(formatted.length > 0)
   }
 })
+
+
+test('supplier receipt invoice workflow labels are complete in every supported language', () => {
+  const keys = [
+    'finance.purchaseOrderLineNote',
+    'finance.receiptLinesLoading',
+    'finance.noBillableReceiptLines',
+    'finance.receiptLinesLoadFailed',
+    'finance.receiptNumber',
+    'finance.receivedQuantity',
+    'finance.alreadyInvoiced',
+    'finance.remaining',
+    'finance.unitCost',
+    'finance.invoiceQuantity',
+    'finance.lineTotal',
+    'finance.quantityMustBeWithinRemaining',
+    'finance.calculatedBillTotal',
+  ]
+
+  for (const language of supportedLanguages) {
+    for (const key of keys) {
+      const value = translate(language, key)
+      assert.equal(typeof value, 'string', `${language} is missing ${key}`)
+      assert.ok(value.trim().length > 0, `${language} has an empty ${key}`)
+      assert.notEqual(value, key, `${language} is falling back to the key for ${key}`)
+    }
+  }
+})
+
+test('receipt-line quantity guidance is localized rather than left in English', () => {
+  assert.match(translate('ar', 'finance.quantityMustBeWithinRemaining'), /الكمية/)
+  assert.match(translate('fr', 'finance.quantityMustBeWithinRemaining'), /quantité/i)
+  assert.match(translate('en', 'finance.quantityMustBeWithinRemaining'), /whole-number quantity/i)
+})
