@@ -53,7 +53,7 @@ fn migration_applies_and_seeds_default_roles_and_permissions() {
         .await
         .unwrap();
 
-        assert_eq!(schema_version, 16);
+        assert_eq!(schema_version, 17);
         assert_eq!(role_count, 7);
         assert_eq!(permission_count, 30);
         assert_eq!(administrator_permission_count, permission_count);
