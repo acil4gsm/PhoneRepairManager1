@@ -55,6 +55,7 @@ test('supplier receipt invoice workflow labels are complete in every supported l
     'finance.receiptLinesLoading',
     'finance.noBillableReceiptLines',
     'finance.receiptLinesLoadFailed',
+    'finance.refreshReceiptLines',
     'finance.receiptNumber',
     'finance.receivedQuantity',
     'finance.alreadyInvoiced',
