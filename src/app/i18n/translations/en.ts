@@ -213,6 +213,7 @@ const en = {
 
   'dashboard.overview': 'Dashboard Overview',
   'dashboard.welcome': "Here's what's happening in your shop today.",
+  'dashboard.loadFailed': 'Dashboard data could not be loaded. Refresh and try again.',
   'dashboard.newRepairOrder': 'New Repair Order',
   'dashboard.totalRepairs': 'Total Repairs',
   'dashboard.inProgress': 'In Progress',
