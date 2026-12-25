@@ -5,6 +5,8 @@ on:
     branches: [feature/mvp-windows-foundation]
     paths:
       - "src-tauri/Cargo.toml"
+      - "src-tauri/src/key_manager.rs"
+      - "src-tauri/src/backup.rs"
       - ".github/workflows/refresh-cargo-lock.yml"
   workflow_dispatch:
 
@@ -56,6 +58,16 @@ jobs:
                 throw "Yanked crate version remains: $($entry.Name) $($entry.Version)"
               }
             }
+          }
+
+      - name: Verify no generic keyring wrapper remains
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $matches = Get-ChildItem -LiteralPath 'src-tauri/src' -Filter '*.rs' -Recurse | Select-String -Pattern 'keyring::Entry|keyring::Error|use keyring::'
+          if ($matches) {
+            $matches | ForEach-Object { Write-Error "$($_.Path):$($_.LineNumber): $($_.Line.Trim())" }
+            throw 'The generic keyring wrapper is still referenced.'
           }
 
       - name: Check formatting
