@@ -15,6 +15,7 @@ mod process_lock;
 #[rustfmt::skip]
 mod purchasing;
 mod startup;
+mod supplier_credit_notes;
 
 use startup::{AppStartupState, StartupErrorCode};
 use tauri::Manager;
@@ -106,6 +107,11 @@ pub fn run() {
             finance::get_finance_summary,
             finance::create_supplier_bill,
             finance::list_supplier_billable_receipt_lines,
+            supplier_credit_notes::list_supplier_credit_notes,
+            supplier_credit_notes::list_supplier_credit_note_bill_lines,
+            supplier_credit_notes::create_supplier_credit_note,
+            supplier_credit_notes::post_supplier_credit_note,
+            supplier_credit_notes::cancel_supplier_credit_note,
             finance::record_supplier_payment,
             finance::create_credit_note,
             finance::record_payment_refund,
