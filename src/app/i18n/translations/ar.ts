@@ -215,6 +215,7 @@ const ar: Record<keyof typeof en, string> = {
 
   'dashboard.overview': 'نظرة عامة على لوحة التحكم',
   'dashboard.welcome': 'إليك ملخصاً لما يحدث في محلك اليوم.',
+  'dashboard.loadFailed': 'تعذر تحميل بيانات لوحة التحكم. حدّث الصفحة وحاول مجدداً.',
   'dashboard.newRepairOrder': 'طلب إصلاح جديد',
   'dashboard.totalRepairs': 'إجمالي الإصلاحات',
   'dashboard.inProgress': 'قيد الإصلاح',
