@@ -111,8 +111,6 @@ impl AppError {
 
 impl From<sqlx::Error> for AppError {
     fn from(error: sqlx::Error) -> Self {
-        #[cfg(test)]
-        eprintln!("test-only SQLx diagnostic: {error:?}");
         // Keep diagnostic details in the protected application log only.
         let _ = error;
         log::error!(
