@@ -3,9 +3,9 @@ use keyring_core::{Entry, Error as KeyringError};
 #[cfg(windows)]
 use sha2::{Digest, Sha256};
 #[cfg(windows)]
-use zeroize::Zeroizing;
-#[cfg(windows)]
 use std::sync::OnceLock;
+#[cfg(windows)]
+use zeroize::Zeroizing;
 
 #[cfg(windows)]
 const SERVICE: &str = "com.phonerepairmanager.key-manager-proof";
@@ -80,9 +80,10 @@ fn store() -> ProofResult<()> {
     if let Err(error) = hash_entry.set_secret(&digest[..]) {
         let cleanup = key_entry.delete_credential();
         return match cleanup {
-            Ok(()) | Err(KeyringError::NoEntry) => {
-                Err(safe_error("Reference storage failed; partial key cleanup succeeded", &error))
-            }
+            Ok(()) | Err(KeyringError::NoEntry) => Err(safe_error(
+                "Reference storage failed; partial key cleanup succeeded",
+                &error,
+            )),
             Err(cleanup_error) => Err(format!(
                 "{}; partial key cleanup failed: {}",
                 safe_error("Reference storage failed", &error),
@@ -137,7 +138,10 @@ fn delete_one(entry: &Entry) -> ProofResult<()> {
             let _secret = Zeroizing::new(secret);
             Err("Credential still exists after deletion.".into())
         }
-        Err(error) => Err(safe_error("Credential deletion verification failed", &error)),
+        Err(error) => Err(safe_error(
+            "Credential deletion verification failed",
+            &error,
+        )),
     }
 }
 
