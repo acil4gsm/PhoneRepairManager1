@@ -108,7 +108,7 @@ pub async fn list_supplier_credit_note_bill_lines(
     let db=startup.database().ok_or_else(AppError::database_unavailable)?;
     let mut op=db.acquire_operation().await?;
     auth_service::require_permission(op.connection(),&token,"supplier_payables.read").await.map_err(AppError::from_auth)?;
-    let rows=sqlx::query("SELECT l.id AS supplier_bill_line_id,l.purchase_receipt_line_id,l.inventory_item_id,i.sku AS sku_snapshot,i.name AS name_snapshot,l.invoiced_quantity,l.unit_cost_minor,l.amount_minor,l.base_amount_minor,COALESCE((SELECT SUM(cnl.credited_quantity) FROM supplier_credit_note_lines cnl JOIN supplier_credit_notes cn ON cn.id=cnl.supplier_credit_note_id WHERE cnl.supplier_bill_line_id=l.id AND cn.status='posted'),0) AS credited_quantity FROM supplier_bill_lines l JOIN supplier_bills b ON b.id=l.bill_id JOIN inventory_items i ON i.id=l.inventory_item_id WHERE l.bill_id=? AND b.status IN ('issued','partially_paid','paid') AND l.inventory_item_id IS NOT NULL AND l.invoiced_quantity IS NOT NULL AND l.unit_cost_minor IS NOT NULL AND l.base_amount_minor IS NOT NULL ORDER BY l.id")
+    let rows=sqlx::query("SELECT l.id AS supplier_bill_line_id,l.purchase_receipt_line_id,l.inventory_item_id,i.sku AS sku_snapshot,i.name AS name_snapshot,l.invoiced_quantity,l.unit_cost_minor,l.amount_minor,l.base_amount_minor,COALESCE((SELECT SUM(cnl.credited_quantity) FROM supplier_credit_note_lines cnl JOIN supplier_credit_notes cn ON cn.id=cnl.supplier_credit_note_id WHERE cnl.supplier_bill_line_id=l.id AND cn.status='posted'),0) AS credited_quantity FROM supplier_bill_lines l JOIN supplier_bills b ON b.id=l.bill_id JOIN inventory_items i ON i.id=l.inventory_item_id WHERE l.bill_id=? AND b.status IN ('issued','partially_paid','paid') AND l.inventory_item_id IS NOT NULL AND l.invoiced_quantity IS NOT NULL AND l.unit_cost_minor IS NOT NULL AND l.base_amount_minor IS NOT NULL AND l.invoiced_quantity > COALESCE((SELECT SUM(prior.credited_quantity) FROM supplier_credit_note_lines prior JOIN supplier_credit_notes prior_note ON prior_note.id=prior.supplier_credit_note_id WHERE prior.supplier_bill_line_id=l.id AND prior_note.status='posted'),0) ORDER BY l.id")
         .bind(&supplier_bill_id).fetch_all(op.connection()).await?;
     rows.into_iter().map(|r| {
         let qty:i64=r.try_get("invoiced_quantity")?;
@@ -157,8 +157,8 @@ pub async fn create_supplier_credit_note(
         let qty:Option<i64>=src.try_get("invoiced_quantity")?;
         let cost:Option<i64>=src.try_get("unit_cost_minor")?;
         let amount:i64=src.try_get("amount_minor")?;
-        let base:i64=src.try_get("base_amount_minor")?;
-        let (Some(item),Some(invoiced),Some(cost))=(item,qty,cost) else { tx.rollback().await?; return Err(AppError::invalid_input()); };
+        let base:Option<i64>=src.try_get("base_amount_minor")?;
+        let (Some(item),Some(invoiced),Some(cost),Some(base))=(item,qty,cost,base) else { tx.rollback().await?; return Err(AppError::invalid_input()); };
         let prior_row=sqlx::query("SELECT COALESCE(SUM(cnl.credited_quantity),0) AS qty,COALESCE(SUM(cnl.amount_minor),0) AS amount,COALESCE(SUM(cnl.base_amount_minor),0) AS base FROM supplier_credit_note_lines cnl JOIN supplier_credit_notes cn ON cn.id=cnl.supplier_credit_note_id WHERE cnl.supplier_bill_line_id=? AND cn.status='posted'")
             .bind(&line.supplier_bill_line_id).fetch_one(&mut *tx).await?;
         let prior:i64=prior_row.try_get("qty")?;
