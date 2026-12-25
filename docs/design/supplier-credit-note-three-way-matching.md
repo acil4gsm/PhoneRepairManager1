@@ -1,6 +1,6 @@
 # Supplier invoice line matching and supplier credit-note design
 
-Status: approved engineering design for Phase 12 implementation; not yet implemented. This document does not claim that line-level three-way matching or supplier credit notes exist.
+Status: approved engineering design; schema foundation migration `20261225000100_supplier_credit_notes.sql` has been added (schema version 14). Runtime commands, posting logic, UI, and integration acceptance are not yet implemented. This document does not claim that line-level three-way matching or supplier credit notes are operational.
 
 ## Existing behavior and verified limits
 
@@ -69,3 +69,15 @@ Implement additive, immutable line-level provenance:
 ## Explicitly unresolved accounting policy
 
 Tax/VAT, freight, landed-cost allocation, supplier discounts, currency/tax rounding, and statutory credit-note requirements remain outside this design until their policy is approved. Do not use placeholder tax values or infer jurisdictional compliance.
+
+
+## Schema foundation now committed
+
+The additive migration:
+- Adds nullable PO-line, receipt-line, item, quantity, unit-cost, and base-amount provenance to existing supplier bill lines. Existing aggregate lines remain NULL/unmatched.
+- Adds nullable PO/receipt/bill-line provenance to supplier return lines. Existing return rows remain untouched.
+- Adds supplier credit-note headers and immutable source bill-line references.
+- Adds supplier/item consistency checks and a cumulative posted-credit quantity ceiling.
+- Advances schema version to 14 without rewriting any historical migration.
+
+Important: this migration is only the data-model foundation. Existing application commands do not yet populate these fields or create/post supplier credit notes. Do not expose this as a completed user workflow until command-level transactional posting, AP/payment allocation treatment, UI, and integration tests are delivered and CI passes.
