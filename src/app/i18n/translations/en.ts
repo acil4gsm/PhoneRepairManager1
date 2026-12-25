@@ -342,6 +342,7 @@ const en = {
   'finance.newSupplierBill': "Record supplier bill",
   'finance.selectSupplier': "Select supplier",
   'finance.purchaseOrderLink': 'Link a received purchase order (optional)',
+  'finance.purchaseOrderLimitNote': 'The linked bill cannot exceed the posted received-goods value for this order. Matching is currently aggregate, not line-by-line.',
   'finance.billNumber': "Supplier bill number",
   'finance.postBill': "Post supplier bill",
   'finance.supplierBills': "Supplier payables",
