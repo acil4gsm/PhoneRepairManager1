@@ -4010,7 +4010,7 @@ mod audit_event_tests {
                     "INSERT INTO audit_events (id, occurred_at_utc, actor_user_id, client_instance_id, action_code, entity_type, entity_id, result, reason_code, request_id, correlation_id, details_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 )
                 .bind("11111111-1111-4111-8111-111111111111")
-                .bind("2026-01-01T00:00:00.000Z")
+                .bind("2099-01-01T00:00:00.000Z")
                 .bind(&admin.user.id)
                 .bind("private-client-instance")
                 .bind("audit.test.older")
@@ -4029,7 +4029,7 @@ mod audit_event_tests {
                     "INSERT INTO audit_events (id, occurred_at_utc, actor_user_id, client_instance_id, action_code, entity_type, entity_id, result, reason_code, request_id, correlation_id, details_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 )
                 .bind("22222222-2222-4222-8222-222222222222")
-                .bind("2026-01-02T00:00:00.000Z")
+                .bind("2099-01-02T00:00:00.000Z")
                 .bind(&admin.user.id)
                 .bind("private-client-instance")
                 .bind("audit.test.newer")
