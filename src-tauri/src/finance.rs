@@ -443,7 +443,6 @@ pub async fn get_finance_summary(startup:State<'_,AppStartupState>,token:String)
 
 #[derive(Debug,Clone,Deserialize)]
 pub struct CreateSupplierBillInput{pub bill_number:String,pub supplier_id:String,pub purchase_order_id:Option<String>,pub currency_code:String,pub total_minor:i64,pub due_at_utc:Option<String>,pub description:String}
-#[tauri::command]
 fn supplier_bill_fits_received_value(
     received_value: i64,
     already_billed: i64,
@@ -457,6 +456,7 @@ fn supplier_bill_fits_received_value(
             .is_some_and(|remaining| requested_base_value <= remaining)
 }
 
+#[tauri::command]
 pub async fn create_supplier_bill(startup:State<'_,AppStartupState>,token:String,input:CreateSupplierBillInput)->Result<String,AppError>{
  let token=Zeroizing::new(token);if !valid_number(&input.bill_number)||!valid_uuid(&input.supplier_id)||input.total_minor<=0||!matches!(input.currency_code.as_str(),"DZD"|"EUR"|"USD")||input.description.trim().is_empty()||input.description.len()>240||input.purchase_order_id.as_ref().is_some_and(|v|!valid_uuid(v))||input.due_at_utc.as_ref().is_some_and(|v|v.len()>32){return Err(AppError::invalid_input());}
  let db=startup.database().ok_or_else(AppError::database_unavailable)?;let mut op=db.acquire_operation().await?;let s=auth_service::require_permission(op.connection(),&token,"supplier_payables.manage").await.map_err(AppError::from_auth)?;
