@@ -1127,6 +1127,31 @@ mod pos_finance_workflow_tests {
             };
             assert_eq!(refund_count, 1);
 
+            let report = get_finance_report(
+                startup.clone(),
+                admin.token.clone(),
+                FinanceReportInput {
+                    from_utc: "2000-01-01T00:00:00Z".to_owned(),
+                    to_utc: "2100-01-01T00:00:00Z".to_owned(),
+                },
+            )
+            .await
+            .expect("finance report should reconcile the isolated posted workflow");
+
+            assert_eq!(report.sales_base_minor, 20_000);
+            assert_eq!(report.credit_notes_base_minor, 10_000);
+            assert_eq!(report.net_sales_base_minor, 10_000);
+            assert!(report.cogs_base_minor > 0);
+            assert_eq!(
+                report.gross_profit_base_minor,
+                report.net_sales_base_minor - report.cogs_base_minor
+            );
+            assert_eq!(report.payments_base_minor, 5_000);
+            assert_eq!(report.refunds_base_minor, 1_000);
+            assert_eq!(report.net_cash_flow_base_minor, 4_000);
+            assert_eq!(report.receivables_base_minor, 5_000);
+            assert_eq!(report.payables_base_minor, 0);
+
             if let Some(database) = startup.database() {
                 database.shutdown().await;
             }
