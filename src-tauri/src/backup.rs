@@ -1028,6 +1028,37 @@ mod tests {
     }
 
     #[test]
+    fn every_truncated_v2_archive_header_prefix_is_rejected() {
+        let directory = std::env::temp_dir().join(format!(
+            "prm-backup-v2-header-truncation-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+
+        let mut complete_header = Vec::with_capacity(HEADER_V2_LENGTH as usize);
+        complete_header.extend_from_slice(MAGIC_V2);
+        complete_header.extend_from_slice(&2u32.to_le_bytes());
+        complete_header.extend_from_slice(&[1, 1, 0, 0]);
+        complete_header.extend_from_slice(&[0x37; SALT_LENGTH]);
+        complete_header.extend_from_slice(&[0x5a; SALT_LENGTH]);
+        complete_header.extend_from_slice(&1u64.to_le_bytes());
+        assert_eq!(complete_header.len(), HEADER_V2_LENGTH as usize);
+
+        for prefix_length in 0..complete_header.len() {
+            let path = directory.join(format!("truncated-v2-{prefix_length}.prmbak"));
+            fs::write(&path, &complete_header[..prefix_length]).unwrap();
+            let mut file = File::open(&path).unwrap();
+            assert!(
+                matches!(read_header(&mut file), Err(BackupError::InvalidFormat)),
+                "truncated v2 header with {prefix_length} bytes must be rejected"
+            );
+        }
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn no_replace_publication_is_atomic_and_preserves_existing_destination() {
         let directory = std::env::temp_dir().join(format!(
             "prm-backup-publish-{}-{}",
