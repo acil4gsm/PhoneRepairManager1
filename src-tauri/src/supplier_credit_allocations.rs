@@ -1,6 +1,6 @@
 //! Applies posted supplier-credit assets to later supplier bills atomically.
 use serde::Deserialize;
-use sqlx::Row;
+use sqlx::{Connection, Row};
 use tauri::State;
 use zeroize::Zeroizing;
 
