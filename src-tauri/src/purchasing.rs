@@ -808,6 +808,18 @@ mod purchasing_command_tests {
             .await
             .expect("second partial receipt should post");
 
+            let grni_credit: i64 = {
+                let database = startup.database().expect("test database should be ready");
+                let mut operation = database.acquire_operation().await.expect("database operation should start");
+                sqlx::query_scalar(
+                    "SELECT COALESCE(SUM(jl.credit_minor-jl.debit_minor),0) FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN financial_accounts fa ON fa.id=jl.account_id WHERE je.source_type='purchase_receipt' AND fa.code='2200' AND je.status='posted'",
+                )
+                .fetch_one(operation.connection())
+                .await
+                .expect("GRNI postings should be queryable")
+            };
+            assert_eq!(grni_credit, 3_680, "posted receipt value must accrue to GRNI");
+
             let items = list_inventory_items(
                 startup.clone(),
                 session.token.clone(),
