@@ -394,7 +394,7 @@ mod tests {
             .execute(pool).await.unwrap();
         sqlx::query("INSERT INTO supplier_payment_allocations(id,supplier_payment_id,supplier_bill_id,amount_base_minor) VALUES(?,?,?,10000)")
             .bind(allocation).bind(payment).bind(source_bill).execute(pool).await.unwrap();
-        sqlx::query("INSERT INTO supplier_bills(id,bill_number,supplier_id,currency_code,fx_rate_micros,total_minor,base_total_minor,status,created_by_user_id) VALUES(?,?,?,'DZD',1000000,12000,12000,'issued',?)")
+        sqlx::query("INSERT INTO supplier_bills(id,bill_number,supplier_id,currency_code,fx_rate_micros,total_minor,base_total_minor,status,created_by_user_id) VALUES(?,?,?,'DZD',1000000,5000,5000,'issued',?)")
             .bind(target_bill).bind("BILL-CREDIT-TARGET").bind(supplier).bind(&admin.user.id)
             .execute(pool).await.unwrap();
 
@@ -426,7 +426,7 @@ mod tests {
             operation_uuid: "supplier-credit-apply-operation-0001".into(),
             supplier_credit_note_id: note.id.clone(),
             supplier_bill_id: target_bill.into(),
-            amount_base_minor: 7_000,
+            amount_base_minor: 4_000,
         };
         let first =
             apply_supplier_credit_to_bill(startup.clone(), admin.token.clone(), input.clone())
@@ -468,7 +468,7 @@ mod tests {
         ).bind(&note.id).bind(&first).fetch_one(pool).await.unwrap();
         assert_eq!(allocations, 1);
         assert_eq!(journals, 1);
-        assert_eq!(remaining_asset, 3_000);
+        assert_eq!(remaining_asset, 6_000);
 
         if let Some(database) = startup.database() {
             database.shutdown().await;
