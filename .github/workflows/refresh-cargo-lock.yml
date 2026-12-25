@@ -47,6 +47,7 @@ jobs:
           retention-days: 3
 
       - name: Commit refreshed Cargo lockfile to feature branch
+        if: github.event_name == 'push'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
