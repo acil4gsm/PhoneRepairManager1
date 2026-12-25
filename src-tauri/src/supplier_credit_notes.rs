@@ -239,7 +239,7 @@ pub async fn post_supplier_credit_note(
         let qty:i64=row.try_get("credited_quantity")?;
         let cost:i64=row.try_get("unit_cost_minor")?;
         let base:i64=row.try_get("base_amount_minor")?;
-        let stock:i64=sqlx::query_scalar("SELECT quantity_on_hand FROM inventory_items WHERE id=? AND is_active=1")
+        let stock:i64=sqlx::query_scalar("SELECT quantity_on_hand FROM inventory_items WHERE id=?")
             .bind(&item).fetch_optional(&mut *tx).await?.ok_or_else(AppError::invalid_input)?;
         if qty<=0 || cost<0 || base<=0 || stock<qty { tx.rollback().await?; return Err(AppError::invalid_input()); }
         inventory_credit=inventory_credit.checked_add(base).ok_or_else(AppError::invalid_input)?;
