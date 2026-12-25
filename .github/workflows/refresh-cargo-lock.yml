@@ -32,7 +32,7 @@ jobs:
 
       - name: Refresh selected dependency resolution
         shell: pwsh
-        run: cargo update --manifest-path src-tauri/Cargo.toml -p keyring -p serde -p pin-project-lite
+        run: cargo update --manifest-path src-tauri/Cargo.toml -p keyring-core -p windows-native-keyring-store -p serde -p pin-project-lite
 
       - name: Verify unsupported Unix credential backends and yanked versions are absent
         shell: pwsh
