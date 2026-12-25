@@ -103,7 +103,7 @@ pub async fn apply_supplier_credit_to_bill(
         .bind(&input.supplier_credit_note_id)
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or_else(AppError::invalid_input)?;
+        .ok_or_else(|| AppError::invalid_input())?;
     let supplier_id: String = note.try_get("supplier_id")?;
     let note_status: String = note.try_get("status")?;
     if note_status != "posted" {
@@ -116,7 +116,7 @@ pub async fn apply_supplier_credit_to_bill(
             .bind(&input.supplier_bill_id)
             .fetch_optional(&mut *tx)
             .await?
-            .ok_or_else(AppError::invalid_input)?;
+            .ok_or_else(|| AppError::invalid_input())?;
     let bill_supplier: String = bill.try_get("supplier_id")?;
     let bill_total: i64 = bill.try_get("base_total_minor")?;
     let bill_status: String = bill.try_get("status")?;
@@ -150,7 +150,7 @@ pub async fn apply_supplier_credit_to_bill(
     .await?;
     let source_available = source_asset
         .checked_sub(source_allocated)
-        .ok_or_else(AppError::invalid_input)?;
+        .ok_or_else(|| AppError::invalid_input())?;
 
     let paid: i64 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(amount_base_minor),0)
@@ -178,7 +178,7 @@ pub async fn apply_supplier_credit_to_bill(
         .checked_sub(paid)
         .and_then(|value| value.checked_sub(credited))
         .and_then(|value| value.checked_sub(already_applied))
-        .ok_or_else(AppError::invalid_input)?;
+        .ok_or_else(|| AppError::invalid_input())?;
 
     if input.amount_base_minor > source_available || input.amount_base_minor > bill_due {
         tx.rollback().await?;
@@ -226,7 +226,7 @@ pub async fn apply_supplier_credit_to_bill(
 
     let remaining_due = bill_due
         .checked_sub(input.amount_base_minor)
-        .ok_or_else(AppError::invalid_input)?;
+        .ok_or_else(|| AppError::invalid_input())?;
     let next_status = if remaining_due == 0 {
         "paid"
     } else if paid > 0 || credited > 0 || already_applied > 0 || input.amount_base_minor > 0 {
