@@ -1065,11 +1065,7 @@ mod tests {
         fs::write(&rollback_path, b"original database").unwrap();
 
         assert!(matches!(
-            rollback_restore_after_key_store_failure(
-                &database_path,
-                &staged_path,
-                &rollback_path
-            ),
+            rollback_restore_after_key_store_failure(&database_path, &staged_path, &rollback_path),
             Err(BackupError::PendingRestoreInvalid)
         ));
 
