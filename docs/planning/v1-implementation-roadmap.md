@@ -63,3 +63,10 @@ Exit criteria:
 - Added additive migration `20261225000100_supplier_credit_notes.sql` (schema version 14) for supplier bill/return line provenance and supplier credit-note documents.
 - Existing aggregate rows remain explicitly unmatched; no retroactive line mapping is inferred.
 - Runtime command implementation, balanced credit-note posting, payable/payment allocation behavior, UI, and integration tests remain open. The migration is not a completed supplier credit-note workflow.
+
+
+### Supplier credit-note schema status (2026-12-25)
+- Schema version 15 now includes nullable source-line provenance and supplier credit-note header/line tables.
+- Posting-time database guards revalidate supplier/bill identity, currency and FX snapshot, source receipt, cumulative credited quantity, and monetary/base amounts. Draft notes are rechecked at posting so multiple drafts cannot independently exceed the same source bill-line balance.
+- Runtime create/list/post commands, balanced Dr AP / Cr Inventory journal entries, supplier payment/credit balance treatment, return stock movement, UI, and integration tests are not implemented. Treat this as a database foundation only.
+- No CI runs were returned for the current migration head; SQL migration execution and all CI acceptance remain pending.
