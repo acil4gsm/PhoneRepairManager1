@@ -8,6 +8,7 @@ mod commands;
 #[rustfmt::skip]
 mod finance;
 mod database;
+mod dashboard;
 mod key_manager;
 mod lifecycle;
 mod process_lock;
@@ -32,6 +33,7 @@ pub fn run() {
         )
         .invoke_handler(tauri::generate_handler![
             commands::get_database_health,
+            dashboard::get_dashboard_summary,
             commands::get_startup_status,
             commands::get_auth_setup_status,
             commands::bootstrap_super_admin,
