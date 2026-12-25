@@ -44,10 +44,11 @@ Status: in progress. This stage combines the repository comparison/audit and imp
 Current verified observations:
 - Authentication, employee management, customer/device/repair, inventory, purchasing, POS/finance, scheduled backup, and dashboard data services exist in the repository.
 - Repair part consumption is connected to the stock movement ledger and guarded by permissions, repair status, available stock, and an idempotency key.
-- Supplier bills can be linked to a purchase order and are capped against aggregate posted receipt value. This is not a line-level three-way match; supplier returns are not yet netted against the cap.
+- Supplier bills can be linked to a purchase order and are capped against aggregate posted receipt value. This is not a line-level three-way match; supplier returns are not yet netted against the cap. A detailed additive design for supplier bill lines, PO/receipt provenance, and post-invoice supplier credit notes is recorded in `docs/design/supplier-credit-note-three-way-matching.md`; implementation and migration tests remain open.
 - Dashboard figures are database-backed and domain permission checked. Dashboard cards and the create-repair shortcut are now hidden when the corresponding permissions are absent.
 - The requirements traceability matrix and project README/MVP implementation gates have been refreshed to describe the current code and remaining evidence gaps.
 - Runtime licensing and LAN Host/Client are still not implemented. Their approved designs do not count as runtime functionality.
+- Supplier GRNI accrual, supplier-specific pre-invoice return reversal, bill clearing, over-return rejection, and duplicate supplier-return posting rejection are implemented and passed Rust/Windows/Frontend CI on code commit `5766c3c865dd9ce974c6482f4845d42815d8c77a`. The traceability matrix records the exact run IDs.
 - Current Windows x64 CI compile and source-level test results do not replace Windows 10/11 install, update, Smart App Control, offline, or restore acceptance tests.
 
 Exit criteria:
