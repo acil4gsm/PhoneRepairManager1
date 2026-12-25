@@ -3476,9 +3476,11 @@ mod employee_command_tests {
             .await
             .expect("administrator should update employee roles");
 
-            assert!(get_current_session(startup.clone(), employee_session.token.clone())
-                .await
-                .is_err());
+            assert!(
+                get_current_session(startup.clone(), employee_session.token.clone())
+                    .await
+                    .is_err()
+            );
 
             let updated = list_employees(startup.clone(), admin.token.clone(), 50, 0)
                 .await
@@ -3499,16 +3501,18 @@ mod employee_command_tests {
             .await
             .expect("employee should sign in after role update");
 
-            assert!(create_employee(
-                startup.clone(),
-                manager_session.token.clone(),
-                "unauthorized.admin".to_owned(),
-                "Unauthorized Administrator".to_owned(),
-                "employee-test-password-0002".to_owned(),
-                "administrator".to_owned(),
-            )
-            .await
-            .is_err());
+            assert!(
+                create_employee(
+                    startup.clone(),
+                    manager_session.token.clone(),
+                    "unauthorized.admin".to_owned(),
+                    "Unauthorized Administrator".to_owned(),
+                    "employee-test-password-0002".to_owned(),
+                    "administrator".to_owned(),
+                )
+                .await
+                .is_err()
+            );
 
             reset_employee_password(
                 startup.clone(),
@@ -3519,9 +3523,11 @@ mod employee_command_tests {
             )
             .await
             .expect("administrator should reset employee password");
-            assert!(get_current_session(startup.clone(), manager_session.token.clone())
-                .await
-                .is_err());
+            assert!(
+                get_current_session(startup.clone(), manager_session.token.clone())
+                    .await
+                    .is_err()
+            );
 
             let new_session = login(
                 startup.clone(),
@@ -3550,9 +3556,11 @@ mod employee_command_tests {
             )
             .await
             .expect("administrator should deactivate employee");
-            assert!(get_current_session(startup.clone(), new_session.token)
-                .await
-                .is_err());
+            assert!(
+                get_current_session(startup.clone(), new_session.token)
+                    .await
+                    .is_err()
+            );
 
             let duplicate = create_employee(
                 startup.clone(),
