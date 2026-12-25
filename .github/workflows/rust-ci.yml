@@ -5,14 +5,14 @@ on:
     branches: [main, "feature/**"]
     paths:
       - "src-tauri/**"
-      - .github/workflows/rust-ci.yml"
-      - ".github/workflows/refresh-cargo-lock.yml
+      - ".github/workflows/rust-ci.yml"
+      - ".github/workflows/refresh-cargo-lock.yml"
   pull_request:
     branches: [main]
     paths:
       - "src-tauri/**"
-      - .github/workflows/rust-ci.yml"
-      - ".github/workflows/refresh-cargo-lock.yml
+      - ".github/workflows/rust-ci.yml"
+      - ".github/workflows/refresh-cargo-lock.yml"
   workflow_dispatch:
 
 permissions:

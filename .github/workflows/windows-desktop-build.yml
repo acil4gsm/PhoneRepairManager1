@@ -11,8 +11,8 @@ on:
       - "index.html"
       - "vite.config.*"
       - "tsconfig*.json"
-      - .github/workflows/windows-desktop-build.yml"
-      - ".github/workflows/refresh-cargo-lock.yml
+      - ".github/workflows/windows-desktop-build.yml"
+      - ".github/workflows/refresh-cargo-lock.yml"
   pull_request:
     branches: [main]
     paths:
@@ -23,8 +23,8 @@ on:
       - "index.html"
       - "vite.config.*"
       - "tsconfig*.json"
-      - .github/workflows/windows-desktop-build.yml"
-      - ".github/workflows/refresh-cargo-lock.yml
+      - ".github/workflows/windows-desktop-build.yml"
+      - ".github/workflows/refresh-cargo-lock.yml"
   workflow_dispatch:
 
 permissions:
