@@ -965,12 +965,19 @@ mod tests {
         assert_eq!(header.archive_salt, [0x42; SALT_LENGTH]);
         assert_eq!(header.encrypted_bytes, 1);
 
-        bytes[13] = 2;
-        fs::write(&path, &bytes).unwrap();
-        assert!(matches!(
-            read_header(&mut File::open(&path).unwrap()),
-            Err(BackupError::UnsupportedVersion)
-        ));
+        for identifier_offset in 0..4 {
+            let mut unsupported = bytes.clone();
+            unsupported[12 + identifier_offset] = if unsupported[12 + identifier_offset] == 0 {
+                1
+            } else {
+                0
+            };
+            fs::write(&path, &unsupported).unwrap();
+            assert!(matches!(
+                read_header(&mut File::open(&path).unwrap()),
+                Err(BackupError::UnsupportedVersion)
+            ), "V2 identifier byte at offset {identifier_offset} must be rejected");
+        }
         let _ = fs::remove_dir_all(directory);
     }
 
