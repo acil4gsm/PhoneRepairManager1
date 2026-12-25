@@ -7,8 +7,8 @@ pub mod backup_recovery;
 mod commands;
 #[rustfmt::skip]
 mod finance;
-mod database;
 mod dashboard;
+mod database;
 mod key_manager;
 mod lifecycle;
 mod process_lock;
