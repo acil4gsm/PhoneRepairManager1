@@ -1403,3 +1403,199 @@ mod pos_finance_workflow_tests {
         });
     }
 }
+
+
+#[cfg(test)]
+mod supplier_bill_receipt_workflow_tests {
+    use super::*;
+    use crate::commands::bootstrap_super_admin;
+    use crate::database::DatabaseState;
+    use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
+    use tauri::Manager;
+
+    static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+    fn run<F>(future: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime should initialize")
+            .block_on(future);
+    }
+
+    #[test]
+    fn supplier_bill_posts_exact_receipt_provenance_and_enforces_remaining_quantity() {
+        run(async {
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .expect("isolated in-memory database should open");
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let database = DatabaseState::from_test_pool(pool);
+            let app = tauri::test::mock_app();
+            assert!(app.manage(AppStartupState::ready(database)));
+            let startup = app.state::<AppStartupState>();
+            let admin = bootstrap_super_admin(
+                startup.clone(),
+                "supplier-bill-test-admin".to_owned(),
+                "Supplier Bill Test Admin".to_owned(),
+                "test-only-password-with-sufficient-length".to_owned(),
+                None,
+            ).await.expect("test administrator should be created");
+
+            let supplier_id = "00000000-0000-4000-8000-000000000a01";
+            let item_id = "00000000-0000-4000-8000-000000000a02";
+            let order_id = "00000000-0000-4000-8000-000000000a03";
+            let order_line_id = "00000000-0000-4000-8000-000000000a04";
+            let receipt_id = "00000000-0000-4000-8000-000000000a05";
+            let receipt_line_id = "00000000-0000-4000-8000-000000000a06";
+
+            {
+                let database = startup.database().expect("test database should be ready");
+                let mut operation = database.acquire_operation().await.unwrap();
+                sqlx::query("INSERT INTO suppliers(id,supplier_code,name) VALUES(?,?,?)")
+                    .bind(supplier_id).bind("SUP-BILL-CMD").bind("Supplier Bill Command Test")
+                    .execute(operation.connection()).await.unwrap();
+                sqlx::query("INSERT INTO inventory_items(id,sku,name,category,cost_minor,sale_price_minor) VALUES(?,?,?,?,?,?)")
+                    .bind(item_id).bind("BILL-CMD-ITEM").bind("Bill Command Item")
+                    .bind("spares").bind(500_i64).bind(800_i64)
+                    .execute(operation.connection()).await.unwrap();
+                sqlx::query("INSERT INTO purchase_orders(id,po_number,supplier_id,created_by_user_id) VALUES(?,?,?,?)")
+                    .bind(order_id).bind("PO-BILL-CMD").bind(supplier_id).bind(&admin.user.id)
+                    .execute(operation.connection()).await.unwrap();
+                sqlx::query("INSERT INTO purchase_order_lines(id,purchase_order_id,inventory_item_id,sku_snapshot,name_snapshot,unit_cost_minor,ordered_quantity) VALUES(?,?,?,?,?,?,?)")
+                    .bind(order_line_id).bind(order_id).bind(item_id).bind("BILL-CMD-ITEM")
+                    .bind("Bill Command Item").bind(500_i64).bind(3_i64)
+                    .execute(operation.connection()).await.unwrap();
+                sqlx::query("UPDATE purchase_orders SET status='ordered',ordered_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?")
+                    .bind(order_id).execute(operation.connection()).await.unwrap();
+                sqlx::query("INSERT INTO purchase_receipts(id,receipt_number,purchase_order_id,created_by_user_id) VALUES(?,?,?,?)")
+                    .bind(receipt_id).bind("RCPT-BILL-CMD").bind(order_id).bind(&admin.user.id)
+                    .execute(operation.connection()).await.unwrap();
+                sqlx::query("INSERT INTO purchase_receipt_lines(id,receipt_id,purchase_order_line_id,received_quantity,unit_cost_minor) VALUES(?,?,?,?,?)")
+                    .bind(receipt_line_id).bind(receipt_id).bind(order_line_id)
+                    .bind(3_i64).bind(500_i64)
+                    .execute(operation.connection()).await.unwrap();
+                sqlx::query("UPDATE purchase_receipts SET status='posted',received_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'),posted_by_user_id=? WHERE id=?")
+                    .bind(&admin.user.id).bind(receipt_id)
+                    .execute(operation.connection()).await.unwrap();
+                sqlx::query("UPDATE purchase_order_lines SET received_quantity=3 WHERE id=?")
+                    .bind(order_line_id).execute(operation.connection()).await.unwrap();
+                sqlx::query("UPDATE purchase_orders SET status='partially_received' WHERE id=?")
+                    .bind(order_id).execute(operation.connection()).await.unwrap();
+            }
+
+            let billable = list_supplier_billable_receipt_lines(
+                startup.clone(), admin.token.clone(), order_id.to_owned(),
+            ).await.expect("posted receipt lines should be billable");
+            assert_eq!(billable.len(), 1);
+            assert_eq!(billable[0].remaining_quantity, 3);
+            assert_eq!(billable[0].unit_cost_minor, 500);
+
+            let bill_id = create_supplier_bill(
+                startup.clone(), admin.token.clone(),
+                CreateSupplierBillInput {
+                    bill_number: "BILL-CMD-001".to_owned(),
+                    supplier_id: supplier_id.to_owned(),
+                    purchase_order_id: Some(order_id.to_owned()),
+                    currency_code: "DZD".to_owned(),
+                    total_minor: 1_000,
+                    due_at_utc: None,
+                    description: "Receipt-linked supplier invoice".to_owned(),
+                    lines: Some(vec![SupplierBillReceiptLineInput {
+                        purchase_receipt_line_id: receipt_line_id.to_owned(),
+                        invoiced_quantity: 2,
+                    }]),
+                },
+            ).await.expect("valid receipt-linked supplier bill should post");
+
+            let database = startup.database().expect("test database should be ready");
+            let mut operation = database.acquire_operation().await.unwrap();
+            let line = sqlx::query(
+                "SELECT purchase_order_line_id,purchase_receipt_line_id,inventory_item_id,
+                        invoiced_quantity,unit_cost_minor,amount_minor,base_amount_minor
+                 FROM supplier_bill_lines WHERE bill_id=?"
+            ).bind(&bill_id).fetch_one(operation.connection()).await.unwrap();
+            assert_eq!(line.try_get::<String, _>("purchase_order_line_id").unwrap(), order_line_id);
+            assert_eq!(line.try_get::<String, _>("purchase_receipt_line_id").unwrap(), receipt_line_id);
+            assert_eq!(line.try_get::<String, _>("inventory_item_id").unwrap(), item_id);
+            assert_eq!(line.try_get::<i64, _>("invoiced_quantity").unwrap(), 2);
+            assert_eq!(line.try_get::<i64, _>("unit_cost_minor").unwrap(), 500);
+            assert_eq!(line.try_get::<i64, _>("amount_minor").unwrap(), 1_000);
+            assert_eq!(line.try_get::<i64, _>("base_amount_minor").unwrap(), 1_000);
+
+            let journal_totals = sqlx::query(
+                "SELECT SUM(jl.debit_minor) AS debit,SUM(jl.credit_minor) AS credit
+                 FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id
+                 WHERE je.source_type='supplier_bill' AND je.source_id=?"
+            ).bind(&bill_id).fetch_one(operation.connection()).await.unwrap();
+            assert_eq!(journal_totals.try_get::<i64, _>("debit").unwrap(), 1_000);
+            assert_eq!(journal_totals.try_get::<i64, _>("credit").unwrap(), 1_000);
+            drop(operation);
+
+            let remaining = list_supplier_billable_receipt_lines(
+                startup.clone(), admin.token.clone(), order_id.to_owned(),
+            ).await.expect("remaining receipt quantity should load");
+            assert_eq!(remaining[0].invoiced_quantity, 2);
+            assert_eq!(remaining[0].remaining_quantity, 1);
+
+            let second_bill = create_supplier_bill(
+                startup.clone(), admin.token.clone(),
+                CreateSupplierBillInput {
+                    bill_number: "BILL-CMD-002".to_owned(),
+                    supplier_id: supplier_id.to_owned(),
+                    purchase_order_id: Some(order_id.to_owned()),
+                    currency_code: "DZD".to_owned(),
+                    total_minor: 500,
+                    due_at_utc: None,
+                    description: "Final receipt quantity".to_owned(),
+                    lines: Some(vec![SupplierBillReceiptLineInput {
+                        purchase_receipt_line_id: receipt_line_id.to_owned(),
+                        invoiced_quantity: 1,
+                    }]),
+                },
+            ).await.expect("remaining received quantity should be billable");
+            assert_ne!(bill_id, second_bill);
+
+            let excessive = create_supplier_bill(
+                startup.clone(), admin.token.clone(),
+                CreateSupplierBillInput {
+                    bill_number: "BILL-CMD-003".to_owned(),
+                    supplier_id: supplier_id.to_owned(),
+                    purchase_order_id: Some(order_id.to_owned()),
+                    currency_code: "DZD".to_owned(),
+                    total_minor: 500,
+                    due_at_utc: None,
+                    description: "Excess quantity must fail".to_owned(),
+                    lines: Some(vec![SupplierBillReceiptLineInput {
+                        purchase_receipt_line_id: receipt_line_id.to_owned(),
+                        invoiced_quantity: 1,
+                    }]),
+                },
+            ).await;
+            assert!(excessive.is_err(), "invoicing beyond the posted receipt quantity must fail");
+
+            let mismatched_total = create_supplier_bill(
+                startup, admin.token,
+                CreateSupplierBillInput {
+                    bill_number: "BILL-CMD-004".to_owned(),
+                    supplier_id: supplier_id.to_owned(),
+                    purchase_order_id: Some(order_id.to_owned()),
+                    currency_code: "DZD".to_owned(),
+                    total_minor: 501,
+                    due_at_utc: None,
+                    description: "Header and lines must balance".to_owned(),
+                    lines: Some(vec![SupplierBillReceiptLineInput {
+                        purchase_receipt_line_id: receipt_line_id.to_owned(),
+                        invoiced_quantity: 1,
+                    }]),
+                },
+            ).await;
+            assert!(mismatched_total.is_err(), "bill header total must equal receipt line totals");
+        });
+    }
+}
