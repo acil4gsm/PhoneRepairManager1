@@ -18,6 +18,7 @@ interface SidebarProps {
   collapsed: boolean
   sidebarOpen: boolean
   theme: ThemeConfig
+  canReadAudit: boolean
   onNavigate: (page: PageId) => void
   onClose: () => void
   onToggleCollapse: () => void
