@@ -28,6 +28,8 @@ test('receipt-linked invoice quantities and totals are accessible and guarded', 
   assert.match(ui, /calculateSupplierBillReceiptLineTotal/)
   assert.match(ui, /calculateSupplierBillReceiptSelection/)
   assert.match(ui, /readOnly=\{Boolean\(billPurchaseOrderId\)\}/)
+  assert.match(ui, /formatMinorUnits\(billReceiptTotal\)/)
+  assert.doesNotMatch(ui, /purchaseOrderLimitNote/)
   assert.match(ui, /lines: billPurchaseOrderId \? selectedLines : null/)
   assert.match(ui, /billReceiptLinesLoading \|\|/)
   assert.match(formLogic, /Number\.isSafeInteger\(totalMinor\)/)
