@@ -1,9 +1,10 @@
 use getrandom::fill;
-use keyring::Entry;
+use keyring_core::{Entry, Error as KeyringError};
 use std::{
     fs::{File, OpenOptions},
     io,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -16,6 +17,8 @@ const AUTO_BACKUP_USERNAME: &str = "derived-master-key-v1";
 const AUTO_BACKUP_PAYLOAD_LENGTH: usize = 4 + 16 + KEY_LENGTH;
 
 const LOCK_FILE_NAME: &str = ".phone-repair-manager-key.lock";
+
+static WINDOWS_CREDENTIAL_STORE: OnceLock<bool> = OnceLock::new();
 
 pub(crate) type AutomaticBackupMaster = ([u8; 16], Zeroizing<[u8; KEY_LENGTH]>);
 
@@ -75,15 +78,38 @@ trait SecretStore: Send + Sync {
     fn set_secret(&self, secret: &[u8]) -> Result<(), KeyManagerError>;
 }
 
-/// Production implementation backed by the operating system credential store.
+/// Initialize only the supported Windows Credential Manager backend.
+fn initialize_windows_credential_store() -> Result<(), KeyManagerError> {
+    let initialized = WINDOWS_CREDENTIAL_STORE.get_or_init(|| {
+        match windows_native_keyring_store::Store::new() {
+            Ok(store) => {
+                keyring_core::set_default_store(store);
+                true
+            }
+            Err(_) => false,
+        }
+    });
+
+    if *initialized {
+        Ok(())
+    } else {
+        Err(KeyManagerError::KeyringUnavailable)
+    }
+}
+
+fn create_keyring_entry(service: &str, username: &str) -> Result<Entry, KeyManagerError> {
+    initialize_windows_credential_store()?;
+    Entry::new(service, username).map_err(|_| KeyManagerError::KeyringUnavailable)
+}
+
+/// Production implementation backed by the Windows Credential Manager.
 struct KeyringStore {
     entry: Entry,
 }
 
 impl KeyringStore {
     fn new() -> Result<Self, KeyManagerError> {
-        let entry = Entry::new(KEYRING_SERVICE, KEYRING_USERNAME)
-            .map_err(|_| KeyManagerError::KeyringUnavailable)?;
+        let entry = create_keyring_entry(KEYRING_SERVICE, KEYRING_USERNAME)?;
 
         Ok(Self { entry })
     }
@@ -93,7 +119,7 @@ impl SecretStore for KeyringStore {
     fn get_secret(&self) -> Result<Option<Zeroizing<Vec<u8>>>, KeyManagerError> {
         match self.entry.get_secret() {
             Ok(secret) => Ok(Some(Zeroizing::new(secret))),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(KeyringError::NoEntry) => Ok(None),
             Err(_) => Err(KeyManagerError::KeyringUnavailable),
         }
     }
@@ -230,8 +256,7 @@ pub(crate) fn store_automatic_backup_master(
     master_key: &[u8; KEY_LENGTH],
 ) -> Result<(), KeyManagerError> {
     let _lock = acquire_key_lock(database_path)?;
-    let entry = Entry::new(AUTO_BACKUP_SERVICE, AUTO_BACKUP_USERNAME)
-        .map_err(|_| KeyManagerError::KeyringUnavailable)?;
+    let entry = create_keyring_entry(AUTO_BACKUP_SERVICE, AUTO_BACKUP_USERNAME)?;
     let payload = encode_automatic_backup_payload(salt, master_key);
     entry
         .set_secret(&payload)
@@ -247,7 +272,7 @@ pub(crate) fn load_automatic_backup_master(
         .map_err(|_| KeyManagerError::KeyringUnavailable)?;
     let secret = match entry.get_secret() {
         Ok(secret) => Zeroizing::new(secret),
-        Err(keyring::Error::NoEntry) => return Ok(None),
+        Err(KeyringError::NoEntry) => return Ok(None),
         Err(_) => return Err(KeyManagerError::KeyringUnavailable),
     };
     decode_automatic_backup_payload(&secret).map(Some)
