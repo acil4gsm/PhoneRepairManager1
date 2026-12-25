@@ -70,7 +70,7 @@ export default function Sidebar({
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-6">
-        {[...new Set(navigation.map(item => item.group))].map(group => (
+        {[...new Set(visibleNavigation.map(item => item.group))].map(group => (
           <div key={group} className="mb-6">
             {!collapsed && (
               <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[1.5px] text-slate-500">
