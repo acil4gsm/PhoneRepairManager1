@@ -114,6 +114,7 @@ test('calculates each displayed line total safely', () => {
   assert.equal(calculateSupplierBillReceiptLineTotal(receiptLines[0], '5'), null)
   assert.equal(calculateSupplierBillReceiptLineTotal(receiptLines[0], '1.5'), null)
   assert.equal(calculateSupplierBillReceiptLineTotal({ ...receiptLines[0], remaining_quantity: Number.NaN }, '1'), null)
+  assert.equal(calculateSupplierBillReceiptLineTotal({ ...receiptLines[0], invoiced_quantity: 4 }, '1'), null)
   assert.equal(
     calculateSupplierBillReceiptLineTotal(
       { ...receiptLines[0], unit_cost_minor: Number.MAX_SAFE_INTEGER },
