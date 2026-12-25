@@ -1,6 +1,6 @@
 # Supplier invoice line matching and supplier credit-note design
 
-Status: approved engineering design; schema foundation migration `20261225000100_supplier_credit_notes.sql` has been added (schema version 14). Runtime commands, posting logic, UI, and integration acceptance are not yet implemented. This document does not claim that line-level three-way matching or supplier credit notes are operational.
+Status: approved design with an initial runtime implementation on the isolated feature branch. Schema version 18 adds the supplier-credit asset account. The new runtime supports listing eligible matched bill lines, creating a draft supplier credit note, posting it, cancelling a draft, atomic AP/supplier-credit/inventory journal posting, audit events, and localized finance UI. This implementation remains subject to Rust/Windows CI and dedicated disposable-database integration acceptance; do not treat Phase 12 as closed yet.
 
 ## Existing behavior and verified limits
 
@@ -81,3 +81,16 @@ The additive migration:
 - Advances schema version to 14 without rewriting any historical migration.
 
 Important: this migration is only the data-model foundation. Existing application commands do not yet populate these fields or create/post supplier credit notes. Do not expose this as a completed user workflow until command-level transactional posting, AP/payment allocation treatment, UI, and integration tests are delivered and CI passes.
+
+
+## Runtime implementation notes (feature branch)
+
+- Supplier credit-note lines must reference exact `supplier_bill_lines.id` rows with recorded item, quantity, unit cost, and base amount provenance. Legacy aggregate bills without line provenance are intentionally excluded from the new picker.
+- Draft creation snapshots the source item and receipt relationship, derives the credit amount from the original bill-line values, and does not accept client-supplied money or item cost.
+- Posting revalidates source ownership, currency/FX snapshot, cumulative credited quantities and amounts, and source bill status in the database. It also verifies available on-hand stock before inserting append-only stock return movements.
+- Posting is one transaction: debit AP up to the unpaid balance; debit supplier-credit asset account 1300 for any amount already paid; credit inventory; post a balanced journal; update bill settlement status; and write audit history.
+- Existing supplier payment allocations are never rewritten. New supplier payments, payable balances, finance summaries, reports, and daily closing calculations subtract posted supplier credits.
+- Drafts can be cancelled; posted notes, journal entries, and inventory movements remain immutable.
+- Supplier credit held on account 1300 is recorded as an asset; automated application of that balance against future supplier bills or cash refunds is not part of this first lifecycle.
+- The existing supplier-return workflow still lacks exact receipt-line provenance. That remains a separate three-way-matching acceptance gap; the credit-note workflow is not a substitute for fixing old or unmatched supplier returns.
+- CI currently provides compilation, static checks, and contract-level UI tests. A dedicated Rust integration suite must still prove partial/full payment cases, concurrent draft posting, rollback on stock/journal failure, and credit-note lifecycle against disposable encrypted SQLite before this feature can be called fully accepted.
