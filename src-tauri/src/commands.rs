@@ -3543,6 +3543,19 @@ mod repair_part_consumption_tests {
                 .expect("identical retry should return the original movement");
             assert_eq!(retry.id, first.id);
 
+            let usage = list_repair_part_usage(
+                startup.clone(),
+                session.token.clone(),
+                in_repair.id.clone(),
+            )
+            .await
+            .expect("repair part usage history should be readable");
+            assert_eq!(usage.len(), 1);
+            assert_eq!(usage[0].inventory_item_id, item.id);
+            assert_eq!(usage[0].sku, "PART-001");
+            assert_eq!(usage[0].name, "Test screen");
+            assert_eq!(usage[0].quantity, 2);
+
             let conflicting_retry = consume_repair_part(
                 startup.clone(),
                 session.token.clone(),
