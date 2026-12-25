@@ -1402,27 +1402,16 @@ pub async fn consume_repair_part(
         .database()
         .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
-    let session = auth_service::require_permission(
-        operation.connection(),
-        &token,
-        "repairs.manage",
-    )
-    .await
-    .map_err(AppError::from_auth)?;
-    auth_service::require_permission(
-        operation.connection(),
-        &token,
-        "inventory.read",
-    )
-    .await
-    .map_err(AppError::from_auth)?;
-    auth_service::require_permission(
-        operation.connection(),
-        &token,
-        "inventory.manage",
-    )
-    .await
-    .map_err(AppError::from_auth)?;
+    let session =
+        auth_service::require_permission(operation.connection(), &token, "repairs.manage")
+            .await
+            .map_err(AppError::from_auth)?;
+    auth_service::require_permission(operation.connection(), &token, "inventory.read")
+        .await
+        .map_err(AppError::from_auth)?;
+    auth_service::require_permission(operation.connection(), &token, "inventory.manage")
+        .await
+        .map_err(AppError::from_auth)?;
 
     let mut tx = operation.connection().begin().await?;
     let note = format!("repair_order_id={}", input.repair_order_id);
@@ -3345,7 +3334,6 @@ pub async fn set_employee_roles(
     Ok(())
 }
 
-
 #[cfg(test)]
 mod repair_part_consumption_tests {
     use super::*;
@@ -3489,23 +3477,15 @@ mod repair_part_consumption_tests {
                 inventory_item_id: item.id.clone(),
                 quantity: 2,
             };
-            let first = consume_repair_part(
-                startup.clone(),
-                session.token.clone(),
-                input.clone(),
-            )
-            .await
-            .expect("part usage should be posted");
+            let first = consume_repair_part(startup.clone(), session.token.clone(), input.clone())
+                .await
+                .expect("part usage should be posted");
             assert_eq!(first.quantity_delta, -2);
             assert_eq!(first.movement_type, "repair_use");
 
-            let retry = consume_repair_part(
-                startup.clone(),
-                session.token.clone(),
-                input.clone(),
-            )
-            .await
-            .expect("identical retry should return the original movement");
+            let retry = consume_repair_part(startup.clone(), session.token.clone(), input.clone())
+                .await
+                .expect("identical retry should return the original movement");
             assert_eq!(retry.id, first.id);
 
             let conflicting_retry = consume_repair_part(
@@ -3547,15 +3527,9 @@ mod repair_part_consumption_tests {
             .expect("inventory should remain readable");
             assert_eq!(remaining[0].quantity_on_hand, 3);
 
-            let movements = list_inventory_movements(
-                startup,
-                session.token,
-                item.id,
-                50,
-                0,
-            )
-            .await
-            .expect("inventory movement history should be readable");
+            let movements = list_inventory_movements(startup, session.token, item.id, 50, 0)
+                .await
+                .expect("inventory movement history should be readable");
             assert_eq!(movements.len(), 2);
         });
     }
