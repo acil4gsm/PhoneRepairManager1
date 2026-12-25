@@ -118,26 +118,32 @@ export default function Dashboard({
 
   useEffect(() => {
     let active = true
-    if (!authToken || !isTauri()) {
-      setSummary(null)
-      return () => { active = false }
+    const timer = window.setTimeout(() => {
+      if (!authToken || !isTauri()) {
+        setSummary(null)
+        setLoading(false)
+        return
+      }
+      setLoading(true)
+      setError('')
+      void invoke<DashboardSummary>('get_dashboard_summary', {
+        token: authToken,
+        includeRepairs,
+        includeCustomers,
+        includeInventory,
+        includeFinance,
+      }).then(result => {
+        if (active) setSummary(result)
+      }).catch(() => {
+        if (active) setError(t('dashboard.loadFailed'))
+      }).finally(() => {
+        if (active) setLoading(false)
+      })
+    }, 0)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
     }
-    setLoading(true)
-    setError('')
-    void invoke<DashboardSummary>('get_dashboard_summary', {
-      token: authToken,
-      includeRepairs,
-      includeCustomers,
-      includeInventory,
-      includeFinance,
-    }).then(result => {
-      if (active) setSummary(result)
-    }).catch(() => {
-      if (active) setError(t('dashboard.loadFailed'))
-    }).finally(() => {
-      if (active) setLoading(false)
-    })
-    return () => { active = false }
   }, [authToken, includeRepairs, includeCustomers, includeInventory, includeFinance, t])
 
   const filteredRepairs = useMemo(() => {
