@@ -17,6 +17,9 @@ use sqlx::{
 };
 use zeroize::Zeroizing;
 
+// Serialize restore staging, including startup recovery when no database maintenance lock exists.
+static STAGE_RESTORE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 const MAGIC: &[u8; 8] = b"PRMBAK01";
 const MAGIC_V2: &[u8; 8] = b"PRMBAK02";
 const FORMAT_VERSION: u32 = 1;
@@ -213,6 +216,9 @@ fn finalize_pending_restore(marker_path: &Path, rollback_path: &Path) -> Result<
 
 /// Stage a fully verified database and its key for an atomic next-startup replacement.
 pub(crate) async fn stage_restore(
+    // Without this process-wide guard, concurrent startup-recovery requests can race:
+    // a losing request's error cleanup could delete the winning request's staged file/key.
+    let _restore_guard = STAGE_RESTORE_LOCK.lock().await;
     archive_path: &Path,
     database_path: &Path,
     recovery_password: &str,
