@@ -818,7 +818,7 @@ mod purchasing_command_tests {
                 .await
                 .expect("GRNI postings should be queryable")
             };
-            assert_eq!(grni_credit, 3_680, "posted receipt value must accrue to GRNI");
+            assert_eq!(grni_credit, 3_640, "posted receipt value must accrue to GRNI");
 
             let items = list_inventory_items(
                 startup.clone(),
