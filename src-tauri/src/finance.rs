@@ -449,6 +449,18 @@ pub struct SupplierBillReceiptLineInput {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+struct PreparedSupplierBillLine {
+    receipt_line_id: String,
+    purchase_order_line_id: String,
+    quantity: i64,
+    inventory_item_id: String,
+    sku_snapshot: String,
+    name_snapshot: String,
+    unit_cost_minor: i64,
+    amount_minor: i64,
+    base_amount_minor: i64,
+}
+
 pub struct CreateSupplierBillInput {
     pub bill_number: String,
     pub supplier_id: String,
@@ -558,7 +570,7 @@ pub async fn create_supplier_bill(
         return Err(AppError::invalid_input());
     }
 
-    let mut prepared_lines: Vec<(String, String, i64, String, String, String, i64, i64, i64)> = Vec::new();
+    let mut prepared_lines: Vec<PreparedSupplierBillLine> = Vec::new();
     if let Some(purchase_order_id) = input.purchase_order_id.as_deref() {
         let Some(lines) = input.lines.as_ref() else {
             tx.rollback().await?;
@@ -633,17 +645,17 @@ pub async fn create_supplier_bill(
             line_base_total = line_base_total.checked_add(base_amount)
                 .ok_or_else(AppError::invalid_input)?;
             line_base_values.push(base_amount);
-            prepared_lines.push((
-                line.purchase_receipt_line_id.clone(),
-                source.try_get("purchase_order_line_id")?,
-                line.invoiced_quantity,
-                source.try_get("inventory_item_id")?,
-                source.try_get("sku_snapshot")?,
-                source.try_get("name_snapshot")?,
-                unit_cost,
-                amount,
-                0,
-            ));
+            prepared_lines.push(PreparedSupplierBillLine {
+                receipt_line_id: line.purchase_receipt_line_id.clone(),
+                purchase_order_line_id: source.try_get("purchase_order_line_id")?,
+                quantity: line.invoiced_quantity,
+                inventory_item_id: source.try_get("inventory_item_id")?,
+                sku_snapshot: source.try_get("sku_snapshot")?,
+                name_snapshot: source.try_get("name_snapshot")?,
+                unit_cost_minor: unit_cost,
+                amount_minor: amount,
+                base_amount_minor: 0,
+            });
         }
         if line_total != input.total_minor || line_base_total > base_total {
             tx.rollback().await?;
@@ -658,7 +670,7 @@ pub async fn create_supplier_bill(
             return Err(AppError::invalid_input());
         }
         for (index, line) in prepared_lines.iter_mut().enumerate() {
-            line.8 = line_base_values[index];
+            line.base_amount_minor = line_base_values[index];
         }
     } else if input.lines.as_ref().is_some_and(|lines| !lines.is_empty()) {
         tx.rollback().await?;
@@ -684,17 +696,17 @@ pub async fn create_supplier_bill(
          .bind(input.total_minor).execute(&mut *tx).await?;
     } else {
         for line in &prepared_lines {
-            let base_amount = line.8;
-            let description = format!("{} · {}", line.4, line.5);
+            let description = format!("{} · {}", line.sku_snapshot, line.name_snapshot);
             sqlx::query(
                 "INSERT INTO supplier_bill_lines
                  (id,bill_id,description,amount_minor,purchase_order_line_id,
                   purchase_receipt_line_id,inventory_item_id,invoiced_quantity,
                   unit_cost_minor,base_amount_minor)
                  VALUES(?,?,?,?,?,?,?,?,?,?)"
-            ).bind(new_id()?).bind(&bill_id).bind(description).bind(line.7)
-             .bind(&line.1).bind(&line.0).bind(&line.3).bind(line.2)
-             .bind(line.6).bind(base_amount).execute(&mut *tx).await?;
+            ).bind(new_id()?).bind(&bill_id).bind(description).bind(line.amount_minor)
+             .bind(&line.purchase_order_line_id).bind(&line.receipt_line_id)
+             .bind(&line.inventory_item_id).bind(line.quantity)
+             .bind(line.unit_cost_minor).bind(line.base_amount_minor).execute(&mut *tx).await?;
         }
     }
 
