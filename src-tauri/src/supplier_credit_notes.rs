@@ -406,6 +406,55 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_post_requests_create_exactly_one_journal_and_stock_return() {
+        run(async {
+            let app=test_app().await;let startup=app.state::<AppStartupState>();
+            let admin=bootstrap_super_admin(startup.clone(),"credit-race-admin".into(),"Credit Race Admin".into(),"test-only-password-long-enough".into(),Some("credit-note-race".into())).await.unwrap();
+            let (bill,_items,lines)=seed_bill(startup.clone(),&admin.user.id,"71",None).await;
+            let draft=create_supplier_credit_note(startup.clone(),admin.token.clone(),CreateSupplierCreditNoteInput{
+                credit_note_number:"CN-RACE-71".into(),supplier_bill_id:bill,reason:"Concurrent posting".into(),
+                lines:vec![SupplierCreditNoteLineInput{supplier_bill_line_id:lines[0].clone(),credited_quantity:2}],
+            }).await.unwrap();
+            let first=startup.clone();let second=startup.clone();let token1=admin.token.clone();let token2=admin.token.clone();
+            let id1=draft.id.clone();let id2=draft.id.clone();let version=draft.version;
+            let (a,b)=tokio::join!(
+                post_supplier_credit_note(first,token1,id1,version),
+                post_supplier_credit_note(second,token2,id2,version)
+            );
+            assert_ne!(a.is_ok(),b.is_ok(),"exactly one concurrent post may succeed");
+            let pool=startup.database().unwrap().test_pool();
+            let journals:i64=sqlx::query_scalar("SELECT COUNT(*) FROM journal_entries WHERE source_type='supplier_credit_note' AND source_id=? AND status='posted'").bind(&draft.id).fetch_one(pool).await.unwrap();
+            let movements:i64=sqlx::query_scalar("SELECT COUNT(*) FROM inventory_movements WHERE reference_type='supplier_credit_note_line'").fetch_one(pool).await.unwrap();
+            assert_eq!((journals,movements),(1,1));
+            if let Some(db)=startup.database(){db.shutdown().await;}
+        });
+    }
+
+    #[test]
+    fn stock_failure_on_later_line_rolls_back_earlier_movement_and_journal() {
+        run(async {
+            let app=test_app().await;let startup=app.state::<AppStartupState>();
+            let admin=bootstrap_super_admin(startup.clone(),"credit-rollback-admin".into(),"Credit Rollback Admin".into(),"test-only-password-long-enough".into(),Some("credit-note-rollback".into())).await.unwrap();
+            let (bill,items,lines)=seed_bill(startup.clone(),&admin.user.id,"81",None).await;
+            let draft=create_supplier_credit_note(startup.clone(),admin.token.clone(),CreateSupplierCreditNoteInput{
+                credit_note_number:"CN-ROLLBACK-81".into(),supplier_bill_id:bill,reason:"Force stock rollback".into(),
+                lines:lines.iter().map(|id|SupplierCreditNoteLineInput{supplier_bill_line_id:id.clone(),credited_quantity:2}).collect(),
+            }).await.unwrap();
+            let pool=startup.database().unwrap().test_pool();
+            sqlx::query("UPDATE inventory_items SET quantity_on_hand=1 WHERE id=?").bind(&items[1]).execute(pool).await.unwrap();
+            assert!(post_supplier_credit_note(startup.clone(),admin.token.clone(),draft.id.clone(),draft.version).await.is_err());
+            let first_stock:i64=sqlx::query_scalar("SELECT quantity_on_hand FROM inventory_items WHERE id=?").bind(&items[0]).fetch_one(pool).await.unwrap();
+            let second_stock:i64=sqlx::query_scalar("SELECT quantity_on_hand FROM inventory_items WHERE id=?").bind(&items[1]).fetch_one(pool).await.unwrap();
+            let movements:i64=sqlx::query_scalar("SELECT COUNT(*) FROM inventory_movements WHERE reference_type='supplier_credit_note_line'").fetch_one(pool).await.unwrap();
+            let journals:i64=sqlx::query_scalar("SELECT COUNT(*) FROM journal_entries WHERE source_type='supplier_credit_note' AND source_id=?").bind(&draft.id).fetch_one(pool).await.unwrap();
+            let status:String=sqlx::query_scalar("SELECT status FROM supplier_credit_notes WHERE id=?").bind(&draft.id).fetch_one(pool).await.unwrap();
+            assert_eq!((first_stock,second_stock,movements,journals),(10,1,0,0));
+            assert_eq!(status,"draft");
+            if let Some(db)=startup.database(){db.shutdown().await;}
+        });
+    }
+
+    #[test]
     fn cancelled_draft_has_no_posting_effect_and_cannot_be_posted() {
         run(async {
             let app=test_app().await;let startup=app.state::<AppStartupState>();
