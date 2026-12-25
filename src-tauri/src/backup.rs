@@ -262,11 +262,7 @@ pub(crate) async fn apply_pending_restore(database_path: &Path) -> Result<(), Ba
 
     // If the original DB was moved aside but the staged replacement disappeared,
     // restore the original before attempting to use the replacement key.
-    if recover_original_database_if_stage_missing(
-        database_path,
-        &staged_path,
-        &rollback_path,
-    )? {
+    if recover_original_database_if_stage_missing(database_path, &staged_path, &rollback_path)? {
         fs::remove_file(&marker_path)?;
         let _ = entry.delete_credential();
         return Ok(());
