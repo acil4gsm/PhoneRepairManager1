@@ -39,7 +39,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $lock = Get-Content -LiteralPath 'src-tauri/Cargo.lock' -Raw
-          foreach ($crate in @('zbus', 'zbus_names', 'zvariant', 'zvariant_derive', 'zbus-secret-service-keyring-store')) {
+          foreach ($crate in @('keyring', 'zbus', 'zbus_names', 'zvariant', 'zvariant_derive', 'zbus-secret-service-keyring-store')) {
             if ($lock -match "(?m)^name = `"$crate`"$") {
               throw "Unexpected Unix-only credential backend dependency remains in Cargo.lock: $crate"
             }
