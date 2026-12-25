@@ -864,11 +864,24 @@ mod purchasing_command_tests {
             post_supplier_return(
                 startup.clone(),
                 session.token.clone(),
-                return_draft.id,
+                return_draft.id.clone(),
                 return_draft.version,
             )
             .await
             .expect("supplier return should post");
+
+            let duplicate_return_post = post_supplier_return(
+                startup.clone(),
+                session.token.clone(),
+                return_draft.id.clone(),
+                return_draft.version,
+            )
+            .await
+            .expect_err("a posted supplier return must not be posted twice");
+            assert_eq!(
+                duplicate_return_post.code,
+                crate::app_error::AppErrorCode::InvalidInput
+            );
 
             let remaining_grni: i64 = {
                 let database = startup.database().expect("test database should be ready");
