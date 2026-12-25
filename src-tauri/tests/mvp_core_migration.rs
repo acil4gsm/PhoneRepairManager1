@@ -84,7 +84,7 @@ fn core_mvp_tables_are_created_by_additive_migrations() {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(schema_version, 19);
+        assert_eq!(schema_version, 22);
         let supplier_credit_account: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM financial_accounts WHERE code='1300' AND account_type='asset' AND normal_side='debit' AND is_active=1",
         ).fetch_one(&pool).await.unwrap();
@@ -627,6 +627,61 @@ fn supplier_return_documents_are_immutable_and_cannot_overdraw_stock() {
             .execute(&pool)
             .await
             .unwrap();
+
+        // A supplier return must reference a real posted receipt and its exact order line.
+        sqlx::query(
+            "INSERT INTO purchase_orders (id, po_number, supplier_id, status) VALUES (?, ?, ?, 'draft')",
+        )
+        .bind("00000000-0000-4000-8000-000000000707")
+        .bind("PO-RET-1")
+        .bind("00000000-0000-4000-8000-000000000701")
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO purchase_order_lines (id, purchase_order_id, inventory_item_id, sku_snapshot, name_snapshot, unit_cost_minor, ordered_quantity) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind("00000000-0000-4000-8000-000000000708")
+        .bind("00000000-0000-4000-8000-000000000707")
+        .bind("00000000-0000-4000-8000-000000000702")
+        .bind("RET-ITEM")
+        .bind("Return Test Item")
+        .bind(100_i64)
+        .bind(3_i64)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE purchase_orders SET status = 'ordered' WHERE id = ?")
+            .bind("00000000-0000-4000-8000-000000000707")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO purchase_receipts (id, receipt_number, purchase_order_id) VALUES (?, ?, ?)",
+        )
+        .bind("00000000-0000-4000-8000-000000000709")
+        .bind("GRN-RET-1")
+        .bind("00000000-0000-4000-8000-000000000707")
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO purchase_receipt_lines (id, receipt_id, purchase_order_line_id, received_quantity, unit_cost_minor) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind("00000000-0000-4000-8000-00000000070a")
+        .bind("00000000-0000-4000-8000-000000000709")
+        .bind("00000000-0000-4000-8000-000000000708")
+        .bind(3_i64)
+        .bind(100_i64)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE purchase_receipts SET status = 'posted' WHERE id = ?")
+            .bind("00000000-0000-4000-8000-000000000709")
+            .execute(&pool)
+            .await
+            .unwrap();
+
         sqlx::query(
             "INSERT INTO supplier_returns (id, return_number, supplier_id) VALUES (?, ?, ?)",
         )
@@ -636,10 +691,12 @@ fn supplier_return_documents_are_immutable_and_cannot_overdraw_stock() {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query("INSERT INTO supplier_return_lines (id, supplier_return_id, inventory_item_id, sku_snapshot, name_snapshot, returned_quantity, unit_cost_minor) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO supplier_return_lines (id, supplier_return_id, inventory_item_id, purchase_order_line_id, purchase_receipt_line_id, sku_snapshot, name_snapshot, returned_quantity, unit_cost_minor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind("00000000-0000-4000-8000-000000000705")
             .bind("00000000-0000-4000-8000-000000000704")
             .bind("00000000-0000-4000-8000-000000000702")
+            .bind("00000000-0000-4000-8000-000000000708")
+            .bind("00000000-0000-4000-8000-00000000070a")
             .bind("RET-ITEM")
             .bind("Return Test Item")
             .bind(2_i64)
