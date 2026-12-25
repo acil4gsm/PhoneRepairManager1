@@ -79,7 +79,7 @@ export default function Sidebar({
             )}
 
             <nav className="space-y-1">
-              {navigation.filter(item => item.group === group).map(item => {
+              {visibleNavigation.filter(item => item.group === group).map(item => {
                 const Icon = item.icon
                 const active = activePage === item.name
 
