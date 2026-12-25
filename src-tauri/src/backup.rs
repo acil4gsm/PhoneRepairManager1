@@ -194,8 +194,16 @@ pub(crate) async fn stage_restore(
     recovery_password: &str,
 ) -> Result<RestoreStagingReport, BackupError> {
     let (marker_path, staged_path, rollback_path) = pending_restore_paths(database_path)?;
-    if marker_path.exists() || staged_path.exists() || rollback_path.exists() {
+    if marker_path.exists() || rollback_path.exists() {
         return Err(BackupError::PendingRestoreExists);
+    }
+    // Without a commit marker or rollback file, a staged file is an interrupted,
+    // uncommitted preparation artifact and can be safely discarded.
+    if staged_path.exists() {
+        fs::remove_file(&staged_path)?;
+        if let Ok(entry) = pending_restore_entry() {
+            let _ = entry.delete_credential();
+        }
     }
     let parent = database_path.parent().ok_or(BackupError::InvalidFormat)?;
     if !parent.is_dir() || archive_path == database_path {
@@ -239,17 +247,21 @@ pub(crate) async fn stage_restore(
             return Err(BackupError::InvalidFormat);
         }
 
-        // Persist the key before publishing the marker. A marker is the commit record.
+        // Persist the key before publishing the marker. Publish the marker atomically
+        // only after its complete contents have been flushed; it is the commit record.
         let entry = pending_restore_entry()?;
         entry
             .set_secret(&key[..])
             .map_err(|_| BackupError::RecoveryCacheUnavailable)?;
+        let marker_temp_path = temp_path(parent, "restore-pending");
         let mut marker = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&marker_path)?;
+            .open(&marker_temp_path)?;
         marker.write_all(b"PRMRESTORE01")?;
         marker.sync_all()?;
+        drop(marker);
+        publish_file_without_replace(&marker_temp_path, &marker_path)?;
         Ok(RestoreStagingReport {
             format_version: header.format_version,
             schema_version,
@@ -263,7 +275,7 @@ pub(crate) async fn stage_restore(
 
     if stage_result.is_err() {
         let _ = fs::remove_file(&staged_path);
-        let _ = fs::remove_file(&marker_path);
+        let _ = fs::remove_file(temp_path(parent, "restore-pending").as_path());
         if let Ok(entry) = pending_restore_entry() {
             let _ = entry.delete_credential();
         }
