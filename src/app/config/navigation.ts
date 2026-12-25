@@ -27,6 +27,7 @@ export type PageId =
   | 'Reports'
   | 'Settings'
   | 'Employees'
+  | 'Audit Log'
 
 export interface NavigationItem {
   name: PageId
