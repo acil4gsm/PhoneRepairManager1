@@ -37,5 +37,8 @@ libsqlite3-sys = { version = "=0.40.0", default-features = false, features = ["b
 sqlx-sqlite = { path = "vendor/sqlx-sqlite" }
 
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
 tauri = { version = "2.13.1", features = ["test"] }
