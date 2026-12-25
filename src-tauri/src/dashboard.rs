@@ -3,11 +3,7 @@ use sqlx::Row;
 use tauri::State;
 use zeroize::Zeroizing;
 
-use crate::{
-    app_error::AppError,
-    auth_service,
-    startup::AppStartupState,
-};
+use crate::{app_error::AppError, auth_service, startup::AppStartupState};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DashboardRecentRepair {
@@ -89,10 +85,22 @@ pub async fn get_dashboard_summary(
         .fetch_one(operation.connection())
         .await?;
         summary.repairs_total = Some(counts.try_get("total")?);
-        summary.repairs_in_progress = Some(counts.try_get::<Option<i64>, _>("in_progress")?.unwrap_or(0));
+        summary.repairs_in_progress = Some(
+            counts
+                .try_get::<Option<i64>, _>("in_progress")?
+                .unwrap_or(0),
+        );
         summary.repairs_ready = Some(counts.try_get::<Option<i64>, _>("ready")?.unwrap_or(0));
-        summary.pending_diagnoses = Some(counts.try_get::<Option<i64>, _>("pending_diagnoses")?.unwrap_or(0));
-        summary.completed_today = Some(counts.try_get::<Option<i64>, _>("completed_today")?.unwrap_or(0));
+        summary.pending_diagnoses = Some(
+            counts
+                .try_get::<Option<i64>, _>("pending_diagnoses")?
+                .unwrap_or(0),
+        );
+        summary.completed_today = Some(
+            counts
+                .try_get::<Option<i64>, _>("completed_today")?
+                .unwrap_or(0),
+        );
 
         let recent = sqlx::query(
             "SELECT r.id, r.job_number, c.full_name AS customer_name, d.brand || ' ' || d.model AS device_label, r.problem_description, r.status, COALESCE(r.final_cost_minor,r.estimated_cost_minor) AS amount_minor FROM repair_orders r JOIN customers c ON c.id=r.customer_id JOIN devices d ON d.id=r.device_id ORDER BY r.received_at_utc DESC LIMIT 8",
@@ -159,9 +167,11 @@ pub async fn get_dashboard_summary(
             .await
             .map_err(AppError::from_auth)?;
         summary.total_sales_base_minor = Some(
-            sqlx::query_scalar("SELECT COALESCE(SUM(base_total_minor),0) FROM sales WHERE status='posted'")
-                .fetch_one(operation.connection())
-                .await?,
+            sqlx::query_scalar(
+                "SELECT COALESCE(SUM(base_total_minor),0) FROM sales WHERE status='posted'",
+            )
+            .fetch_one(operation.connection())
+            .await?,
         );
         let revenue = sqlx::query(
             "SELECT strftime('%Y-%m',created_at_utc,'localtime') AS month, SUM(base_total_minor) AS revenue_base_minor FROM sales WHERE status='posted' AND date(created_at_utc,'localtime') >= date('now','localtime','start of month','-6 months') GROUP BY strftime('%Y-%m',created_at_utc,'localtime') ORDER BY month",
