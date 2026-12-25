@@ -898,6 +898,32 @@ mod purchasing_command_tests {
             .expect("inventory should remain readable after supplier return");
             assert_eq!(items[0].quantity_on_hand, 6);
 
+            let over_grni_return = create_supplier_return(
+                startup.clone(),
+                session.token.clone(),
+                CreateSupplierReturnInput {
+                    return_number: "SR-TEST-GRNI-LIMIT".to_owned(),
+                    supplier_id: supplier.id.clone(),
+                    notes: None,
+                    lines: vec![SupplierReturnLineInput {
+                        inventory_item_id: item.id.clone(),
+                        returned_quantity: 1,
+                        unit_cost_minor: 3_000,
+                    }],
+                },
+            )
+            .await
+            .expect("return draft may be recorded before posting validation");
+            let rejected_grni_return = post_supplier_return(
+                startup.clone(),
+                session.token.clone(),
+                over_grni_return.id,
+                over_grni_return.version,
+            )
+            .await
+            .expect_err("supplier return cannot exceed the supplier's unbilled GRNI balance");
+            assert_eq!(rejected_grni_return.code, crate::app_error::AppErrorCode::InvalidInput);
+
             let excessive_return = create_supplier_return(
                 startup.clone(),
                 session.token.clone(),
