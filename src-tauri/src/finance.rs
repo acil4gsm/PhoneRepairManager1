@@ -558,7 +558,7 @@ pub async fn create_supplier_bill(
         return Err(AppError::invalid_input());
     }
 
-    let mut prepared_lines: Vec<(String, String, i64, String, String, String, i64, i64)> = Vec::new();
+    let mut prepared_lines: Vec<(String, String, i64, String, String, String, i64, i64, i64)> = Vec::new();
     if let Some(purchase_order_id) = input.purchase_order_id.as_deref() {
         let Some(lines) = input.lines.as_ref() else {
             tx.rollback().await?;
@@ -642,6 +642,7 @@ pub async fn create_supplier_bill(
                 source.try_get("name_snapshot")?,
                 unit_cost,
                 amount,
+                0,
             ));
         }
         if line_total != input.total_minor || line_base_total > base_total {
@@ -655,6 +656,9 @@ pub async fn create_supplier_bill(
         if line_base_values.iter().any(|value| *value <= 0) {
             tx.rollback().await?;
             return Err(AppError::invalid_input());
+        }
+        for (index, line) in prepared_lines.iter_mut().enumerate() {
+            line.8 = line_base_values[index];
         }
     } else if input.lines.as_ref().is_some_and(|lines| !lines.is_empty()) {
         tx.rollback().await?;
@@ -679,8 +683,8 @@ pub async fn create_supplier_bill(
         ).bind(new_id()?).bind(&bill_id).bind(input.description.trim())
          .bind(input.total_minor).execute(&mut *tx).await?;
     } else {
-        for (index, line) in prepared_lines.iter().enumerate() {
-            let base_amount = line_base_values[index];
+        for line in &prepared_lines {
+            let base_amount = line.8;
             let description = format!("{} · {}", line.4, line.5);
             sqlx::query(
                 "INSERT INTO supplier_bill_lines
