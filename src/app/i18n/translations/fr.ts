@@ -368,6 +368,7 @@ const fr: Record<keyof typeof en, string> = {
   'finance.receiptLinesLoading': "Chargement des lignes de réception validées…",
   'finance.noBillableReceiptLines': "Aucune quantité non facturée n’est disponible dans les réceptions validées de cette commande.",
   'finance.receiptLinesLoadFailed': "Impossible de charger les lignes de réception. Actualisez le bon de commande et réessayez.",
+  'finance.refreshReceiptLines': "Réessayer de charger les lignes de réception",
   'finance.receiptNumber': "Réception",
   'finance.receivedQuantity': "Reçu",
   'finance.alreadyInvoiced': "Déjà facturé",
