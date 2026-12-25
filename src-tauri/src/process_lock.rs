@@ -161,16 +161,18 @@ mod tests {
         let database_path = directory.join("database.db");
         let ready_path = directory.join("child-ready.txt");
 
-        let mut child = KillOnDrop(Command::new(std::env::current_exe().unwrap())
-            .arg("--exact")
-            .arg("process_lock::tests::child_lock_holder")
-            .arg("--nocapture")
-            .env("PRM_PROCESS_LOCK_HOLDER_DB", &database_path)
-            .env("PRM_PROCESS_LOCK_HOLDER_READY", &ready_path)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .expect("lock-holder child process should start"));
+        let mut child = KillOnDrop(
+            Command::new(std::env::current_exe().unwrap())
+                .arg("--exact")
+                .arg("process_lock::tests::child_lock_holder")
+                .arg("--nocapture")
+                .env("PRM_PROCESS_LOCK_HOLDER_DB", &database_path)
+                .env("PRM_PROCESS_LOCK_HOLDER_READY", &ready_path)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("lock-holder child process should start"),
+        );
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !ready_path.exists() {
