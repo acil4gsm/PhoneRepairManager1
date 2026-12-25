@@ -247,6 +247,65 @@ pub async fn apply_supplier_credit_to_bill(
 }
 
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SupplierCreditBalanceRecord {
+    pub id: String,
+    pub credit_note_number: String,
+    pub source_bill_number: String,
+    pub supplier_id: String,
+    pub supplier_name: String,
+    pub available_base_minor: i64,
+}
+
+#[tauri::command]
+pub async fn list_supplier_credit_balances(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<SupplierCreditBalanceRecord>, AppError> {
+    let token = Zeroizing::new(token);
+    if !(1..=100).contains(&limit) || offset < 0 {
+        return Err(AppError::invalid_input());
+    }
+    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    auth_service::require_permission(
+        operation.connection(), &token, "supplier_payables.read",
+    ).await.map_err(AppError::from_auth)?;
+    let rows = sqlx::query(
+        "SELECT n.id,n.credit_note_number,b.bill_number AS source_bill_number,
+                n.supplier_id,s.name AS supplier_name,
+                COALESCE(SUM(CASE WHEN fa.code='1300'
+                    THEN jl.debit_minor-jl.credit_minor ELSE 0 END),0)
+                - COALESCE((SELECT SUM(ca.amount_base_minor)
+                            FROM supplier_credit_allocations ca
+                            WHERE ca.supplier_credit_note_id=n.id),0)
+                    AS available_base_minor
+         FROM supplier_credit_notes n
+         JOIN supplier_bills b ON b.id=n.supplier_bill_id
+         JOIN suppliers s ON s.id=n.supplier_id
+         LEFT JOIN journal_entries je
+           ON je.source_type='supplier_credit_note'
+          AND je.source_id=n.id AND je.status='posted'
+         LEFT JOIN journal_lines jl ON jl.journal_entry_id=je.id
+         LEFT JOIN financial_accounts fa ON fa.id=jl.account_id
+         WHERE n.status='posted'
+         GROUP BY n.id
+         HAVING available_base_minor>0
+         ORDER BY n.posted_at_utc DESC,n.id
+         LIMIT ? OFFSET ?",
+    ).bind(limit).bind(offset).fetch_all(operation.connection()).await?;
+    rows.into_iter().map(|row| Ok(SupplierCreditBalanceRecord {
+        id: row.try_get("id")?,
+        credit_note_number: row.try_get("credit_note_number")?,
+        source_bill_number: row.try_get("source_bill_number")?,
+        supplier_id: row.try_get("supplier_id")?,
+        supplier_name: row.try_get("supplier_name")?,
+        available_base_minor: row.try_get("available_base_minor")?,
+    })).collect::<Result<Vec<_>, sqlx::Error>>().map_err(AppError::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
