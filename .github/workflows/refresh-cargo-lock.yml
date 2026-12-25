@@ -34,7 +34,7 @@ jobs:
         shell: pwsh
         run: cargo update --manifest-path src-tauri/Cargo.toml -p keyring -p serde -p pin-project-lite
 
-      - name: Verify unsupported Unix credential backends are absent
+      - name: Verify unsupported Unix credential backends and yanked versions are absent
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -44,16 +44,17 @@ jobs:
               throw "Unexpected Unix-only credential backend dependency remains in Cargo.lock: $crate"
             }
           }
+          $lines = Get-Content -LiteralPath 'src-tauri/Cargo.lock'
           foreach ($entry in @(
             @{ Name = 'serde'; Version = '1.0.229' },
             @{ Name = 'serde_core'; Version = '1.0.229' },
             @{ Name = 'serde_derive'; Version = '1.0.229' },
             @{ Name = 'pin-project-lite'; Version = '0.2.17' }
           )) {
-            $pattern = "(?m)^name = `"$($entry.Name)`"?
-version = `"$($entry.Version)`""
-            if ($lock -match $pattern) {
-              throw "Yanked crate version remains: $($entry.Name) $($entry.Version)"
+            for ($i = 0; $i -lt ($lines.Count - 1); $i++) {
+              if ($lines[$i] -eq "name = `"$($entry.Name)`"" -and $lines[$i + 1] -eq "version = `"$($entry.Version)`"") {
+                throw "Yanked crate version remains: $($entry.Name) $($entry.Version)"
+              }
             }
           }
 
