@@ -216,13 +216,13 @@ fn finalize_pending_restore(marker_path: &Path, rollback_path: &Path) -> Result<
 
 /// Stage a fully verified database and its key for an atomic next-startup replacement.
 pub(crate) async fn stage_restore(
-    // Without this process-wide guard, concurrent startup-recovery requests can race:
-    // a losing request's error cleanup could delete the winning request's staged file/key.
-    let _restore_guard = STAGE_RESTORE_LOCK.lock().await;
     archive_path: &Path,
     database_path: &Path,
     recovery_password: &str,
 ) -> Result<RestoreStagingReport, BackupError> {
+    // Without this process-wide guard, concurrent startup-recovery requests can race:
+    // a losing request's error cleanup could delete the winning request's staged file/key.
+    let _restore_guard = STAGE_RESTORE_LOCK.lock().await;
     let (marker_path, staged_path, rollback_path) = pending_restore_paths(database_path)?;
     if marker_path.exists() || rollback_path.exists() {
         return Err(BackupError::PendingRestoreExists);
