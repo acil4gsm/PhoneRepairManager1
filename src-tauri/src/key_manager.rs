@@ -270,8 +270,7 @@ pub(crate) fn load_automatic_backup_master(
     database_path: &Path,
 ) -> Result<Option<AutomaticBackupMaster>, KeyManagerError> {
     let _lock = acquire_key_lock(database_path)?;
-    let entry = Entry::new(AUTO_BACKUP_SERVICE, AUTO_BACKUP_USERNAME)
-        .map_err(|_| KeyManagerError::KeyringUnavailable)?;
+    let entry = create_keyring_entry(AUTO_BACKUP_SERVICE, AUTO_BACKUP_USERNAME)?;
     let secret = match entry.get_secret() {
         Ok(secret) => Zeroizing::new(secret),
         Err(KeyringError::NoEntry) => return Ok(None),
