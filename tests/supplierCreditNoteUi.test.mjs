@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises'
 const ui = await readFile(new URL('../src/features/finance/FinanceWorkspace.tsx', import.meta.url), 'utf8')
 const backend = await readFile(new URL('../src-tauri/src/supplier_credit_notes.rs', import.meta.url), 'utf8')
 const migration = await readFile(new URL('../src-tauri/migrations/20261225000500_supplier_credit_note_posting.sql', import.meta.url), 'utf8')
+const postingGuards = await readFile(new URL('../src-tauri/migrations/20261225000200_supplier_credit_note_posting_guards.sql', import.meta.url), 'utf8')
 
 test('supplier credit note UI loads exact source bill lines and exposes create/post/cancel lifecycle', () => {
   assert.match(ui, /list_supplier_credit_note_bill_lines/)
@@ -21,7 +22,7 @@ test('supplier credit note quantities are bounded by uncredited source invoice q
   assert.match(ui, /quantity<=line\.remaining_quantity/)
   assert.match(backend, /supplier_bill_line_id/)
   assert.match(backend, /line\.credited_quantity>invoiced\.saturating_sub\(prior\)/)
-  assert.match(backend, /trg_supplier_credit_note_post_validate/)
+  assert.match(postingGuards, /trg_supplier_credit_note_post_validate/)
 })
 
 test('supplier credit note posting combines AP, supplier credit and inventory in one transaction', () => {
