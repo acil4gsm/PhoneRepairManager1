@@ -28,6 +28,8 @@ export function calculateSupplierBillReceiptLineTotal(
   if (
     !Number.isSafeInteger(quantity)
     || quantity < 0
+    || !Number.isSafeInteger(line.remaining_quantity)
+    || line.remaining_quantity < 0
     || quantity > line.remaining_quantity
     || !Number.isSafeInteger(line.unit_cost_minor)
     || line.unit_cost_minor <= 0
