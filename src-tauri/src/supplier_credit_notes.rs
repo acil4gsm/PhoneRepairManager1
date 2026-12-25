@@ -244,8 +244,8 @@ pub async fn post_supplier_credit_note(
             .bind(&item).fetch_optional(&mut *tx).await?.ok_or_else(AppError::invalid_input)?;
         if qty<=0 || cost<0 || base<=0 || stock<qty { tx.rollback().await?; return Err(AppError::invalid_input()); }
         inventory_credit=inventory_credit.checked_add(base).ok_or_else(AppError::invalid_input)?;
-        sqlx::query("INSERT INTO inventory_movements(id,inventory_item_id,quantity_delta,movement_type,reference_type,reference_id,unit_cost_minor,note,created_by_user_id) VALUES(?,?,?,'return','supplier_credit_note',?,?,'Supplier credit note stock return',?)")
-            .bind(new_id()?).bind(&item).bind(-qty).bind(&credit_note_id).bind(cost).bind(&session.user.id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO inventory_movements(id,inventory_item_id,quantity_delta,movement_type,reference_type,reference_id,unit_cost_minor,note,created_by_user_id) VALUES(?,?,?,'return','supplier_credit_note_line',?,?,'Supplier credit note stock return',?)")
+            .bind(new_id()?).bind(&item).bind(-qty).bind(&credit_line_id).bind(cost).bind(&session.user.id).execute(&mut *tx).await?;
     }
     if inventory_credit!=base_total { tx.rollback().await?; return Err(AppError::invalid_input()); }
     journal.push(JournalLine{code:INVENTORY_ACCOUNT,debit:0,credit:inventory_credit,memo:"Inventory returned to supplier"});
