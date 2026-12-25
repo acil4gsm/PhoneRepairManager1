@@ -245,3 +245,133 @@ pub async fn apply_supplier_credit_to_bill(
     tx.commit().await?;
     Ok(allocation_id)
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        commands::bootstrap_super_admin,
+        database::DatabaseState,
+        supplier_credit_notes::{
+            create_supplier_credit_note, post_supplier_credit_note,
+            CreateSupplierCreditNoteInput, SupplierCreditNoteLineInput,
+        },
+    };
+    use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
+    use tauri::Manager;
+
+    static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+    #[tokio::test]
+    async fn applies_only_available_same_supplier_credit_and_is_idempotent() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        MIGRATOR.run(&pool).await.unwrap();
+        let app = tauri::test::mock_app();
+        assert!(app.manage(AppStartupState::ready(DatabaseState::from_test_pool(pool))));
+        let startup = app.state::<AppStartupState>();
+        let admin = bootstrap_super_admin(
+            startup.clone(),
+            "supplier-credit-allocation-admin".into(),
+            "Supplier Credit Allocation Admin".into(),
+            "test-only-password-long-enough".into(),
+            Some("supplier-credit-allocation-test".into()),
+        )
+        .await
+        .unwrap();
+
+        let supplier = "00000000-0000-4000-8000-000000009101";
+        let source_bill = "00000000-0000-4000-8000-000000009102";
+        let target_bill = "00000000-0000-4000-8000-000000009103";
+        let item = "00000000-0000-4000-8000-000000009104";
+        let bill_line = "00000000-0000-4000-8000-000000009105";
+        let payment = "00000000-0000-4000-8000-000000009106";
+        let allocation = "00000000-0000-4000-8000-000000009107";
+        let pool = startup.database().unwrap().test_pool();
+
+        sqlx::query("INSERT INTO suppliers(id,supplier_code,name) VALUES(?,?,?)")
+            .bind(supplier).bind("SUP-CREDIT-ALLOC").bind("Credit Allocation Supplier")
+            .execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO inventory_items(id,sku,name,category,quantity_on_hand,cost_minor,sale_price_minor) VALUES(?,?,?,'accessories',10,1000,1500)")
+            .bind(item).bind("SKU-CREDIT-ALLOC").bind("Credit Allocation Item")
+            .execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO supplier_bills(id,bill_number,supplier_id,currency_code,fx_rate_micros,total_minor,base_total_minor,status,created_by_user_id) VALUES(?,?,?,'DZD',1000000,10000,10000,'paid',?)")
+            .bind(source_bill).bind("BILL-CREDIT-SOURCE").bind(supplier).bind(&admin.user.id)
+            .execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO supplier_bill_lines(id,bill_id,description,amount_minor,inventory_item_id,invoiced_quantity,unit_cost_minor,base_amount_minor) VALUES(?,?,?,10000,?,10,1000,10000)")
+            .bind(bill_line).bind(source_bill).bind("Fully paid source line").bind(item)
+            .execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO supplier_payments(id,operation_uuid,payment_number,supplier_id,amount_base_minor,method,created_by_user_id) VALUES(?,?,?, ?,10000,'bank_transfer',?)")
+            .bind(payment).bind("supplier-credit-payment-op-0001").bind("PAY-CREDIT-SOURCE").bind(supplier).bind(&admin.user.id)
+            .execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO supplier_payment_allocations(id,supplier_payment_id,supplier_bill_id,amount_base_minor) VALUES(?,?,?,10000)")
+            .bind(allocation).bind(payment).bind(source_bill).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO supplier_bills(id,bill_number,supplier_id,currency_code,fx_rate_micros,total_minor,base_total_minor,status,created_by_user_id) VALUES(?,?,?,'DZD',1000000,12000,12000,'issued',?)")
+            .bind(target_bill).bind("BILL-CREDIT-TARGET").bind(supplier).bind(&admin.user.id)
+            .execute(pool).await.unwrap();
+
+        let note = create_supplier_credit_note(
+            startup.clone(),
+            admin.token.clone(),
+            CreateSupplierCreditNoteInput {
+                credit_note_number: "CN-CREDIT-ALLOC-SOURCE".into(),
+                supplier_bill_id: source_bill.into(),
+                reason: "Return from fully paid supplier bill".into(),
+                lines: vec![SupplierCreditNoteLineInput {
+                    supplier_bill_line_id: bill_line.into(),
+                    credited_quantity: 10,
+                }],
+            },
+        ).await.unwrap();
+        post_supplier_credit_note(
+            startup.clone(), admin.token.clone(), note.id.clone(), note.version,
+        ).await.unwrap();
+
+        let input = ApplySupplierCreditInput {
+            operation_uuid: "supplier-credit-apply-operation-0001".into(),
+            supplier_credit_note_id: note.id.clone(),
+            supplier_bill_id: target_bill.into(),
+            amount_base_minor: 7_000,
+        };
+        let first = apply_supplier_credit_to_bill(
+            startup.clone(), admin.token.clone(), input.clone(),
+        ).await.unwrap();
+        let retry = apply_supplier_credit_to_bill(
+            startup.clone(), admin.token.clone(), input,
+        ).await.unwrap();
+        assert_eq!(first, retry, "retry must return the original allocation");
+
+        let excessive = apply_supplier_credit_to_bill(
+            startup.clone(),
+            admin.token.clone(),
+            ApplySupplierCreditInput {
+                operation_uuid: "supplier-credit-apply-operation-0002".into(),
+                supplier_credit_note_id: note.id.clone(),
+                supplier_bill_id: target_bill.into(),
+                amount_base_minor: 4_000,
+            },
+        ).await;
+        assert!(excessive.is_err(), "allocation cannot exceed remaining source credit");
+
+        let allocations: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM supplier_credit_allocations WHERE supplier_credit_note_id=?",
+        ).bind(&note.id).fetch_one(pool).await.unwrap();
+        let journals: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM journal_entries WHERE source_type='supplier_credit_allocation' AND source_id=? AND status='posted'",
+        ).bind(&first).fetch_one(pool).await.unwrap();
+        let remaining_asset: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(jl.debit_minor-jl.credit_minor),0) FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN financial_accounts fa ON fa.id=jl.account_id WHERE fa.code='1300' AND je.status='posted' AND (je.source_id=? OR je.source_id=?)",
+        ).bind(&note.id).bind(&first).fetch_one(pool).await.unwrap();
+        assert_eq!(allocations, 1);
+        assert_eq!(journals, 1);
+        assert_eq!(remaining_asset, 3_000);
+
+        if let Some(database) = startup.database() {
+            database.shutdown().await;
+        }
+    }
+}
