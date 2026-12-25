@@ -448,7 +448,7 @@ pub struct SupplierBillReceiptLineInput {
     pub invoiced_quantity: i64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone)]
 struct PreparedSupplierBillLine {
     receipt_line_id: String,
     purchase_order_line_id: String,
@@ -602,6 +602,11 @@ pub async fn create_supplier_bill(
         }
 
         if let Some(lines) = input.lines.as_ref() {
+            // Purchase-order receipt costs are stored in the base DZD currency.
+            if input.currency_code != "DZD" {
+                tx.rollback().await?;
+                return Err(AppError::invalid_input());
+            }
             let mut seen = std::collections::HashSet::new();
             let mut line_total = 0_i64;
             let mut line_base_total = 0_i64;
