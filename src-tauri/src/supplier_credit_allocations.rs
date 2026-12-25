@@ -278,7 +278,9 @@ pub async fn list_supplier_credit_balances(
     if !(1..=100).contains(&limit) || offset < 0 {
         return Err(AppError::invalid_input());
     }
-    let database = startup.database().ok_or_else(AppError::database_unavailable)?;
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
     let mut operation = database.acquire_operation().await?;
     auth_service::require_permission(operation.connection(), &token, "supplier_payables.read")
         .await
