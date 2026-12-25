@@ -870,6 +870,20 @@ mod purchasing_command_tests {
             .await
             .expect("supplier return should post");
 
+            let remaining_grni: i64 = {
+                let database = startup.database().expect("test database should be ready");
+                let mut operation = database.acquire_operation().await.expect("database operation should start");
+                sqlx::query_scalar(
+                    "SELECT COALESCE(SUM(jl.credit_minor-jl.debit_minor),0) FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN financial_accounts fa ON fa.id=jl.account_id LEFT JOIN purchase_receipts pr ON je.source_type='purchase_receipt' AND pr.id=je.source_id LEFT JOIN purchase_orders po ON po.id=pr.purchase_order_id LEFT JOIN supplier_bills sb ON je.source_type='supplier_bill' AND sb.id=je.source_id WHERE fa.code='2200' AND je.status='posted' AND (po.supplier_id=? OR sb.supplier_id=?)",
+                )
+                .bind(&supplier.id)
+                .bind(&supplier.id)
+                .fetch_one(operation.connection())
+                .await
+                .expect("supplier GRNI balance should be queryable")
+            };
+            assert_eq!(remaining_grni, 2_720, "supplier return must reduce unbilled GRNI");
+
             let items = list_inventory_items(
                 startup.clone(),
                 session.token.clone(),
