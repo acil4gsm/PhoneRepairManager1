@@ -8,7 +8,9 @@ use std::{
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use getrandom::fill;
-use keyring::Entry;
+use keyring_core::Entry;
+
+use crate::key_manager::create_keyring_entry;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sqlx::{
@@ -134,7 +136,7 @@ pub(crate) struct RestoreStagingReport {
 }
 
 fn pending_restore_entry() -> Result<Entry, BackupError> {
-    Entry::new(
+    create_keyring_entry(
         "com.phonerepairmanager.desktop.backup-restore",
         "pending-database-key-v1",
     )
@@ -404,7 +406,7 @@ fn recovery_cache_entry(archive_path: &Path) -> Result<Entry, BackupError> {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    Entry::new("com.phonerepairmanager.desktop.backup-recovery", &username)
+    create_keyring_entry("com.phonerepairmanager.desktop.backup-recovery", &username)
         .map_err(|_| BackupError::RecoveryCacheUnavailable)
 }
 
