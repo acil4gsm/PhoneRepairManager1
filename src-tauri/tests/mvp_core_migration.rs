@@ -989,7 +989,6 @@ fn supplier_credit_note_lines_must_belong_to_the_exact_source_bill() {
     });
 }
 
-
 #[test]
 fn supplier_bill_line_provenance_requires_exact_posted_receipt_and_available_quantity() {
     run(async {
@@ -1009,8 +1008,12 @@ fn supplier_bill_line_provenance_requires_exact_posted_receipt_and_available_qua
             .bind("Bill Provenance Test").bind("$argon2id$test-hash")
             .execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO suppliers(id,supplier_code,name) VALUES(?,?,?)")
-            .bind(supplier_id).bind("SUP-BILL-PROV").bind("Bill Provenance Supplier")
-            .execute(&pool).await.unwrap();
+            .bind(supplier_id)
+            .bind("SUP-BILL-PROV")
+            .bind("Bill Provenance Supplier")
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::query("INSERT INTO inventory_items(id,sku,name,category,cost_minor,sale_price_minor) VALUES(?,?,?,?,?,?)")
             .bind(item_id).bind("BILL-PROV-ITEM").bind("Bill Provenance Item")
             .bind("spares").bind(500_i64).bind(750_i64)
@@ -1034,9 +1037,15 @@ fn supplier_bill_line_provenance_requires_exact_posted_receipt_and_available_qua
         sqlx::query("UPDATE purchase_receipts SET status='posted',received_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'),posted_by_user_id=? WHERE id=?")
             .bind(user_id).bind(receipt_id).execute(&pool).await.unwrap();
         sqlx::query("UPDATE purchase_order_lines SET received_quantity=2 WHERE id=?")
-            .bind(order_line_id).execute(&pool).await.unwrap();
+            .bind(order_line_id)
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::query("UPDATE purchase_orders SET status='partially_received' WHERE id=?")
-            .bind(order_id).execute(&pool).await.unwrap();
+            .bind(order_id)
+            .execute(&pool)
+            .await
+            .unwrap();
 
         for (id, number, total) in [
             (bill_id, "BILL-PROV-A", 1_000_i64),
@@ -1059,7 +1068,10 @@ fn supplier_bill_line_provenance_requires_exact_posted_receipt_and_available_qua
             .bind(order_line_id).bind(receipt_line_id).bind(item_id)
             .bind(2_i64).bind(500_i64).bind(1_000_i64)
             .execute(&pool).await;
-        assert!(valid.is_ok(), "complete provenance matching the posted receipt should be accepted");
+        assert!(
+            valid.is_ok(),
+            "complete provenance matching the posted receipt should be accepted"
+        );
 
         let duplicate_quantity = sqlx::query("INSERT INTO supplier_bill_lines(id,bill_id,description,amount_minor,purchase_order_line_id,purchase_receipt_line_id,inventory_item_id,invoiced_quantity,unit_cost_minor,base_amount_minor) VALUES(?,?,?,?,?,?,?,?,?,?)")
             .bind("00000000-0000-4000-8000-000000000941")
@@ -1067,7 +1079,10 @@ fn supplier_bill_line_provenance_requires_exact_posted_receipt_and_available_qua
             .bind(order_line_id).bind(receipt_line_id).bind(item_id)
             .bind(1_i64).bind(500_i64).bind(500_i64)
             .execute(&pool).await;
-        assert!(duplicate_quantity.is_err(), "cumulative invoiced quantity must not exceed the posted receipt quantity");
+        assert!(
+            duplicate_quantity.is_err(),
+            "cumulative invoiced quantity must not exceed the posted receipt quantity"
+        );
 
         pool.close().await;
     });
