@@ -46,5 +46,6 @@ export const navigation: NavigationItem[] = [
   { name: 'Expenses', icon: Wallet, group: 'Finance' },
   { name: 'Reports', icon: BarChart3, group: 'Finance' },
   { name: 'Employees', icon: UserCog, group: 'System' },
+  { name: 'Audit Log', icon: ClipboardClock, group: 'System' },
   { name: 'Settings', icon: Settings, group: 'System' },
 ]
