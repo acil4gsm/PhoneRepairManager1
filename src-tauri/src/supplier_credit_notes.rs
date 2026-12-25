@@ -222,9 +222,11 @@ pub async fn post_supplier_credit_note(
         .bind(&bill_id).fetch_one(&mut *tx).await?;
     let credited_before:i64=sqlx::query_scalar("SELECT COALESCE(SUM(base_total_minor),0) FROM supplier_credit_notes WHERE supplier_bill_id=? AND status='posted'")
         .bind(&bill_id).fetch_one(&mut *tx).await?;
-    // Existing payment allocations are retained; any credit beyond the unpaid
-    // payable is recognized in the supplier-credit asset account.
-    let due=bill_total.saturating_sub(paid).saturating_sub(credited_before);
+    let applied_before:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM supplier_credit_allocations WHERE supplier_bill_id=?")
+        .bind(&bill_id).fetch_one(&mut *tx).await?;
+    // Existing payment and supplier-credit allocations are retained; any new
+    // credit beyond the remaining payable is recognized in supplier-credit asset.
+    let due=bill_total.saturating_sub(paid).saturating_sub(credited_before).saturating_sub(applied_before);
     let ap_debit=base_total.min(due);
     let supplier_credit=base_total.checked_sub(ap_debit).ok_or_else(AppError::invalid_input)?;
     let lines=sqlx::query("SELECT id,supplier_bill_line_id,inventory_item_id,credited_quantity,unit_cost_minor,base_amount_minor FROM supplier_credit_note_lines WHERE supplier_credit_note_id=? ORDER BY supplier_bill_line_id")
