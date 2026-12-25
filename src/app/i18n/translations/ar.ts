@@ -365,6 +365,8 @@ const ar: Record<keyof typeof en, string> = {
   'finance.selectSupplier': "اختر المورد",
   'finance.purchaseOrderLink': 'ربط بأمر شراء مستلَم (اختياري)',
   'finance.purchaseOrderLimitNote': 'لا يمكن أن تتجاوز الفاتورة المرتبطة القيمة المسجلة للبضائع المستلَمة والمرحّلة لهذا الأمر. المطابقة الحالية إجمالية وليست بنداً ببند.',
+  'finance.purchaseOrderLineNote': 'اختر الكميات من بنود إيصالات الاستلام المرحّلة. تُؤخذ تكلفة الوحدة من الإيصال ويُحسب الإجمالي تلقائياً.',
+  'finance.remaining': 'الكمية المتبقية',
   'finance.billNumber': "رقم فاتورة المورد",
   'finance.postBill': "ترحيل فاتورة المورد",
   'finance.supplierBills': "مستحقات الموردين",
