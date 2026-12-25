@@ -63,9 +63,9 @@ A successful GitHub CI run proves only the checks that ran. A Windows x64 compil
 
 The audited branch is `feature/mvp-windows-foundation`. CI evidence must always be tied to the exact commit SHA:
 
-- Commit `eb97efee3b7d418c9753183698f843a3463c2ddd`: Frontend CI, Rust CI, and Windows x64 desktop build completed successfully.
-- Commit `10ae15f003c1928eb99d9ea85227655ed6155b53`: CI was running at the time this matrix revision was prepared; do not treat it as passed until all three workflows complete successfully.
-- CI compile success is not equivalent to Windows 10/11 installation, signing, Smart App Control, LAN, or restore acceptance.
+- Commit `25e1b40350ae907a9d2cc07b3121cb7517791187`: Frontend CI run `51761388149`, Rust CI run `51761388171` (formatting, Rust tests, and Clippy), and Windows x64 desktop build run `51761388154` all completed successfully.
+- The above evidence is tied to this exact commit; later commits require their own CI evidence before being described as verified.
+- CI compile success is not equivalent to Windows 10/11 installation, upgrade/uninstall, signing, Smart App Control, LAN, or full restore acceptance.
 
 ## Change control
 
