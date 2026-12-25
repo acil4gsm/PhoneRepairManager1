@@ -147,6 +147,21 @@ fn pending_restore_paths(database_path: &Path) -> Result<(PathBuf, PathBuf, Path
     ))
 }
 
+/// Recover the original database if an interrupted restore lost its staged file
+/// after moving the original database to the rollback path.
+fn recover_original_database_if_stage_missing(
+    database_path: &Path,
+    staged_path: &Path,
+    rollback_path: &Path,
+) -> Result<bool, BackupError> {
+    if !staged_path.exists() && !database_path.exists() && rollback_path.exists() {
+        fs::rename(rollback_path, database_path)?;
+        return Ok(true);
+    }
+
+    Ok(false)
+}
+
 /// Stage a fully verified database and its key for an atomic next-startup replacement.
 pub(crate) async fn stage_restore(
     archive_path: &Path,
@@ -244,6 +259,19 @@ pub(crate) async fn apply_pending_restore(database_path: &Path) -> Result<(), Ba
     }
 
     let entry = pending_restore_entry()?;
+
+    // If the original DB was moved aside but the staged replacement disappeared,
+    // restore the original before attempting to use the replacement key.
+    if recover_original_database_if_stage_missing(
+        database_path,
+        &staged_path,
+        &rollback_path,
+    )? {
+        fs::remove_file(&marker_path)?;
+        let _ = entry.delete_credential();
+        return Ok(());
+    }
+
     let pending_secret = Zeroizing::new(
         entry
             .get_secret()
@@ -901,6 +929,83 @@ pub(crate) async fn validate_backup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_staged_restore_recovers_original_database_from_rollback() {
+        let directory = std::env::temp_dir().join(format!(
+            "prm-restore-rollback-recovery-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+
+        let database_path = directory.join("phone_repair_manager.db");
+        let staged_path = directory.join(".prm-restore.database");
+        let rollback_path = directory.join(".prm-restore.rollback");
+
+        fs::write(&rollback_path, b"original encrypted database").unwrap();
+
+        assert!(
+            recover_original_database_if_stage_missing(
+                &database_path,
+                &staged_path,
+                &rollback_path
+            )
+            .unwrap()
+        );
+
+        assert_eq!(
+            fs::read(&database_path).unwrap(),
+            b"original encrypted database"
+        );
+        assert!(!rollback_path.exists());
+        assert!(!staged_path.exists());
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn rollback_recovery_does_not_replace_an_existing_database_or_staged_file() {
+        let directory = std::env::temp_dir().join(format!(
+            "prm-restore-rollback-guards-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+
+        let database_path = directory.join("phone_repair_manager.db");
+        let staged_path = directory.join(".prm-restore.database");
+        let rollback_path = directory.join(".prm-restore.rollback");
+
+        fs::write(&database_path, b"live database").unwrap();
+        fs::write(&rollback_path, b"rollback database").unwrap();
+        assert!(
+            !recover_original_database_if_stage_missing(
+                &database_path,
+                &staged_path,
+                &rollback_path
+            )
+            .unwrap()
+        );
+        assert_eq!(fs::read(&database_path).unwrap(), b"live database");
+        assert_eq!(fs::read(&rollback_path).unwrap(), b"rollback database");
+
+        fs::remove_file(&database_path).unwrap();
+        fs::write(&staged_path, b"staged database").unwrap();
+        assert!(
+            !recover_original_database_if_stage_missing(
+                &database_path,
+                &staged_path,
+                &rollback_path
+            )
+            .unwrap()
+        );
+        assert!(!database_path.exists());
+        assert_eq!(fs::read(&staged_path).unwrap(), b"staged database");
+        assert_eq!(fs::read(&rollback_path).unwrap(), b"rollback database");
+
+        fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn argon2id_key_derivation_is_deterministic_and_salt_specific() {
