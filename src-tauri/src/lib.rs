@@ -115,6 +115,7 @@ pub fn run() {
             supplier_credit_notes::post_supplier_credit_note,
             supplier_credit_notes::cancel_supplier_credit_note,
             supplier_credit_allocations::apply_supplier_credit_to_bill,
+            supplier_credit_allocations::list_supplier_credit_balances,
             finance::record_supplier_payment,
             finance::create_credit_note,
             finance::record_payment_refund,
