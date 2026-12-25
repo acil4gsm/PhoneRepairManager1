@@ -15,6 +15,7 @@ const pageTranslationKeys: Record<PageId, TranslationKey> = {
   'Reports': 'page.reports',
   'Settings': 'page.settings',
   'Employees': 'page.employees',
+  'Audit Log': 'page.auditLog',
 }
 
 interface HeaderProps {
