@@ -162,6 +162,31 @@ fn recover_original_database_if_stage_missing(
     Ok(false)
 }
 
+/// Restore the original database after installing a replacement whose key could not
+/// be persisted. Every move is no-replace so an existing staged or live file is preserved.
+fn rollback_restore_after_key_store_failure(
+    database_path: &Path,
+    staged_path: &Path,
+    rollback_path: &Path,
+) -> Result<(), BackupError> {
+    if !rollback_path.exists() {
+        return Ok(());
+    }
+
+    if database_path.exists() {
+        if staged_path.exists() {
+            return Err(BackupError::PendingRestoreInvalid);
+        }
+        publish_file_without_replace(database_path, staged_path)?;
+    }
+
+    if !database_path.exists() {
+        publish_file_without_replace(rollback_path, database_path)?;
+    }
+
+    Ok(())
+}
+
 /// Stage a fully verified database and its key for an atomic next-startup replacement.
 pub(crate) async fn stage_restore(
     archive_path: &Path,
@@ -305,13 +330,8 @@ pub(crate) async fn apply_pending_restore(database_path: &Path) -> Result<(), Ba
 
     verify_encrypted_database(database_path, &key).await?;
     if crate::key_manager::store_database_key(database_path, &key).is_err() {
-        // Preserve the pending marker and rollback copy so a later launch can retry.
-        if rollback_path.exists() {
-            let failed_path = database_path.with_extension("restore.failed");
-            let _ = fs::rename(database_path, &failed_path);
-            let _ = fs::rename(&rollback_path, database_path);
-            let _ = fs::rename(failed_path, &staged_path);
-        }
+        // Preserve the pending marker and staged replacement so a later launch can retry.
+        rollback_restore_after_key_store_failure(database_path, &staged_path, &rollback_path)?;
         return Err(BackupError::PendingRestoreInvalid);
     }
 
@@ -999,6 +1019,96 @@ mod tests {
         assert!(!database_path.exists());
         assert_eq!(fs::read(&staged_path).unwrap(), b"staged database");
         assert_eq!(fs::read(&rollback_path).unwrap(), b"rollback database");
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn key_store_failure_rollback_restores_original_and_preserves_replacement() {
+        let directory = std::env::temp_dir().join(format!(
+            "prm-restore-key-rollback-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+
+        let database_path = directory.join("phone_repair_manager.db");
+        let staged_path = directory.join(".prm-restore.database");
+        let rollback_path = directory.join(".prm-restore.rollback");
+        fs::write(&database_path, b"replacement database").unwrap();
+        fs::write(&rollback_path, b"original database").unwrap();
+
+        rollback_restore_after_key_store_failure(
+            &database_path,
+            &staged_path,
+            &rollback_path,
+        )
+        .unwrap();
+
+        assert_eq!(fs::read(&database_path).unwrap(), b"original database");
+        assert_eq!(fs::read(&staged_path).unwrap(), b"replacement database");
+        assert!(!rollback_path.exists());
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn key_store_failure_rollback_never_overwrites_an_existing_staged_file() {
+        let directory = std::env::temp_dir().join(format!(
+            "prm-restore-key-rollback-guard-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+
+        let database_path = directory.join("phone_repair_manager.db");
+        let staged_path = directory.join(".prm-restore.database");
+        let rollback_path = directory.join(".prm-restore.rollback");
+        fs::write(&database_path, b"replacement database").unwrap();
+        fs::write(&staged_path, b"pre-existing staged file").unwrap();
+        fs::write(&rollback_path, b"original database").unwrap();
+
+        assert!(matches!(
+            rollback_restore_after_key_store_failure(
+                &database_path,
+                &staged_path,
+                &rollback_path
+            ),
+            Err(BackupError::PendingRestoreInvalid)
+        ));
+
+        assert_eq!(fs::read(&database_path).unwrap(), b"replacement database");
+        assert_eq!(fs::read(&staged_path).unwrap(), b"pre-existing staged file");
+        assert_eq!(fs::read(&rollback_path).unwrap(), b"original database");
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn key_store_failure_rollback_restores_original_when_live_path_is_absent() {
+        let directory = std::env::temp_dir().join(format!(
+            "prm-restore-key-rollback-missing-live-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+
+        let database_path = directory.join("phone_repair_manager.db");
+        let staged_path = directory.join(".prm-restore.database");
+        let rollback_path = directory.join(".prm-restore.rollback");
+        fs::write(&staged_path, b"replacement database").unwrap();
+        fs::write(&rollback_path, b"original database").unwrap();
+
+        rollback_restore_after_key_store_failure(
+            &database_path,
+            &staged_path,
+            &rollback_path,
+        )
+        .unwrap();
+
+        assert_eq!(fs::read(&database_path).unwrap(), b"original database");
+        assert_eq!(fs::read(&staged_path).unwrap(), b"replacement database");
+        assert!(!rollback_path.exists());
 
         fs::remove_dir_all(directory).unwrap();
     }
