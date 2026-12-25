@@ -1188,6 +1188,23 @@ mod tests {
                     "incorrect recovery password",
                 ).await.is_err());
 
+                // A modified ciphertext byte must fail authenticated SQLCipher validation.
+                let corrupted_archive = directory.join("corrupted.prmbak");
+                let mut corrupted_bytes = fs::read(&archive_path).unwrap();
+                let last_byte = corrupted_bytes.len() - 1;
+                corrupted_bytes[last_byte] ^= 0x01;
+                fs::write(&corrupted_archive, &corrupted_bytes).unwrap();
+                assert!(
+                    validate_backup(
+                        &corrupted_archive,
+                        &source_path,
+                        "backup recovery password for tests",
+                    )
+                    .await
+                    .is_err(),
+                    "a one-bit ciphertext modification must not validate"
+                );
+
                 // Extract the verified SQLCipher payload and prove its rows survive export.
                 let mut archive = File::open(&archive_path).unwrap();
                 let header = read_header(&mut archive).unwrap();
