@@ -77,3 +77,9 @@ The audited branch is `feature/mvp-windows-foundation`. CI evidence is tied to t
 - Never test against the user's real database, encryption key, backup, recovery code, or signing key.
 - Do not merge PR #11 into `main` without separate explicit approval.
 - Keep evidence and test reports, including failures and corrective reruns.
+
+
+### Supplier credit-note schema foundation (2026-12-25)
+- Migration `20261225000100_supplier_credit_notes.sql` adds additive nullable provenance fields for supplier bill/return lines, supplier credit-note headers/lines, supplier/item checks, and a cumulative posted-credit quantity ceiling; schema version advances to 14.
+- Existing aggregate bill/return lines remain unmatched (NULL provenance); no historical relationships are fabricated.
+- This is schema foundation only. No runtime command, journal posting, AP/payment allocation treatment, UI, or end-to-end acceptance is claimed. CI for the migration commit is pending.
