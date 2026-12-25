@@ -909,6 +909,7 @@ mod purchasing_command_tests {
                     total_minor: 2_720,
                     due_at_utc: None,
                     description: "Invoice for remaining received goods".to_owned(),
+                    lines: None,
                 },
             )
             .await
