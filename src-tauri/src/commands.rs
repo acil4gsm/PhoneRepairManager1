@@ -3376,6 +3376,14 @@ pub async fn set_employee_roles(
             .execute(&mut *transaction)
             .await?;
     }
+    // Role changes alter effective authorization. Revoke existing sessions so
+    // stale clients must authenticate again before continuing with new privileges.
+    sqlx::query(
+        "UPDATE sessions SET revoked_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now'), revocation_reason='roles_changed' WHERE user_id=? AND revoked_at_utc IS NULL",
+    )
+    .bind(&employee_id)
+    .execute(&mut *transaction)
+    .await?;
     auth_service::insert_audit(
         &mut transaction,
         Some(&actor.user.id),
