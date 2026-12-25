@@ -215,6 +215,7 @@ pub(crate) async fn stage_restore(
     let encrypted_bytes = header.encrypted_bytes;
     let key =
         derive_archive_encryption_key(&header, archive_path, database_path, recovery_password)?;
+    let marker_temp_path = temp_path(parent, "restore-pending");
 
     let stage_result = async {
         let mut output = OpenOptions::new()
@@ -253,7 +254,6 @@ pub(crate) async fn stage_restore(
         entry
             .set_secret(&key[..])
             .map_err(|_| BackupError::RecoveryCacheUnavailable)?;
-        let marker_temp_path = temp_path(parent, "restore-pending");
         let mut marker = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -275,7 +275,7 @@ pub(crate) async fn stage_restore(
 
     if stage_result.is_err() {
         let _ = fs::remove_file(&staged_path);
-        let _ = fs::remove_file(temp_path(parent, "restore-pending").as_path());
+        let _ = fs::remove_file(&marker_temp_path);
         if let Ok(entry) = pending_restore_entry() {
             let _ = entry.delete_credential();
         }
