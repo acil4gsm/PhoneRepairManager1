@@ -69,6 +69,7 @@ pub fn run() {
             commands::update_inventory_item,
             commands::set_inventory_item_active,
             commands::record_inventory_movement,
+            commands::consume_repair_part,
             commands::list_inventory_movements,
             purchasing::list_suppliers,
             purchasing::create_supplier,
