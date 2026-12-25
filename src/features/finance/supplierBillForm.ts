@@ -57,8 +57,14 @@ export function calculateSupplierBillReceiptSelection(
     seen.add(id)
 
     if (
-      !Number.isSafeInteger(line.remaining_quantity)
+      !Number.isSafeInteger(line.received_quantity)
+      || line.received_quantity < 0
+      || !Number.isSafeInteger(line.invoiced_quantity)
+      || line.invoiced_quantity < 0
+      || !Number.isSafeInteger(line.remaining_quantity)
       || line.remaining_quantity < 0
+      || line.invoiced_quantity > line.received_quantity
+      || line.remaining_quantity !== line.received_quantity - line.invoiced_quantity
       || !Number.isSafeInteger(line.unit_cost_minor)
       || line.unit_cost_minor <= 0
     ) return null
