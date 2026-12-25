@@ -344,6 +344,7 @@ const fr: Record<keyof typeof en, string> = {
   'finance.newSupplierBill': "Enregistrer une facture fournisseur",
   'finance.selectSupplier': "Choisir un fournisseur",
   'finance.purchaseOrderLink': 'Lier à un bon de commande reçu (facultatif)',
+  'finance.purchaseOrderLimitNote': 'La facture liée ne peut pas dépasser la valeur des marchandises reçues et validées pour cette commande. Le rapprochement est global, pas ligne par ligne.',
   'finance.billNumber': "Numéro de facture fournisseur",
   'finance.postBill': "Valider la facture fournisseur",
   'finance.supplierBills': "Dettes fournisseurs",
