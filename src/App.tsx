@@ -266,6 +266,7 @@ function App() {
         collapsed={collapsed}
         sidebarOpen={sidebarOpen}
         theme={theme}
+        canReadAudit={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('audit.read'))}
         t={t}
         onNavigate={navigate}
         onClose={closeSidebar}
