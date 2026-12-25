@@ -17,6 +17,9 @@ test('supplier bill UI exposes loading, empty, and failure states', () => {
   assert.match(ui, /finance\.receiptLinesLoading/)
   assert.match(ui, /finance\.noBillableReceiptLines/)
   assert.match(ui, /finance\.receiptLinesLoadFailed/)
+  assert.match(ui, /finance\.refreshReceiptLines/)
+  assert.match(ui, /billReceiptLinesError/)
+  assert.match(ui, /role="alert"/)
   assert.match(ui, /role="status"/)
 })
 
