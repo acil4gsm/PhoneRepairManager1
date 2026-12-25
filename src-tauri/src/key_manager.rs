@@ -96,7 +96,10 @@ fn initialize_windows_credential_store() -> Result<(), KeyManagerError> {
     }
 }
 
-pub(crate) fn create_keyring_entry(service: &str, username: &str) -> Result<Entry, KeyManagerError> {
+pub(crate) fn create_keyring_entry(
+    service: &str,
+    username: &str,
+) -> Result<Entry, KeyManagerError> {
     initialize_windows_credential_store()?;
     Entry::new(service, username).map_err(|_| KeyManagerError::KeyringUnavailable)
 }
