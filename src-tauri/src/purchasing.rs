@@ -1140,10 +1140,11 @@ pub async fn post_supplier_return(
     .await
     .map_err(AppError::from_auth)?;
     let mut tx = operation.connection().begin().await?;
-    let header = sqlx::query("SELECT status, version FROM supplier_returns WHERE id = ?")
+    let header = sqlx::query("SELECT supplier_id, status, version FROM supplier_returns WHERE id = ?")
         .bind(&return_id)
         .fetch_one(&mut *tx)
         .await?;
+    let supplier_id: String = header.try_get("supplier_id")?;
     if header.try_get::<String, _>("status")? != "draft"
         || header.try_get::<i64, _>("version")? != expected_version
     {
@@ -1158,11 +1159,14 @@ pub async fn post_supplier_return(
         tx.rollback().await?;
         return Err(AppError::invalid_input());
     }
+    let mut return_value_minor = 0_i64;
     for line in lines {
         let line_id: String = line.try_get("id")?;
         let item_id: String = line.try_get("inventory_item_id")?;
         let quantity: i64 = line.try_get("returned_quantity")?;
         let cost: i64 = line.try_get("unit_cost_minor")?;
+        let line_value = quantity.checked_mul(cost).ok_or_else(AppError::invalid_input)?;
+        return_value_minor = return_value_minor.checked_add(line_value).ok_or_else(AppError::invalid_input)?;
         let current_quantity: i64 = sqlx::query_scalar(
             "SELECT quantity_on_hand FROM inventory_items WHERE id = ?",
         )
@@ -1184,6 +1188,32 @@ pub async fn post_supplier_return(
             .bind(&session.user.id)
             .execute(&mut *tx)
             .await?;
+    }
+    if return_value_minor > 0 {
+        let available_grni: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(jl.credit_minor-jl.debit_minor),0) FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN financial_accounts fa ON fa.id=jl.account_id LEFT JOIN purchase_receipts pr ON je.source_type='purchase_receipt' AND pr.id=je.source_id LEFT JOIN purchase_orders po ON po.id=pr.purchase_order_id LEFT JOIN supplier_bills sb ON je.source_type='supplier_bill' AND sb.id=je.source_id WHERE fa.code='2200' AND je.status='posted' AND (po.supplier_id=? OR sb.supplier_id=?)",
+        )
+        .bind(&supplier_id)
+        .bind(&supplier_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if available_grni < return_value_minor {
+            tx.rollback().await?;
+            return Err(AppError::invalid_input());
+        }
+        post_journal(
+            &mut tx,
+            &format!("J-SUPPLIER-RETURN-{}", return_id),
+            "supplier_return",
+            &return_id,
+            "Supplier return against unbilled goods",
+            &session.user.id,
+            &[
+                JournalLine { code: "2200", debit: return_value_minor, credit: 0, memo: "Reduce goods received not invoiced" },
+                JournalLine { code: "1200", debit: 0, credit: return_value_minor, memo: "Inventory returned to supplier" },
+            ],
+        )
+        .await?;
     }
     let updated = sqlx::query("UPDATE supplier_returns SET status = 'posted', posted_by_user_id = ?, version = version + 1 WHERE id = ? AND status = 'draft' AND version = ?")
         .bind(&session.user.id)
