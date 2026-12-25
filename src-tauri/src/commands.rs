@@ -3390,6 +3390,183 @@ pub async fn set_employee_roles(
 }
 
 #[cfg(test)]
+mod employee_command_tests {
+    use super::*;
+    use crate::database::DatabaseState;
+    use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
+    use tauri::Manager;
+
+    static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+    fn run<F>(future: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime should initialize")
+            .block_on(future);
+    }
+
+    #[test]
+    fn employee_lifecycle_enforces_roles_versions_and_session_revocation() {
+        run(async {
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .expect("isolated in-memory database should open");
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let database = DatabaseState::from_test_pool(pool);
+            let app = tauri::test::mock_app();
+            assert!(app.manage(AppStartupState::ready(database)));
+            let startup = app.state::<AppStartupState>();
+
+            let admin = bootstrap_super_admin(
+                startup.clone(),
+                "employee-test-admin".to_owned(),
+                "Employee Test Admin".to_owned(),
+                "test-only-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("test administrator should be created");
+
+            let employee_id = create_employee(
+                startup.clone(),
+                admin.token.clone(),
+                "  repair.tech  ".to_owned(),
+                "Repair Technician".to_owned(),
+                "employee-test-password-0001".to_owned(),
+                "technician".to_owned(),
+            )
+            .await
+            .expect("technician should be created");
+
+            let employee_session = login(
+                startup.clone(),
+                "REPAIR.TECH".to_owned(),
+                "employee-test-password-0001".to_owned(),
+                None,
+            )
+            .await
+            .expect("normalized username should sign in");
+
+            let listed = list_employees(startup.clone(), admin.token.clone(), 50, 0)
+                .await
+                .expect("employees should be listed");
+            let employee = listed
+                .iter()
+                .find(|record| record.id == employee_id)
+                .expect("new employee should appear in listing");
+            assert_eq!(employee.username, "repair.tech");
+            assert_eq!(employee.roles, vec!["technician".to_owned()]);
+            let version = employee.version;
+
+            set_employee_roles(
+                startup.clone(),
+                admin.token.clone(),
+                employee_id.clone(),
+                vec!["manager".to_owned()],
+                version,
+            )
+            .await
+            .expect("administrator should update employee roles");
+
+            assert!(get_current_session(startup.clone(), employee_session.token.clone())
+                .await
+                .is_err());
+
+            let updated = list_employees(startup.clone(), admin.token.clone(), 50, 0)
+                .await
+                .expect("updated employees should be listed");
+            let employee = updated
+                .iter()
+                .find(|record| record.id == employee_id)
+                .expect("employee should remain listed");
+            assert_eq!(employee.roles, vec!["manager".to_owned()]);
+            let version = employee.version;
+
+            let manager_session = login(
+                startup.clone(),
+                "repair.tech".to_owned(),
+                "employee-test-password-0001".to_owned(),
+                None,
+            )
+            .await
+            .expect("employee should sign in after role update");
+
+            assert!(create_employee(
+                startup.clone(),
+                manager_session.token.clone(),
+                "unauthorized.admin".to_owned(),
+                "Unauthorized Administrator".to_owned(),
+                "employee-test-password-0002".to_owned(),
+                "administrator".to_owned(),
+            )
+            .await
+            .is_err());
+
+            reset_employee_password(
+                startup.clone(),
+                admin.token.clone(),
+                employee_id.clone(),
+                "employee-test-password-0003".to_owned(),
+                version,
+            )
+            .await
+            .expect("administrator should reset employee password");
+            assert!(get_current_session(startup.clone(), manager_session.token.clone())
+                .await
+                .is_err());
+
+            let new_session = login(
+                startup.clone(),
+                "repair.tech".to_owned(),
+                "employee-test-password-0003".to_owned(),
+                None,
+            )
+            .await
+            .expect("new password should work");
+
+            let refreshed = list_employees(startup.clone(), admin.token.clone(), 50, 0)
+                .await
+                .expect("employees should be listed after password reset");
+            let version = refreshed
+                .iter()
+                .find(|record| record.id == employee_id)
+                .expect("employee should remain present")
+                .version;
+
+            set_employee_active(
+                startup.clone(),
+                admin.token.clone(),
+                employee_id.clone(),
+                false,
+                version,
+            )
+            .await
+            .expect("administrator should deactivate employee");
+            assert!(get_current_session(startup.clone(), new_session.token)
+                .await
+                .is_err());
+
+            let duplicate = create_employee(
+                startup.clone(),
+                admin.token.clone(),
+                "REPAIR.TECH".to_owned(),
+                "Duplicate Employee".to_owned(),
+                "employee-test-password-0004".to_owned(),
+                "technician".to_owned(),
+            )
+            .await;
+            assert!(duplicate.is_err());
+        });
+    }
+}
+
+#[cfg(test)]
 mod repair_part_consumption_tests {
     use super::*;
     use crate::{app_error::AppErrorCode, database::DatabaseState};
