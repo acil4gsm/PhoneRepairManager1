@@ -461,6 +461,7 @@ struct PreparedSupplierBillLine {
     base_amount_minor: i64,
 }
 
+#[derive(Debug, Clone, Deserialize)]
 pub struct CreateSupplierBillInput {
     pub bill_number: String,
     pub supplier_id: String,
@@ -484,6 +485,18 @@ pub struct SupplierBillableReceiptLineRecord {
     pub invoiced_quantity: i64,
     pub remaining_quantity: i64,
     pub unit_cost_minor: i64,
+}
+
+fn supplier_bill_fits_received_value(
+    received_value: i64,
+    already_billed: i64,
+    requested_base_value: i64,
+) -> bool {
+    received_value > 0
+        && already_billed >= 0
+        && requested_base_value > 0
+        && received_value.checked_sub(already_billed)
+            .is_some_and(|remaining| requested_base_value <= remaining)
 }
 
 #[tauri::command]
@@ -572,10 +585,6 @@ pub async fn create_supplier_bill(
 
     let mut prepared_lines: Vec<PreparedSupplierBillLine> = Vec::new();
     if let Some(purchase_order_id) = input.purchase_order_id.as_deref() {
-        let Some(lines) = input.lines.as_ref() else {
-            tx.rollback().await?;
-            return Err(AppError::invalid_input());
-        };
         let order = sqlx::query(
             "SELECT supplier_id,status FROM purchase_orders WHERE id=?",
         ).bind(purchase_order_id).fetch_optional(&mut *tx).await?;
@@ -592,85 +601,104 @@ pub async fn create_supplier_bill(
             return Err(AppError::invalid_input());
         }
 
-        let mut seen = std::collections::HashSet::new();
-        let mut line_total = 0_i64;
-        let mut line_base_total = 0_i64;
-        let mut line_base_values = Vec::with_capacity(lines.len());
-        for line in lines {
-            if !valid_uuid(&line.purchase_receipt_line_id)
-                || line.invoiced_quantity <= 0
-                || !seen.insert(line.purchase_receipt_line_id.as_str())
-            {
+        if let Some(lines) = input.lines.as_ref() {
+            let mut seen = std::collections::HashSet::new();
+            let mut line_total = 0_i64;
+            let mut line_base_total = 0_i64;
+            let mut line_base_values = Vec::with_capacity(lines.len());
+            for line in lines {
+                if !valid_uuid(&line.purchase_receipt_line_id)
+                    || line.invoiced_quantity <= 0
+                    || !seen.insert(line.purchase_receipt_line_id.as_str())
+                {
+                    tx.rollback().await?;
+                    return Err(AppError::invalid_input());
+                }
+                let source = sqlx::query(
+                    "SELECT prl.id,prl.purchase_order_line_id,prl.received_quantity,
+                            prl.unit_cost_minor,pr.status,pr.purchase_order_id,
+                            pol.inventory_item_id,pol.sku_snapshot,pol.name_snapshot
+                     FROM purchase_receipt_lines prl
+                     JOIN purchase_receipts pr ON pr.id=prl.receipt_id
+                     JOIN purchase_order_lines pol ON pol.id=prl.purchase_order_line_id
+                     WHERE prl.id=?"
+                ).bind(&line.purchase_receipt_line_id).fetch_optional(&mut *tx).await?;
+                let Some(source) = source else {
+                    tx.rollback().await?;
+                    return Err(AppError::invalid_input());
+                };
+                let source_order: String = source.try_get("purchase_order_id")?;
+                let receipt_status: String = source.try_get("status")?;
+                let received: i64 = source.try_get("received_quantity")?;
+                let unit_cost: i64 = source.try_get("unit_cost_minor")?;
+                let already_invoiced: i64 = sqlx::query_scalar(
+                    "SELECT COALESCE(SUM(sbl.invoiced_quantity),0)
+                     FROM supplier_bill_lines sbl
+                     JOIN supplier_bills sb ON sb.id=sbl.bill_id
+                     WHERE sbl.purchase_receipt_line_id=? AND sb.status<>'cancelled'"
+                ).bind(&line.purchase_receipt_line_id).fetch_one(&mut *tx).await?;
+                if source_order != purchase_order_id
+                    || receipt_status != "posted"
+                    || line.invoiced_quantity > received.checked_sub(already_invoiced).unwrap_or(-1)
+                {
+                    tx.rollback().await?;
+                    return Err(AppError::invalid_input());
+                }
+                let amount = unit_cost.checked_mul(line.invoiced_quantity)
+                    .ok_or_else(AppError::invalid_input)?;
+                if amount <= 0 {
+                    tx.rollback().await?;
+                    return Err(AppError::invalid_input());
+                }
+                line_total = line_total.checked_add(amount).ok_or_else(AppError::invalid_input)?;
+                let base_amount = convert_to_base(amount, rate)?;
+                line_base_total = line_base_total.checked_add(base_amount)
+                    .ok_or_else(AppError::invalid_input)?;
+                line_base_values.push(base_amount);
+                prepared_lines.push(PreparedSupplierBillLine {
+                    receipt_line_id: line.purchase_receipt_line_id.clone(),
+                    purchase_order_line_id: source.try_get("purchase_order_line_id")?,
+                    quantity: line.invoiced_quantity,
+                    inventory_item_id: source.try_get("inventory_item_id")?,
+                    sku_snapshot: source.try_get("sku_snapshot")?,
+                    name_snapshot: source.try_get("name_snapshot")?,
+                    unit_cost_minor: unit_cost,
+                    amount_minor: amount,
+                    base_amount_minor: 0,
+                });
+            }
+            if line_total != input.total_minor || line_base_total > base_total {
                 tx.rollback().await?;
                 return Err(AppError::invalid_input());
             }
-            let source = sqlx::query(
-                "SELECT prl.id,prl.purchase_order_line_id,prl.received_quantity,
-                        prl.unit_cost_minor,pr.status,pr.purchase_order_id,
-                        pol.inventory_item_id,pol.sku_snapshot,pol.name_snapshot
+            let residual = base_total.checked_sub(line_base_total)
+                .ok_or_else(AppError::invalid_input)?;
+            let last = line_base_values.last_mut().ok_or_else(AppError::invalid_input)?;
+            *last = last.checked_add(residual).ok_or_else(AppError::invalid_input)?;
+            if line_base_values.iter().any(|value| *value <= 0) {
+                tx.rollback().await?;
+                return Err(AppError::invalid_input());
+            }
+            for (index, line) in prepared_lines.iter_mut().enumerate() {
+                line.base_amount_minor = line_base_values[index];
+            }
+        } else {
+            // Compatibility path for older clients: retain the pre-line-matching
+            // aggregate GRNI ceiling until those clients send receipt-line details.
+            let received_value: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(SUM(prl.received_quantity*prl.unit_cost_minor),0)
                  FROM purchase_receipt_lines prl
                  JOIN purchase_receipts pr ON pr.id=prl.receipt_id
-                 JOIN purchase_order_lines pol ON pol.id=prl.purchase_order_line_id
-                 WHERE prl.id=?"
-            ).bind(&line.purchase_receipt_line_id).fetch_optional(&mut *tx).await?;
-            let Some(source) = source else {
-                tx.rollback().await?;
-                return Err(AppError::invalid_input());
-            };
-            let source_order: String = source.try_get("purchase_order_id")?;
-            let receipt_status: String = source.try_get("status")?;
-            let received: i64 = source.try_get("received_quantity")?;
-            let unit_cost: i64 = source.try_get("unit_cost_minor")?;
-            let already_invoiced: i64 = sqlx::query_scalar(
-                "SELECT COALESCE(SUM(sbl.invoiced_quantity),0)
-                 FROM supplier_bill_lines sbl
-                 JOIN supplier_bills sb ON sb.id=sbl.bill_id
-                 WHERE sbl.purchase_receipt_line_id=? AND sb.status<>'cancelled'"
-            ).bind(&line.purchase_receipt_line_id).fetch_one(&mut *tx).await?;
-            if source_order != purchase_order_id
-                || receipt_status != "posted"
-                || line.invoiced_quantity > received.checked_sub(already_invoiced).unwrap_or(-1)
-            {
+                 WHERE pr.purchase_order_id=? AND pr.status='posted'"
+            ).bind(purchase_order_id).fetch_one(&mut *tx).await?;
+            let already_billed: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(SUM(base_total_minor),0)
+                 FROM supplier_bills WHERE purchase_order_id=? AND status<>'cancelled'"
+            ).bind(purchase_order_id).fetch_one(&mut *tx).await?;
+            if !supplier_bill_fits_received_value(received_value, already_billed, base_total) {
                 tx.rollback().await?;
                 return Err(AppError::invalid_input());
             }
-            let amount = unit_cost.checked_mul(line.invoiced_quantity)
-                .ok_or_else(AppError::invalid_input)?;
-            if amount <= 0 {
-                tx.rollback().await?;
-                return Err(AppError::invalid_input());
-            }
-            line_total = line_total.checked_add(amount).ok_or_else(AppError::invalid_input)?;
-            let base_amount = convert_to_base(amount, rate)?;
-            line_base_total = line_base_total.checked_add(base_amount)
-                .ok_or_else(AppError::invalid_input)?;
-            line_base_values.push(base_amount);
-            prepared_lines.push(PreparedSupplierBillLine {
-                receipt_line_id: line.purchase_receipt_line_id.clone(),
-                purchase_order_line_id: source.try_get("purchase_order_line_id")?,
-                quantity: line.invoiced_quantity,
-                inventory_item_id: source.try_get("inventory_item_id")?,
-                sku_snapshot: source.try_get("sku_snapshot")?,
-                name_snapshot: source.try_get("name_snapshot")?,
-                unit_cost_minor: unit_cost,
-                amount_minor: amount,
-                base_amount_minor: 0,
-            });
-        }
-        if line_total != input.total_minor || line_base_total > base_total {
-            tx.rollback().await?;
-            return Err(AppError::invalid_input());
-        }
-        let residual = base_total.checked_sub(line_base_total)
-            .ok_or_else(AppError::invalid_input)?;
-        let last = line_base_values.last_mut().ok_or_else(AppError::invalid_input)?;
-        *last = last.checked_add(residual).ok_or_else(AppError::invalid_input)?;
-        if line_base_values.iter().any(|value| *value <= 0) {
-            tx.rollback().await?;
-            return Err(AppError::invalid_input());
-        }
-        for (index, line) in prepared_lines.iter_mut().enumerate() {
-            line.base_amount_minor = line_base_values[index];
         }
     } else if input.lines.as_ref().is_some_and(|lines| !lines.is_empty()) {
         tx.rollback().await?;
