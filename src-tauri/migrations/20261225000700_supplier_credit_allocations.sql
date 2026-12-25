@@ -4,6 +4,7 @@ PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS supplier_credit_allocations (
     id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36),
+    operation_uuid TEXT NOT NULL UNIQUE CHECK(length(operation_uuid) BETWEEN 16 AND 80),
     supplier_credit_note_id TEXT NOT NULL REFERENCES supplier_credit_notes(id) ON DELETE RESTRICT,
     supplier_bill_id TEXT NOT NULL REFERENCES supplier_bills(id) ON DELETE RESTRICT,
     amount_base_minor INTEGER NOT NULL CHECK(amount_base_minor > 0),
