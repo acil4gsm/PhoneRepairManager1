@@ -80,15 +80,14 @@ trait SecretStore: Send + Sync {
 
 /// Initialize only the supported Windows Credential Manager backend.
 fn initialize_windows_credential_store() -> Result<(), KeyManagerError> {
-    let initialized = WINDOWS_CREDENTIAL_STORE.get_or_init(|| {
-        match windows_native_keyring_store::Store::new() {
+    let initialized =
+        WINDOWS_CREDENTIAL_STORE.get_or_init(|| match windows_native_keyring_store::Store::new() {
             Ok(store) => {
                 keyring_core::set_default_store(store);
                 true
             }
             Err(_) => false,
-        }
-    });
+        });
 
     if *initialized {
         Ok(())
