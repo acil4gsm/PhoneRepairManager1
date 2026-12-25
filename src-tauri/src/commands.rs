@@ -3868,3 +3868,79 @@ mod repair_part_consumption_tests {
         });
     }
 }
+
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AuditEventRecord {
+    pub id: String,
+    pub occurred_at_utc: String,
+    pub actor_display_name: Option<String>,
+    pub action_code: String,
+    pub entity_type: Option<String>,
+    pub entity_id: Option<String>,
+    pub result: String,
+    pub reason_code: Option<String>,
+}
+
+fn validate_audit_page(limit: i64, offset: i64) -> Result<(), AppError> {
+    if !(1..=100).contains(&limit) || offset < 0 {
+        return Err(AppError::invalid_input());
+    }
+    Ok(())
+}
+
+/// Read a bounded page of audit metadata. Sensitive details_json and client/session
+/// identifiers are intentionally never selected or returned.
+#[tauri::command]
+pub async fn list_audit_events(
+    startup: State<'_, AppStartupState>,
+    token: String,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<AuditEventRecord>, AppError> {
+    let token = Zeroizing::new(token);
+    validate_audit_page(limit, offset)?;
+    let database = startup
+        .database()
+        .ok_or_else(AppError::database_unavailable)?;
+    let mut operation = database.acquire_operation().await?;
+    auth_service::require_permission(operation.connection(), &token, "audit.read")
+        .await
+        .map_err(AppError::from_auth)?;
+    let rows = sqlx::query(
+        "SELECT a.id, a.occurred_at_utc, u.display_name AS actor_display_name, a.action_code, a.entity_type, a.entity_id, a.result, a.reason_code FROM audit_events a LEFT JOIN users u ON u.id = a.actor_user_id ORDER BY a.occurred_at_utc DESC, a.id DESC LIMIT ? OFFSET ?",
+    )
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(operation.connection())
+    .await?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(AuditEventRecord {
+                id: row.try_get("id")?,
+                occurred_at_utc: row.try_get("occurred_at_utc")?,
+                actor_display_name: row.try_get("actor_display_name")?,
+                action_code: row.try_get("action_code")?,
+                entity_type: row.try_get("entity_type")?,
+                entity_id: row.try_get("entity_id")?,
+                result: row.try_get("result")?,
+                reason_code: row.try_get("reason_code")?,
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()
+        .map_err(AppError::from)
+}
+
+#[cfg(test)]
+mod audit_event_tests {
+    use super::validate_audit_page;
+
+    #[test]
+    fn audit_page_validation_enforces_bounded_limit_and_nonnegative_offset() {
+        assert!(validate_audit_page(1, 0).is_ok());
+        assert!(validate_audit_page(100, 0).is_ok());
+        assert!(validate_audit_page(0, 0).is_err());
+        assert!(validate_audit_page(101, 0).is_err());
+        assert!(validate_audit_page(25, -1).is_err());
+    }
+}
