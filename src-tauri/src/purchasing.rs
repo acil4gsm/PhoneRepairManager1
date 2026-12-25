@@ -1047,6 +1047,52 @@ pub struct SupplierReturnRecord {
     pub lines: Vec<SupplierReturnLineRecord>,
 }
 
+async fn resolve_unbilled_receipt_source(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    supplier_id: &str,
+    inventory_item_id: &str,
+    quantity: i64,
+    unit_cost_minor: i64,
+) -> Result<(String, String), AppError> {
+    let row = sqlx::query(
+        "SELECT prl.id AS receipt_line_id, pol.id AS order_line_id
+         FROM purchase_receipt_lines prl
+         JOIN purchase_receipts pr ON pr.id=prl.receipt_id AND pr.status='posted'
+         JOIN purchase_orders po ON po.id=pr.purchase_order_id
+         JOIN purchase_order_lines pol ON pol.id=prl.purchase_order_line_id
+         WHERE po.supplier_id=? AND pol.inventory_item_id=? AND prl.unit_cost_minor=?
+           AND prl.received_quantity
+             - COALESCE((SELECT SUM(sbl.invoiced_quantity)
+                         FROM supplier_bill_lines sbl
+                         JOIN supplier_bills sb ON sb.id=sbl.bill_id
+                         WHERE sbl.purchase_receipt_line_id=prl.id
+                           AND sb.status<>'cancelled'),0)
+             - COALESCE((SELECT SUM(srl.returned_quantity)
+                         FROM supplier_return_lines srl
+                         JOIN supplier_returns sr ON sr.id=srl.supplier_return_id
+                         WHERE srl.purchase_receipt_line_id=prl.id
+                           AND sr.status='posted'),0)
+             - COALESCE((SELECT SUM(legacy.returned_quantity)
+                         FROM supplier_return_lines legacy
+                         JOIN supplier_returns legacy_header
+                           ON legacy_header.id=legacy.supplier_return_id
+                         WHERE legacy_header.supplier_id=po.supplier_id
+                           AND legacy.inventory_item_id=pol.inventory_item_id
+                           AND legacy.purchase_receipt_line_id IS NULL
+                           AND legacy_header.status='posted'),0) >= ?
+         ORDER BY pr.received_at_utc, prl.id
+         LIMIT 1",
+    )
+    .bind(supplier_id)
+    .bind(inventory_item_id)
+    .bind(unit_cost_minor)
+    .bind(quantity)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(AppError::invalid_input)?;
+    Ok((row.try_get("order_line_id")?, row.try_get("receipt_line_id")?))
+}
+
 async fn load_supplier_return(
     connection: &mut sqlx::SqliteConnection,
     return_id: &str,
@@ -1123,24 +1169,31 @@ pub async fn create_supplier_return(
         .bind(&session.user.id)
         .execute(&mut *tx)
         .await?;
+    let mut seen_items = std::collections::HashSet::new();
     for line in &input.lines {
         if line.inventory_item_id.len() != 36
             || line.returned_quantity < 1
             || line.unit_cost_minor < 0
+            || !seen_items.insert(line.inventory_item_id.clone())
         {
             tx.rollback().await?;
             return Err(AppError::invalid_input());
         }
         let item = sqlx::query("SELECT sku, name, is_active FROM inventory_items WHERE id = ?")
             .bind(&line.inventory_item_id)
-            .fetch_one(&mut *tx)
-            .await?;
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(AppError::invalid_input)?;
         if item.try_get::<i64, _>("is_active")? != 1 {
             tx.rollback().await?;
             return Err(AppError::invalid_input());
         }
+        let (order_line_id, receipt_line_id) = resolve_unbilled_receipt_source(
+            &mut tx, &input.supplier_id, &line.inventory_item_id,
+            line.returned_quantity, line.unit_cost_minor,
+        ).await?;
         let line_id = new_id()?;
-        sqlx::query("INSERT INTO supplier_return_lines (id, supplier_return_id, inventory_item_id, sku_snapshot, name_snapshot, returned_quantity, unit_cost_minor) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO supplier_return_lines (id, supplier_return_id, inventory_item_id, sku_snapshot, name_snapshot, returned_quantity, unit_cost_minor, purchase_order_line_id, purchase_receipt_line_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(line_id)
             .bind(&id)
             .bind(&line.inventory_item_id)
@@ -1148,6 +1201,8 @@ pub async fn create_supplier_return(
             .bind(item.try_get::<String, _>("name")?)
             .bind(line.returned_quantity)
             .bind(line.unit_cost_minor)
+            .bind(order_line_id)
+            .bind(receipt_line_id)
             .execute(&mut *tx)
             .await?;
     }
@@ -1491,20 +1546,30 @@ pub async fn update_supplier_return(
         .bind(&input.return_id)
         .execute(&mut *tx)
         .await?;
+    let supplier_id: String = sqlx::query_scalar(
+        "SELECT supplier_id FROM supplier_returns WHERE id=?",
+    ).bind(&input.return_id).fetch_one(&mut *tx).await?;
+    let mut seen_items = std::collections::HashSet::new();
     for line in &input.lines {
         if line.inventory_item_id.len() != 36
             || line.returned_quantity < 1
             || line.unit_cost_minor < 0
+            || !seen_items.insert(line.inventory_item_id.clone())
         {
             tx.rollback().await?;
             return Err(AppError::invalid_input());
         }
         let item = sqlx::query("SELECT sku, name FROM inventory_items WHERE id = ?")
             .bind(&line.inventory_item_id)
-            .fetch_one(&mut *tx)
-            .await?;
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(AppError::invalid_input)?;
+        let (order_line_id, receipt_line_id) = resolve_unbilled_receipt_source(
+            &mut tx, &supplier_id, &line.inventory_item_id,
+            line.returned_quantity, line.unit_cost_minor,
+        ).await?;
         let line_id = new_id()?;
-        sqlx::query("INSERT INTO supplier_return_lines (id, supplier_return_id, inventory_item_id, sku_snapshot, name_snapshot, returned_quantity, unit_cost_minor) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO supplier_return_lines (id, supplier_return_id, inventory_item_id, sku_snapshot, name_snapshot, returned_quantity, unit_cost_minor, purchase_order_line_id, purchase_receipt_line_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(line_id)
             .bind(&input.return_id)
             .bind(&line.inventory_item_id)
@@ -1512,6 +1577,8 @@ pub async fn update_supplier_return(
             .bind(item.try_get::<String, _>("name")?)
             .bind(line.returned_quantity)
             .bind(line.unit_cost_minor)
+            .bind(order_line_id)
+            .bind(receipt_line_id)
             .execute(&mut *tx)
             .await?;
     }
