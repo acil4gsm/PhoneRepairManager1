@@ -49,7 +49,9 @@ export default function AuditLog({ token, canRead, colors, t }: Props) {
   }, [token, t])
 
   useEffect(() => {
-    if (canRead && token && isTauri()) void refresh(0)
+    if (canRead && token && isTauri()) {
+      queueMicrotask(() => { void refresh(0) })
+    }
   }, [canRead, token, refresh])
 
   if (!canRead) {
