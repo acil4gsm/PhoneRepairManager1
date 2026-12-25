@@ -1038,12 +1038,8 @@ mod tests {
         fs::write(&database_path, b"replacement database").unwrap();
         fs::write(&rollback_path, b"original database").unwrap();
 
-        rollback_restore_after_key_store_failure(
-            &database_path,
-            &staged_path,
-            &rollback_path,
-        )
-        .unwrap();
+        rollback_restore_after_key_store_failure(&database_path, &staged_path, &rollback_path)
+            .unwrap();
 
         assert_eq!(fs::read(&database_path).unwrap(), b"original database");
         assert_eq!(fs::read(&staged_path).unwrap(), b"replacement database");
@@ -1099,12 +1095,8 @@ mod tests {
         fs::write(&staged_path, b"replacement database").unwrap();
         fs::write(&rollback_path, b"original database").unwrap();
 
-        rollback_restore_after_key_store_failure(
-            &database_path,
-            &staged_path,
-            &rollback_path,
-        )
-        .unwrap();
+        rollback_restore_after_key_store_failure(&database_path, &staged_path, &rollback_path)
+            .unwrap();
 
         assert_eq!(fs::read(&database_path).unwrap(), b"original database");
         assert_eq!(fs::read(&staged_path).unwrap(), b"replacement database");
