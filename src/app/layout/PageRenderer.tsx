@@ -88,6 +88,7 @@ export default function PageRenderer({
   canReadUsers,
   canManageUsers,
   canManageRoles,
+  canReadAudit,
 }: PageRendererProps) {
   return (
     <Suspense
