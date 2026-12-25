@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { ClipboardList, RefreshCw, ShoppingCart, Wallet } from 'lucide-react'
 import type { ThemeColors, ThemeConfig } from '../../app/config/theme'
 import type { Language, TranslationKey } from '../../app/i18n'
 import { formatCurrencyMinorUnits, parseMinorUnits } from '../inventory/money'
 import FinanceAdvancedActions from './FinanceAdvancedActions'
+import { calculateSupplierBillReceiptSelection, type SupplierBillableReceiptLine } from './supplierBillForm'
 
 type Mode = 'sales' | 'expenses' | 'reports'
 interface Props { mode: Mode; token: string | null; permissions: string[]; language: Language; theme: ThemeConfig; colors: ThemeColors; t: (key: TranslationKey) => string }
@@ -15,7 +16,6 @@ interface CashSession { id: string; opened_at_utc: string; opening_cash_minor: n
 interface FxRate { id: string; currency_code: string; rate_micros: number; effective_at_utc: string }
 interface Supplier { id: string; supplier_code: string; name: string }
 interface PurchaseOrder { id: string; po_number: string; supplier_id: string; status: string }
-interface BillableReceiptLine { purchase_receipt_line_id: string; receipt_number: string; purchase_order_line_id: string; sku_snapshot: string; name_snapshot: string; received_quantity: number; invoiced_quantity: number; remaining_quantity: number; unit_cost_minor: number }
 interface SupplierBill { id: string; bill_number: string; supplier_id: string; supplier_name: string; base_total_minor: number; paid_base_minor: number; balance_base_minor: number; status: string; due_at_utc: string | null }
 interface Summary { sales_base_minor: number; payments_base_minor: number; receivables_base_minor: number; payables_base_minor: number; expenses_minor: number; refunds_base_minor: number }
 interface FinanceReport { sales_base_minor: number; credit_notes_base_minor: number; net_sales_base_minor: number; cogs_base_minor: number; gross_profit_base_minor: number; payments_base_minor: number; refunds_base_minor: number; expenses_base_minor: number; supplier_payments_base_minor: number; net_cash_flow_base_minor: number; receivables_base_minor: number; payables_base_minor: number }
@@ -34,8 +34,10 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([])
   const [billPurchaseOrderId, setBillPurchaseOrderId] = useState('')
-  const [billableReceiptLines, setBillableReceiptLines] = useState<BillableReceiptLine[]>([])
+  const [billableReceiptLines, setBillableReceiptLines] = useState<SupplierBillableReceiptLine[]>([])
   const [billLineQuantities, setBillLineQuantities] = useState<Record<string, string>>({})
+  const [billReceiptLinesLoading, setBillReceiptLinesLoading] = useState(false)
+  const billReceiptRequestId = useRef(0)
   const [bills, setBills] = useState<SupplierBill[]>([])
   const [summary, setSummary] = useState<Summary | null>(null)
   const [financeReport, setFinanceReport] = useState<FinanceReport | null>(null)
@@ -199,29 +201,37 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
   }
 
   async function selectBillPurchaseOrder(purchaseOrderId: string) {
+    const requestId = ++billReceiptRequestId.current
     setBillPurchaseOrderId(purchaseOrderId)
     setBillableReceiptLines([])
     setBillLineQuantities({})
-    if (!purchaseOrderId || !token) return
+    setError('')
+    if (!purchaseOrderId || !token) {
+      setBillReceiptLinesLoading(false)
+      return
+    }
+    setBillReceiptLinesLoading(true)
     try {
-      const lines = await invoke<BillableReceiptLine[]>('list_supplier_billable_receipt_lines', { token, purchaseOrderId })
-      setBillableReceiptLines(lines)
-    } catch { setError(t('finance.error')) }
+      const lines = await invoke<SupplierBillableReceiptLine[]>('list_supplier_billable_receipt_lines', { token, purchaseOrderId })
+      if (requestId === billReceiptRequestId.current) setBillableReceiptLines(lines)
+    } catch {
+      if (requestId === billReceiptRequestId.current) setError(t('finance.receiptLinesLoadFailed'))
+    } finally {
+      if (requestId === billReceiptRequestId.current) setBillReceiptLinesLoading(false)
+    }
   }
 
-  const billReceiptTotal = billableReceiptLines.reduce((sum, line) => {
-    const quantity = Number(billLineQuantities[line.purchase_receipt_line_id] || 0)
-    return sum + (Number.isSafeInteger(quantity) && quantity > 0 ? quantity * line.unit_cost_minor : 0)
-  }, 0)
+  const billReceiptSelection = calculateSupplierBillReceiptSelection(billableReceiptLines, billLineQuantities)
+  const billReceiptTotal = billReceiptSelection?.totalMinor ?? 0
 
   async function submitBill(event: FormEvent) {
     event.preventDefault()
-    const amount = billPurchaseOrderId ? billReceiptTotal : parseMinorUnits(billAmount)
-    const selectedLines = billableReceiptLines.flatMap(line => {
-      const quantity = Number(billLineQuantities[line.purchase_receipt_line_id] || 0)
-      return Number.isSafeInteger(quantity) && quantity > 0 ? [{ purchase_receipt_line_id: line.purchase_receipt_line_id, invoiced_quantity: quantity }] : []
-    })
-    if (!token || !supplierId || amount === null || amount <= 0 || !Number.isSafeInteger(amount) || (billPurchaseOrderId && (selectedLines.length === 0 || selectedLines.some(selected => selected.invoiced_quantity > (billableReceiptLines.find(line => line.purchase_receipt_line_id === selected.purchase_receipt_line_id)?.remaining_quantity ?? 0))))) { setError(t('finance.invalidAmount')); return }
+    const selectedLines = billReceiptSelection?.lines ?? []
+    const amount = billPurchaseOrderId ? billReceiptSelection?.totalMinor ?? null : parseMinorUnits(billAmount)
+    if (!token || !supplierId || amount === null || amount <= 0 || !Number.isSafeInteger(amount) || billReceiptLinesLoading || (billPurchaseOrderId && (!billReceiptSelection || selectedLines.length === 0))) {
+      setError(billPurchaseOrderId ? t('finance.quantityMustBeWithinRemaining') : t('finance.invalidAmount'))
+      return
+    }
     setBusy(true); setError('')
     try {
       await invoke('create_supplier_bill', { token, input: { bill_number: billNumber, supplier_id: supplierId, purchase_order_id: billPurchaseOrderId || null, currency_code: 'DZD', total_minor: amount, lines: billPurchaseOrderId ? selectedLines : null, due_at_utc: billDueDate ? new Date(`${billDueDate}T23:59:59Z`).toISOString() : null, description: billDescription } })
@@ -339,14 +349,14 @@ export default function FinanceWorkspace({ mode, token, permissions, language, t
           {canManageBills && <form onSubmit={submitBill} className="rounded-2xl border p-4 space-y-3" style={cardStyle}>
             <h2 className="font-semibold">{t('finance.newSupplierBill')}</h2>
             <div className="grid gap-3 md:grid-cols-2"><select required value={supplierId} onChange={e=>{setSupplierId(e.target.value);void selectBillPurchaseOrder('')}} className="rounded-lg border px-3 py-2" style={cardStyle}><option value="">{t('finance.selectSupplier')}</option>{suppliers.map(s=><option key={s.id} value={s.id}>{s.name} · {s.supplier_code}</option>)}</select>{permissions.includes('purchasing.read')&&<select value={billPurchaseOrderId} onChange={e=>void selectBillPurchaseOrder(e.target.value)} className="rounded-lg border px-3 py-2" style={cardStyle}><option value="">{t('finance.purchaseOrderLink')}</option>{purchaseOrders.filter(order=>order.supplier_id===supplierId&&['partially_received','received'].includes(order.status)).map(order=><option key={order.id} value={order.id}>{order.po_number}</option>)}</select>}{billPurchaseOrderId&&<div className="md:col-span-2 space-y-2 rounded-xl border p-3" style={{borderColor:colors.border}}>
-              <p className="text-sm font-medium">{t('finance.purchaseOrderLineNote')}</p>
+              <p className="text-sm font-medium">{t('finance.purchaseOrderLineNote')}</p><p className="text-xs" style={{color:colors.muted}}>{t('finance.quantityMustBeWithinRemaining')}</p>
               {billableReceiptLines.length===0?<p className="text-sm" style={{color:colors.muted}}>{t('finance.error')}</p>:billableReceiptLines.map(line=><div key={line.purchase_receipt_line_id} className="grid grid-cols-1 gap-2 border-b py-2 text-sm md:grid-cols-[minmax(0,1fr)_7rem_8rem]" style={{borderColor:colors.border}}>
-                <div><p className="font-medium">{line.sku_snapshot} · {line.name_snapshot}</p><p style={{color:colors.muted}}>{line.receipt_number} · {t('purchasing.quantity')}: {line.received_quantity} · {t('finance.amount')}: {formatFor(line.unit_cost_minor,'DZD')}</p><p className="text-xs" style={{color:colors.muted}}>{t('finance.remaining')}: {line.remaining_quantity}</p></div>
-                <input aria-label={line.name_snapshot} type="number" min="0" max={line.remaining_quantity} step="1" value={billLineQuantities[line.purchase_receipt_line_id]??''} onChange={e=>setBillLineQuantities(values=>({...values,[line.purchase_receipt_line_id]:e.target.value}))} disabled={line.remaining_quantity<=0} placeholder="0" className="rounded-lg border px-3 py-2" style={cardStyle}/>
+                <div><p className="font-medium">{line.sku_snapshot} · {line.name_snapshot}</p><p style={{color:colors.muted}}>{t('finance.receiptNumber')}: {line.receipt_number}</p><p className="text-xs" style={{color:colors.muted}}>{t('finance.receivedQuantity')}: {line.received_quantity} · {t('finance.alreadyInvoiced')}: {line.invoiced_quantity} · {t('finance.remaining')}: {line.remaining_quantity}</p><p className="text-xs" style={{color:colors.muted}}>{t('finance.unitCost')}: {formatFor(line.unit_cost_minor,'DZD')}</p></div>
+                <input aria-label={line.name_snapshot} type="number" min="0" max={line.remaining_quantity} step="1" value={billLineQuantities[line.purchase_receipt_line_id]??''} onChange={e=>setBillLineQuantities(values=>({...values,[line.purchase_receipt_line_id]:e.target.value}))} disabled={line.remaining_quantity<=0} placeholder="0" aria-label={`${t('finance.invoiceQuantity')} — ${line.name_snapshot}`} className="rounded-lg border px-3 py-2" style={cardStyle}/>
                 <p className="self-center text-end">{formatFor(line.unit_cost_minor * Math.max(0,Number(billLineQuantities[line.purchase_receipt_line_id]||0)), 'DZD')}</p>
               </div>)}
-            </div>}<input required value={billNumber} onChange={e=>setBillNumber(e.target.value)} placeholder={t('finance.billNumber')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required value={billDescription} onChange={e=>setBillDescription(e.target.value)} placeholder={t('finance.descriptionField')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required value={billPurchaseOrderId ? (billReceiptTotal / 100).toFixed(2) : billAmount} onChange={e=>setBillAmount(e.target.value)} readOnly={Boolean(billPurchaseOrderId)} inputMode="decimal" placeholder={t('finance.amount')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input type="date" value={billDueDate} onChange={e=>setBillDueDate(e.target.value)} className="rounded-lg border px-3 py-2" style={cardStyle}/></div>
-            <button disabled={busy} className="rounded-xl px-4 py-2 text-sm" style={buttonStyle}>{t('finance.postBill')}</button>
+            </div>}<input required value={billNumber} onChange={e=>setBillNumber(e.target.value)} placeholder={t('finance.billNumber')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required value={billDescription} onChange={e=>setBillDescription(e.target.value)} placeholder={t('finance.descriptionField')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input required aria-label={t('finance.amount')} value={billPurchaseOrderId ? (billReceiptTotal / 100).toFixed(2) : billAmount} onChange={e=>setBillAmount(e.target.value)} readOnly={Boolean(billPurchaseOrderId)} inputMode="decimal" placeholder={t('finance.amount')} className="rounded-lg border px-3 py-2" style={cardStyle}/><input type="date" value={billDueDate} onChange={e=>setBillDueDate(e.target.value)} className="rounded-lg border px-3 py-2" style={cardStyle}/></div>
+            <button disabled={busy || billReceiptLinesLoading || (Boolean(billPurchaseOrderId) && (!billReceiptSelection || billReceiptSelection.lines.length===0 || billReceiptSelection.totalMinor<=0))} className="rounded-xl px-4 py-2 text-sm" style={buttonStyle}>{t('finance.postBill')}</button>
           </form>}
           {canReadBills && <section className="rounded-2xl border p-4" style={cardStyle}><h2 className="mb-3 font-semibold">{t('finance.supplierBills')}</h2><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr style={{color:colors.muted}}><th className="p-2 text-start">{t('finance.billNumber')}</th><th className="p-2 text-start">{t('finance.supplier')}</th><th className="p-2 text-end">{t('finance.balance')}</th><th className="p-2 text-end">{t('finance.status')}</th><th/></tr></thead><tbody>{bills.map(b=><tr key={b.id} className="border-t" style={{borderColor:colors.border}}><td className="p-2">{b.bill_number}</td><td className="p-2">{b.supplier_name}</td><td className="p-2 text-end">{format(b.balance_base_minor)}</td><td className="p-2 text-end">{t(`finance.billStatus.${b.status}` as TranslationKey)}</td><td className="p-2 text-end">{canManageBills&&b.balance_base_minor>0?<div className="flex items-center justify-end gap-2"><input aria-label={t('finance.partialPaymentAmount')} value={billPaymentAmounts[b.id]??''} onChange={e=>setBillPaymentAmounts(values=>({...values,[b.id]:e.target.value}))} inputMode="decimal" placeholder={format(b.balance_base_minor)} className="w-28 rounded-lg border px-2 py-1 text-end" style={cardStyle}/><button onClick={()=>void payBill(b)} disabled={busy} className="underline">{t('finance.payBill')}</button></div>:null}</td></tr>)}</tbody></table></div></section>}
         </>
