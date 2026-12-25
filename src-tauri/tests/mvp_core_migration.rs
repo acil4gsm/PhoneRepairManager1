@@ -955,6 +955,21 @@ fn supplier_credit_note_lines_must_belong_to_the_exact_source_bill() {
             .execute(&pool).await;
         assert!(exact_bill.is_ok(), "a credit note line from its own source bill should be accepted");
 
+        sqlx::query("UPDATE supplier_credit_notes SET status='posted',posted_by_user_id=?,posted_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?")
+            .bind(user_id).bind(note_id).execute(&pool).await.unwrap();
+
+        let second_note_id = "00000000-0000-4000-8000-000000000911";
+        sqlx::query("INSERT INTO supplier_credit_notes(id,credit_note_number,supplier_bill_id,supplier_id,currency_code,fx_rate_micros,total_minor,base_total_minor,reason,created_by_user_id) VALUES(?,?,?,?,'DZD',1000000,1000,1000,'Quantity over-credit test',?)")
+            .bind(second_note_id).bind("CN-OVER-CREDIT").bind(bill_a).bind(supplier_id).bind(user_id)
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO supplier_credit_note_lines(id,supplier_credit_note_id,supplier_bill_line_id,inventory_item_id,sku_snapshot,name_snapshot,credited_quantity,unit_cost_minor,amount_minor,base_amount_minor) VALUES(?,?,?,?,?,?,2,500,1000,1000)")
+            .bind("00000000-0000-4000-8000-000000000912")
+            .bind(second_note_id).bind(line_a).bind(item_id).bind("CN-ITEM").bind("Credit Note Item")
+            .execute(&pool).await.unwrap();
+        let over_credit_post = sqlx::query("UPDATE supplier_credit_notes SET status='posted',posted_by_user_id=?,posted_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?")
+            .bind(user_id).bind(second_note_id).execute(&pool).await;
+        assert!(over_credit_post.is_err(), "posting must reject cumulative credits above the invoiced quantity and amount");
+
         pool.close().await;
     });
 }
