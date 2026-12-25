@@ -101,9 +101,9 @@ pub async fn apply_supplier_credit_to_bill(
 
     let note = sqlx::query("SELECT supplier_id,status FROM supplier_credit_notes WHERE id=?")
         .bind(&input.supplier_credit_note_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(AppError::invalid_input)?;
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(AppError::invalid_input)?;
     let supplier_id: String = note.try_get("supplier_id")?;
     let note_status: String = note.try_get("status")?;
     if note_status != "posted" {
@@ -114,9 +114,9 @@ pub async fn apply_supplier_credit_to_bill(
     let bill =
         sqlx::query("SELECT supplier_id,base_total_minor,status FROM supplier_bills WHERE id=?")
             .bind(&input.supplier_bill_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(AppError::invalid_input)?;
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(AppError::invalid_input)?;
     let bill_supplier: String = bill.try_get("supplier_id")?;
     let bill_total: i64 = bill.try_get("base_total_minor")?;
     let bill_status: String = bill.try_get("status")?;
