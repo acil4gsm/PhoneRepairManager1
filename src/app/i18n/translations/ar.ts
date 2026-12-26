@@ -372,6 +372,7 @@ const ar: Record<keyof typeof en, string> = {
   'finance.receiptNumber': "إيصال الاستلام",
   'finance.receivedQuantity': "المستلم",
   'finance.alreadyInvoiced': "المفوتر سابقاً",
+  'finance.returnedQuantity': "المرتجع",
   'finance.unitCost': "تكلفة الوحدة",
   'finance.invoiceQuantity': "الكمية المراد فوترتها",
   'finance.lineTotal': "إجمالي البند",
