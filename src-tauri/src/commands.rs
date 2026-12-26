@@ -4260,7 +4260,7 @@ mod repair_command_rbac_tests {
     }
 
     #[test]
-    fn repair_mutation_commands_deny_technician_on_direct_invocation() {
+    fn repair_mutation_commands_deny_salesperson_on_direct_invocation() {
         run(async {
             let pool = SqlitePoolOptions::new()
                 .max_connections(1)
