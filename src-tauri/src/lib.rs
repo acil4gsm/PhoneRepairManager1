@@ -129,11 +129,12 @@ pub fn run() {
             finance::create_bank_reconciliation,
             finance::list_bank_reconciliations,
             finance::get_finance_report
-        ])
+        ]);
+
     #[cfg(feature = "wdio")]
     let builder = builder.plugin(tauri_plugin_wdio::init());
 
-        .setup(|app| {
+    let builder = builder.setup(|app| {
             // Always register a startup state so initialization failures can be
             // rendered by the frontend instead of aborting Tauri setup.
             let startup_state = match app.path().app_data_dir() {
