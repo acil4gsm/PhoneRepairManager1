@@ -990,7 +990,7 @@ mod permission_matrix_tests {
                 assert!(
                     require_permission(&mut connection, &technician.token, allowed_permission)
                         .await
-                    .is_ok(),
+                        .is_ok(),
                     "role {role_code} should pass the enforcement path for {allowed_permission}"
                 );
 
