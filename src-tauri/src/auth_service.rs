@@ -988,12 +988,8 @@ mod permission_matrix_tests {
 
                 let allowed_permission = granted_permissions[0];
                 assert!(
-                    require_permission(
-                        &mut connection,
-                        &technician.token,
-                        allowed_permission
-                    )
-                    .await
+                    require_permission(&mut connection, &technician.token, allowed_permission)
+                        .await
                     .is_ok(),
                     "role {role_code} should pass the enforcement path for {allowed_permission}"
                 );
@@ -1005,12 +1001,8 @@ mod permission_matrix_tests {
                     .expect("every role must have at least one denied permission");
                 assert!(
                     matches!(
-                        require_permission(
-                            &mut connection,
-                            &technician.token,
-                            denied_permission
-                        )
-                        .await,
+                        require_permission(&mut connection, &technician.token, denied_permission)
+                            .await,
                         Err(AuthServiceError::PermissionDenied)
                     ),
                     "role {role_code} must be denied {denied_permission}"
