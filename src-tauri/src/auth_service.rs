@@ -937,6 +937,23 @@ mod permission_matrix_tests {
                 .await
                 .expect("current matrix role should be assigned");
 
+                let assigned_roles: Vec<String> = sqlx::query_scalar(
+                    "SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ? ORDER BY r.code",
+                )
+                .bind(&technician_id)
+                .fetch_all(&mut *connection)
+                .await
+                .expect("assigned role codes should be readable");
+                assert_eq!(
+                    assigned_roles,
+                    vec![role_code],
+                    "role assignment should be exclusive for {role_code}"
+                );
+
+                let actual_permissions = fetch_permissions(&mut connection, &technician_id)
+                    .await
+                    .expect("assigned permissions should be readable");
+
                 for permission in permission_codes {
                     let result =
                         require_permission(&mut connection, &technician.token, permission).await;
@@ -948,7 +965,7 @@ mod permission_matrix_tests {
                     } else {
                         assert!(
                             matches!(result, Err(AuthServiceError::PermissionDenied)),
-                            "role {role_code} must not receive {permission}"
+                            "role {role_code} must not receive {permission}; actual permissions: {actual_permissions:?}"
                         );
                     }
                 }
