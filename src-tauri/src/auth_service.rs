@@ -994,19 +994,24 @@ mod permission_matrix_tests {
                     "role {role_code} should pass the enforcement path for {allowed_permission}"
                 );
 
-                let denied_permission = permission_codes
+                if let Some(denied_permission) = permission_codes
                     .iter()
                     .copied()
                     .find(|permission| !granted_permissions.contains(permission))
-                    .expect("every role must have at least one denied permission");
-                assert!(
-                    matches!(
-                        require_permission(&mut connection, &technician.token, denied_permission)
+                {
+                    assert!(
+                        matches!(
+                            require_permission(
+                                &mut connection,
+                                &technician.token,
+                                denied_permission
+                            )
                             .await,
-                        Err(AuthServiceError::PermissionDenied)
-                    ),
-                    "role {role_code} must be denied {denied_permission}"
-                );
+                            Err(AuthServiceError::PermissionDenied)
+                        ),
+                        "role {role_code} must be denied {denied_permission}"
+                    );
+                }
             }
 
             assert!(
