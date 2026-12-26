@@ -483,6 +483,7 @@ pub struct SupplierBillableReceiptLineRecord {
     pub name_snapshot: String,
     pub received_quantity: i64,
     pub invoiced_quantity: i64,
+    pub returned_quantity: i64,
     pub remaining_quantity: i64,
     pub unit_cost_minor: i64,
 }
@@ -522,6 +523,11 @@ pub async fn list_supplier_billable_receipt_lines(
                           JOIN supplier_bills sb ON sb.id=sbl.bill_id
                           WHERE sbl.purchase_receipt_line_id=prl.id
                             AND sb.status<>'cancelled'),0) AS invoiced_quantity,
+                COALESCE((SELECT SUM(srl.returned_quantity)
+                          FROM supplier_return_lines srl
+                          JOIN supplier_returns sr ON sr.id=srl.supplier_return_id
+                          WHERE srl.purchase_receipt_line_id=prl.id
+                            AND sr.status='posted'),0) AS returned_quantity,
                 prl.unit_cost_minor
          FROM purchase_receipt_lines prl
          JOIN purchase_receipts pr ON pr.id=prl.receipt_id
@@ -532,6 +538,7 @@ pub async fn list_supplier_billable_receipt_lines(
     rows.into_iter().map(|row| {
         let received: i64 = row.try_get("received_quantity")?;
         let invoiced: i64 = row.try_get("invoiced_quantity")?;
+        let returned: i64 = row.try_get("returned_quantity")?;
         Ok(SupplierBillableReceiptLineRecord {
             purchase_receipt_line_id: row.try_get("purchase_receipt_line_id")?,
             receipt_number: row.try_get("receipt_number")?,
@@ -540,7 +547,8 @@ pub async fn list_supplier_billable_receipt_lines(
             name_snapshot: row.try_get("name_snapshot")?,
             received_quantity: received,
             invoiced_quantity: invoiced,
-            remaining_quantity: received.saturating_sub(invoiced),
+            returned_quantity: returned,
+            remaining_quantity: received.saturating_sub(invoiced).saturating_sub(returned),
             unit_cost_minor: row.try_get("unit_cost_minor")?,
         })
     }).collect::<Result<Vec<_>, sqlx::Error>>().map_err(AppError::from)
@@ -642,9 +650,19 @@ pub async fn create_supplier_bill(
                      JOIN supplier_bills sb ON sb.id=sbl.bill_id
                      WHERE sbl.purchase_receipt_line_id=? AND sb.status<>'cancelled'"
                 ).bind(&line.purchase_receipt_line_id).fetch_one(&mut *tx).await?;
+                let already_returned: i64 = sqlx::query_scalar(
+                    "SELECT COALESCE(SUM(srl.returned_quantity),0)
+                     FROM supplier_return_lines srl
+                     JOIN supplier_returns sr ON sr.id=srl.supplier_return_id
+                     WHERE srl.purchase_receipt_line_id=? AND sr.status='posted'"
+                ).bind(&line.purchase_receipt_line_id).fetch_one(&mut *tx).await?;
+                let remaining_to_invoice = received
+                    .checked_sub(already_invoiced)
+                    .and_then(|remaining| remaining.checked_sub(already_returned))
+                    .unwrap_or(-1);
                 if source_order != purchase_order_id
                     || receipt_status != "posted"
-                    || line.invoiced_quantity > received.checked_sub(already_invoiced).unwrap_or(-1)
+                    || line.invoiced_quantity > remaining_to_invoice
                 {
                     tx.rollback().await?;
                     return Err(AppError::invalid_input());
