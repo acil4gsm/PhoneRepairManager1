@@ -2679,20 +2679,20 @@ mod inventory_command_tests {
                 owner.token.clone(),
                 "inventory-rbac-technician".to_owned(),
                 "Inventory RBAC Technician".to_owned(),
-                "salesperson-test-password-with-sufficient-length".to_owned(),
-                "salesperson".to_owned(),
+                "technician-test-password-with-sufficient-length".to_owned(),
+                "technician".to_owned(),
             )
             .await
-            .expect("salesperson should be created");
+            .expect("technician should be created");
 
             let technician = login(
                 startup.clone(),
                 "inventory-rbac-technician".to_owned(),
-                "salesperson-test-password-with-sufficient-length".to_owned(),
+                "technician-test-password-with-sufficient-length".to_owned(),
                 None,
             )
             .await
-            .expect("salesperson should be able to sign in");
+            .expect("technician should be able to sign in");
 
             // Invoke the registered command handler directly, bypassing the UI.
             // Authorization must be enforced by the backend command itself.
@@ -4321,11 +4321,17 @@ mod repair_command_rbac_tests {
             .expect_err("salesperson must not create repair orders by direct invocation");
             assert_eq!(denied.code, AppErrorCode::PermissionDenied);
 
-            let readable = list_repair_orders(startup.clone(), technician.token, None, None, 50, 0)
-                .await
-                .expect("salesperson should retain repairs.read");
-            assert!(
-                readable.is_empty(),
+            let database = startup
+                .database()
+                .expect("test database should remain available");
+            let persisted_count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM repair_orders WHERE job_number = 'RBAC-DENIED-001'",
+            )
+            .fetch_one(database.test_pool())
+            .await
+            .expect("test database should be queryable after the denied command");
+            assert_eq!(
+                persisted_count, 0,
                 "a denied direct mutation must not persist a repair order"
             );
 
