@@ -135,49 +135,49 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_wdio::init());
 
     let builder = builder.setup(|app| {
-            // Always register a startup state so initialization failures can be
-            // rendered by the frontend instead of aborting Tauri setup.
-            let startup_state = match app.path().app_data_dir() {
-                Ok(app_data_dir) => match std::fs::create_dir_all(&app_data_dir) {
-                    Ok(()) => {
-                        let database_path = app_data_dir.join("phone_repair_manager.db");
+        // Always register a startup state so initialization failures can be
+        // rendered by the frontend instead of aborting Tauri setup.
+        let startup_state = match app.path().app_data_dir() {
+            Ok(app_data_dir) => match std::fs::create_dir_all(&app_data_dir) {
+                Ok(()) => {
+                    let database_path = app_data_dir.join("phone_repair_manager.db");
 
-                        match tauri::async_runtime::block_on(database::DatabaseState::initialize(
-                            &database_path,
-                        )) {
-                            Ok(database) => AppStartupState::ready(database),
-                            Err(error) => {
-                                let error_code = startup::classify_database_error(error.as_ref());
-                                log::error!(
-                                    "database initialization failed ({error_code:?}): {error}"
-                                );
-                                AppStartupState::failed_with_database_path(
-                                    error_code,
-                                    database_path,
-                                )
-                            }
+                    match tauri::async_runtime::block_on(database::DatabaseState::initialize(
+                        &database_path,
+                    )) {
+                        Ok(database) => AppStartupState::ready(database),
+                        Err(error) => {
+                            let error_code = startup::classify_database_error(error.as_ref());
+                            log::error!(
+                                "database initialization failed ({error_code:?}): {error}"
+                            );
+                            AppStartupState::failed_with_database_path(
+                                error_code,
+                                database_path,
+                            )
                         }
                     }
-                    Err(error) => {
-                        log::error!("application data directory could not be created: {error}");
-                        AppStartupState::failed(StartupErrorCode::AppDataUnavailable)
-                    }
-                },
+                }
                 Err(error) => {
-                    log::error!("application data directory could not be resolved: {error}");
+                    log::error!("application data directory could not be created: {error}");
                     AppStartupState::failed(StartupErrorCode::AppDataUnavailable)
                 }
-            };
-
-            app.manage(startup_state);
-            app.manage(backup_recovery::RecoverySetupState::default());
-            if app.state::<AppStartupState>().database().is_some()
-                && let Ok(app_data_dir) = app.path().app_data_dir()
-            {
-                backup_automation::start(app.handle().clone(), app_data_dir);
+            },
+            Err(error) => {
+                log::error!("application data directory could not be resolved: {error}");
+                AppStartupState::failed(StartupErrorCode::AppDataUnavailable)
             }
-            Ok(())
-        });
+        };
+
+        app.manage(startup_state);
+        app.manage(backup_recovery::RecoverySetupState::default());
+        if app.state::<AppStartupState>().database().is_some()
+            && let Ok(app_data_dir) = app.path().app_data_dir()
+        {
+            backup_automation::start(app.handle().clone(), app_data_dir);
+        }
+        Ok(())
+    });
 
     // A runtime/plugin construction failure can occur before a frontend window
     // exists. Log it and exit cleanly rather than panicking with expect().
