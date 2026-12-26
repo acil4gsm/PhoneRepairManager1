@@ -39,7 +39,7 @@ concurrency:
 jobs:
   windows-x64:
     name: Windows x64 desktop compile
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 90
 
     steps:
