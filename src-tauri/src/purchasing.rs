@@ -918,6 +918,22 @@ mod purchasing_command_tests {
                 .expect("first receipt line should be present")
                 .purchase_receipt_line_id.clone();
 
+            let legacy_over_returned_invoice = crate::finance::create_supplier_bill(
+                startup.clone(),
+                session.token.clone(),
+                crate::finance::CreateSupplierBillInput {
+                    bill_number: "BILL-TEST-GRNI-LEGACY-OVER".to_owned(),
+                    supplier_id: supplier.id.clone(),
+                    purchase_order_id: Some(order.id.clone()),
+                    currency_code: "DZD".to_owned(),
+                    total_minor: 3_640,
+                    due_at_utc: None,
+                    description: "Legacy aggregate path must exclude returned goods".to_owned(),
+                    lines: None,
+                },
+            ).await.expect_err("legacy aggregate supplier bills must also net posted returns");
+            assert_eq!(legacy_over_returned_invoice.code, crate::app_error::AppErrorCode::InvalidInput);
+
             let over_returned_invoice = crate::finance::create_supplier_bill(
                 startup.clone(),
                 session.token.clone(),
