@@ -84,29 +84,36 @@ describe('Phone Repair Manager desktop smoke workflow', () => {
         }
       }
       assert.ok(target, `Navigation item "${page}" must exist`)
-      // The sidebar has its own overflow container; scroll that container
-      // directly so WebDriver sees the navigation button inside the viewport.
-      await browser.execute(element => {
-        let ancestor = element.parentElement
-        while (ancestor) {
-          const overflowY = window.getComputedStyle(ancestor).overflowY
-          if (
-            (overflowY === 'auto' || overflowY === 'scroll') &&
-            ancestor.scrollHeight > ancestor.clientHeight
-          ) {
-            const elementRect = element.getBoundingClientRect()
-            const containerRect = ancestor.getBoundingClientRect()
-            if (elementRect.bottom > containerRect.bottom) {
-              ancestor.scrollTop += elementRect.bottom - containerRect.bottom
-            } else if (elementRect.top < containerRect.top) {
-              ancestor.scrollTop -= containerRect.top - elementRect.top
-            }
-            return
-          }
-          ancestor = ancestor.parentElement
+      // Sidebar navigation is inside its own flex scroll region. Align the
+      // requested button within that exact region before using WebDriver click.
+      const scrollState = await browser.execute(element => {
+        const sidebar = element.closest('aside')
+        const scrollRegion = sidebar?.querySelector('div.flex-1.overflow-y-auto')
+        if (!scrollRegion) {
+          return { ok: false, reason: 'sidebar scroll region not found' }
         }
-        element.scrollIntoView({ block: 'nearest' })
+        const elementRect = element.getBoundingClientRect()
+        const regionRect = scrollRegion.getBoundingClientRect()
+        scrollRegion.scrollTop += elementRect.top - regionRect.top - 12
+        const updatedElementRect = element.getBoundingClientRect()
+        const updatedRegionRect = scrollRegion.getBoundingClientRect()
+        return {
+          ok:
+            updatedElementRect.top >= updatedRegionRect.top - 1 &&
+            updatedElementRect.bottom <= updatedRegionRect.bottom + 1,
+          top: updatedElementRect.top,
+          bottom: updatedElementRect.bottom,
+          regionTop: updatedRegionRect.top,
+          regionBottom: updatedRegionRect.bottom,
+          scrollTop: scrollRegion.scrollTop,
+          scrollHeight: scrollRegion.scrollHeight,
+          clientHeight: scrollRegion.clientHeight,
+        }
       }, target)
+      assert.ok(
+        scrollState.ok,
+        `Navigation item "${page}" was not brought into the sidebar viewport: ${JSON.stringify(scrollState)}`,
+      )
       await target.waitForDisplayed({ timeout: 10000 })
       await target.click()
       await browser.waitUntil(async () => (await pageHeading.getText()) === page, {
