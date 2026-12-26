@@ -7,7 +7,6 @@ on:
       - "src/**"
       - "src-tauri/**"
       - "e2e/**"
-      - "e2e/**"
       - "package.json"
       - "package-lock.json"
       - "index.html"
@@ -20,6 +19,7 @@ on:
     paths:
       - "src/**"
       - "src-tauri/**"
+      - "e2e/**"
       - "package.json"
       - "package-lock.json"
       - "index.html"
