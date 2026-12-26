@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "wdio",
+  "description": "WebDriverIO-only permissions for desktop E2E builds",
+  "windows": ["main"],
+  "permissions": ["wdio:default"]
+}
