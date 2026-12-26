@@ -73,10 +73,7 @@ jobs:
             src-tauri -> target
 
       - name: Compile Tauri desktop application for Windows x64 with E2E-only bridge
-        shell: pwsh
-        run: |
-          $env:TAURI_CONFIG = '{"app":{"withGlobalTauri":true,"security":{"capabilities":["default","wdio"]}}}'
-          cargo build --release --locked --features custom-protocol,wdio --manifest-path src-tauri/Cargo.toml
+        run: cargo build --release --locked --features custom-protocol,wdio --manifest-path src-tauri/Cargo.toml
 
       - name: Generate deterministic desktop E2E npm lockfile
         run: npm install --prefix e2e --package-lock-only --ignore-scripts --no-audit --no-fund
