@@ -63,13 +63,13 @@ A successful GitHub CI run proves only the checks that ran. A Windows x64 compil
 
 The audited branch is `feature/mvp-windows-foundation`. CI evidence is tied to the exact commit SHA; historical runs are not substituted for later commits.
 
-- Commit `2683803cd9bebab9a88b1088a506d482fe880055`: Rust CI push run `51792792391` and PR run `51792796858` passed formatting, Rust tests, and Clippy. Windows x64 desktop build push run `51792792291` and PR run `51792796923` passed. Frontend CI PR run `51792796854` passed unit tests, ESLint, and production build.
-- This commit adds a negative-path integration assertion to the encrypted backup round-trip test: a corrupted archive passed to `stage_restore` must fail without leaving a staged database, restore marker, or rollback file. The assertion runs before any OS credential-store write is reached, so it does not require a CI keyring fixture.
-- The immediately preceding restore-lock correction commit `b4a243eb82ecd85cc966828ab78ee14413a57c59` also passed Rust CI, Windows x64 desktop build, and Frontend CI (push and PR runs).
-- CI compile/test success is not equivalent to Windows 10/11 installation, upgrade/uninstall, signing, Smart App Control, LAN, or full restore acceptance. Successful failure-path staging coverage does not replace a successful end-to-end restore activation drill.
-- Current audited PR head `5766c3c865dd9ce974c6482f4845d42815d8c77a` passed all applicable workflows: push Rust CI run `51809899553`, push Windows Desktop Build run `51809899559`, PR Rust CI run `51809906161`, PR Windows Desktop Build run `51809906058`, and PR Frontend CI run `51809906222`. All five runs completed with conclusion `success`.
-- The current PR head includes the GRNI test bind correction from `b1126a65e8f1c5c57e2a60d5819b7a45c13ef765` and adds an integration assertion that a supplier return cannot be posted twice. The test source was inspected at the exact PR head.
-- This evidence confirms CI on the PR head only. It does not establish line-level three-way matching, supplier credit-note support, production licensing, LAN Host/Client, successful full restore activation, Windows 10/11 installation, code-signing, or Smart App Control acceptance.
+- Audited PR head: `ab7ec205c71810357a24d26f183d40455928a23a` (2026-12-26).
+- Windows Desktop Build PR run [`51950834944`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51950834944) completed successfully. Its Windows x64 desktop compile job passed; the workflow's Windows UI smoke test also passed on this head. The smoke scenario covers first-run Super Admin setup, dashboard access, rendered navigation, sign-out, invalid-password rejection, and valid re-login with the retained page. It is not comprehensive CRUD E2E coverage of repair, inventory, purchasing, POS, or cash workflows.
+- Rust CI PR run [`51950835030`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51950835030) completed successfully: Rust tests/checks (including formatting and strict Clippy) and Rust dependency vulnerability audit both passed.
+- Frontend CI PR run [`51950834921`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51950834921) completed successfully.
+- CodeQL PR run [`51950834915`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51950834915) completed successfully for Rust, JavaScript/TypeScript, and Actions.
+- Full-history secret audit push run [`51950830399`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51950830399) completed successfully on the same head.
+- These runs establish only the checks they execute on this exact commit. They do not establish Windows 10/11 clean installation or upgrade, production backup/restore drills, line-level three-way invoice matching, comprehensive role-specific UI journeys, LAN Host/Client, production licensing, code-signing, or Smart App Control acceptance.
 
 ## Change control
 
