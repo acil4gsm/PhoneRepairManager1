@@ -370,6 +370,7 @@ const en = {
   'finance.receiptNumber': "Receipt",
   'finance.receivedQuantity': "Received",
   'finance.alreadyInvoiced': "Already invoiced",
+  'finance.returnedQuantity': "Returned",
   'finance.unitCost': "Unit cost",
   'finance.invoiceQuantity': "Invoice quantity",
   'finance.lineTotal': "Line total",
