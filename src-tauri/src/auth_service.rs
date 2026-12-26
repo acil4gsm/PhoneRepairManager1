@@ -774,55 +774,151 @@ mod permission_matrix_tests {
             // Exercise every seeded role against the complete static permission
             // catalogue, not just a few representative technician denials.
             let permission_codes = [
-                "users.read", "users.manage", "roles.manage",
-                "customers.read", "customers.write",
-                "devices.read", "devices.write",
-                "repairs.read", "repairs.manage",
-                "inventory.read", "inventory.manage",
-                "purchasing.read", "purchasing.manage",
-                "sales.read", "sales.create", "sales.return",
-                "payments.read", "payments.manage", "cash.manage",
-                "documents.issue", "reports.read", "audit.read",
-                "settings.manage", "backup.manage", "lan.manage",
+                "users.read",
+                "users.manage",
+                "roles.manage",
+                "customers.read",
+                "customers.write",
+                "devices.read",
+                "devices.write",
+                "repairs.read",
+                "repairs.manage",
+                "inventory.read",
+                "inventory.manage",
+                "purchasing.read",
+                "purchasing.manage",
+                "sales.read",
+                "sales.create",
+                "sales.return",
+                "payments.read",
+                "payments.manage",
+                "cash.manage",
+                "documents.issue",
+                "reports.read",
+                "audit.read",
+                "settings.manage",
+                "backup.manage",
+                "lan.manage",
             ];
             let role_matrix: [(&str, &[&str]); 7] = [
-                ("administrator", &[
-                    "users.read", "users.manage", "roles.manage",
-                    "customers.read", "customers.write", "devices.read", "devices.write",
-                    "repairs.read", "repairs.manage", "inventory.read", "inventory.manage",
-                    "purchasing.read", "purchasing.manage", "sales.read", "sales.create",
-                    "sales.return", "payments.read", "payments.manage", "cash.manage",
-                    "documents.issue", "reports.read", "audit.read", "settings.manage",
-                    "backup.manage", "lan.manage",
-                ]),
-                ("manager", &[
-                    "users.read", "customers.read", "customers.write", "devices.read",
-                    "devices.write", "repairs.read", "repairs.manage", "inventory.read",
-                    "inventory.manage", "purchasing.read", "purchasing.manage", "sales.read",
-                    "sales.create", "sales.return", "payments.read", "payments.manage",
-                    "cash.manage", "documents.issue", "reports.read", "audit.read", "backup.manage",
-                ]),
-                ("technician", &[
-                    "customers.read", "devices.read", "devices.write", "repairs.read",
-                    "repairs.manage", "inventory.read",
-                ]),
-                ("salesperson", &[
-                    "customers.read", "customers.write", "devices.read", "devices.write",
-                    "inventory.read", "sales.read", "sales.create", "documents.issue", "reports.read",
-                ]),
-                ("cashier", &[
-                    "customers.read", "sales.read", "sales.create", "sales.return",
-                    "payments.read", "payments.manage", "cash.manage", "documents.issue",
-                    "reports.read",
-                ]),
-                ("inventory_clerk", &[
-                    "inventory.read", "inventory.manage", "purchasing.read",
-                    "purchasing.manage", "reports.read",
-                ]),
-                ("viewer", &[
-                    "customers.read", "devices.read", "repairs.read", "inventory.read",
-                    "purchasing.read", "sales.read", "payments.read", "reports.read",
-                ]),
+                (
+                    "administrator",
+                    &[
+                        "users.read",
+                        "users.manage",
+                        "roles.manage",
+                        "customers.read",
+                        "customers.write",
+                        "devices.read",
+                        "devices.write",
+                        "repairs.read",
+                        "repairs.manage",
+                        "inventory.read",
+                        "inventory.manage",
+                        "purchasing.read",
+                        "purchasing.manage",
+                        "sales.read",
+                        "sales.create",
+                        "sales.return",
+                        "payments.read",
+                        "payments.manage",
+                        "cash.manage",
+                        "documents.issue",
+                        "reports.read",
+                        "audit.read",
+                        "settings.manage",
+                        "backup.manage",
+                        "lan.manage",
+                    ],
+                ),
+                (
+                    "manager",
+                    &[
+                        "users.read",
+                        "customers.read",
+                        "customers.write",
+                        "devices.read",
+                        "devices.write",
+                        "repairs.read",
+                        "repairs.manage",
+                        "inventory.read",
+                        "inventory.manage",
+                        "purchasing.read",
+                        "purchasing.manage",
+                        "sales.read",
+                        "sales.create",
+                        "sales.return",
+                        "payments.read",
+                        "payments.manage",
+                        "cash.manage",
+                        "documents.issue",
+                        "reports.read",
+                        "audit.read",
+                        "backup.manage",
+                    ],
+                ),
+                (
+                    "technician",
+                    &[
+                        "customers.read",
+                        "devices.read",
+                        "devices.write",
+                        "repairs.read",
+                        "repairs.manage",
+                        "inventory.read",
+                    ],
+                ),
+                (
+                    "salesperson",
+                    &[
+                        "customers.read",
+                        "customers.write",
+                        "devices.read",
+                        "devices.write",
+                        "inventory.read",
+                        "sales.read",
+                        "sales.create",
+                        "documents.issue",
+                        "reports.read",
+                    ],
+                ),
+                (
+                    "cashier",
+                    &[
+                        "customers.read",
+                        "sales.read",
+                        "sales.create",
+                        "sales.return",
+                        "payments.read",
+                        "payments.manage",
+                        "cash.manage",
+                        "documents.issue",
+                        "reports.read",
+                    ],
+                ),
+                (
+                    "inventory_clerk",
+                    &[
+                        "inventory.read",
+                        "inventory.manage",
+                        "purchasing.read",
+                        "purchasing.manage",
+                        "reports.read",
+                    ],
+                ),
+                (
+                    "viewer",
+                    &[
+                        "customers.read",
+                        "devices.read",
+                        "repairs.read",
+                        "inventory.read",
+                        "purchasing.read",
+                        "sales.read",
+                        "payments.read",
+                        "reports.read",
+                    ],
+                ),
             ];
 
             for (role_code, granted_permissions) in role_matrix {
@@ -842,7 +938,8 @@ mod permission_matrix_tests {
                 .expect("current matrix role should be assigned");
 
                 for permission in permission_codes {
-                    let result = require_permission(&mut connection, &technician.token, permission).await;
+                    let result =
+                        require_permission(&mut connection, &technician.token, permission).await;
                     if granted_permissions.contains(&permission) {
                         assert!(
                             result.is_ok(),
@@ -868,19 +965,28 @@ mod permission_matrix_tests {
                 .bind(&owner.user.id)
                 .execute(&mut *connection)
                 .await;
-            assert!(demotion.is_err(), "the Super Admin identity must not be demoted");
+            assert!(
+                demotion.is_err(),
+                "the Super Admin identity must not be demoted"
+            );
 
             let deactivation = sqlx::query("UPDATE users SET is_active = 0 WHERE id = ?")
                 .bind(&owner.user.id)
                 .execute(&mut *connection)
                 .await;
-            assert!(deactivation.is_err(), "the only Super Admin must not be deactivated");
+            assert!(
+                deactivation.is_err(),
+                "the only Super Admin must not be deactivated"
+            );
 
             let deletion = sqlx::query("DELETE FROM users WHERE id = ?")
                 .bind(&owner.user.id)
                 .execute(&mut *connection)
                 .await;
-            assert!(deletion.is_err(), "the Super Admin identity must not be deleted");
+            assert!(
+                deletion.is_err(),
+                "the Super Admin identity must not be deleted"
+            );
 
             let second_super_admin = sqlx::query(
                 "INSERT INTO users (id, username, username_normalized, display_name, password_hash, is_super_admin) VALUES (?, 'second.owner', 'second.owner', 'Second Owner', '$argon2id$fixture', 1)",
