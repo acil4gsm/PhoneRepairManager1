@@ -771,28 +771,98 @@ mod permission_matrix_tests {
             .await
             .expect("technician should authenticate");
 
+            // Exercise every seeded role against the complete static permission
+            // catalogue, not just a few representative technician denials.
+            let permission_codes = [
+                "users.read", "users.manage", "roles.manage",
+                "customers.read", "customers.write",
+                "devices.read", "devices.write",
+                "repairs.read", "repairs.manage",
+                "inventory.read", "inventory.manage",
+                "purchasing.read", "purchasing.manage",
+                "sales.read", "sales.create", "sales.return",
+                "payments.read", "payments.manage", "cash.manage",
+                "documents.issue", "reports.read", "audit.read",
+                "settings.manage", "backup.manage", "lan.manage",
+            ];
+            let role_matrix: [(&str, &[&str]); 7] = [
+                ("administrator", &[
+                    "users.read", "users.manage", "roles.manage",
+                    "customers.read", "customers.write", "devices.read", "devices.write",
+                    "repairs.read", "repairs.manage", "inventory.read", "inventory.manage",
+                    "purchasing.read", "purchasing.manage", "sales.read", "sales.create",
+                    "sales.return", "payments.read", "payments.manage", "cash.manage",
+                    "documents.issue", "reports.read", "audit.read", "settings.manage",
+                    "backup.manage", "lan.manage",
+                ]),
+                ("manager", &[
+                    "users.read", "customers.read", "customers.write", "devices.read",
+                    "devices.write", "repairs.read", "repairs.manage", "inventory.read",
+                    "inventory.manage", "purchasing.read", "purchasing.manage", "sales.read",
+                    "sales.create", "sales.return", "payments.read", "payments.manage",
+                    "cash.manage", "documents.issue", "reports.read", "audit.read", "backup.manage",
+                ]),
+                ("technician", &[
+                    "customers.read", "devices.read", "devices.write", "repairs.read",
+                    "repairs.manage", "inventory.read",
+                ]),
+                ("salesperson", &[
+                    "customers.read", "customers.write", "devices.read", "devices.write",
+                    "inventory.read", "sales.read", "sales.create", "documents.issue", "reports.read",
+                ]),
+                ("cashier", &[
+                    "customers.read", "sales.read", "sales.create", "sales.return",
+                    "payments.read", "payments.manage", "cash.manage", "documents.issue",
+                    "reports.read",
+                ]),
+                ("inventory_clerk", &[
+                    "inventory.read", "inventory.manage", "purchasing.read",
+                    "purchasing.manage", "reports.read",
+                ]),
+                ("viewer", &[
+                    "customers.read", "devices.read", "repairs.read", "inventory.read",
+                    "purchasing.read", "sales.read", "payments.read", "reports.read",
+                ]),
+            ];
+
+            for (role_code, granted_permissions) in role_matrix {
+                sqlx::query("DELETE FROM user_roles WHERE user_id = ?")
+                    .bind(&technician_id)
+                    .execute(&mut *connection)
+                    .await
+                    .expect("previous role assignment should be removed");
+                sqlx::query(
+                    "INSERT INTO user_roles (user_id, role_id, granted_by) SELECT ?, id, ? FROM roles WHERE code = ?",
+                )
+                .bind(&technician_id)
+                .bind(&owner.user.id)
+                .bind(role_code)
+                .execute(&mut *connection)
+                .await
+                .expect("current matrix role should be assigned");
+
+                for permission in permission_codes {
+                    let result = require_permission(&mut connection, &technician.token, permission).await;
+                    if granted_permissions.contains(&permission) {
+                        assert!(
+                            result.is_ok(),
+                            "role {role_code} should receive {permission}"
+                        );
+                    } else {
+                        assert!(
+                            matches!(result, Err(AuthServiceError::PermissionDenied)),
+                            "role {role_code} must not receive {permission}"
+                        );
+                    }
+                }
+            }
+
             assert!(
-                require_permission(&mut connection, &technician.token, "repairs.manage")
+                require_permission(&mut connection, &owner.token, "permission.not.seeded")
                     .await
                     .is_ok(),
-                "technicians must be able to manage repair workflows"
+                "the protected Super Admin override must remain independent of role grants"
             );
-            for denied in [
-                "inventory.manage",
-                "purchasing.manage",
-                "sales.create",
-                "users.manage",
-                "roles.manage",
-                "backup.manage",
-            ] {
-                assert!(
-                    matches!(
-                        require_permission(&mut connection, &technician.token, denied).await,
-                        Err(AuthServiceError::PermissionDenied)
-                    ),
-                    "technician must not receive {denied}"
-                );
-            }
 
             logout(&mut connection, &technician.token, None)
                 .await
