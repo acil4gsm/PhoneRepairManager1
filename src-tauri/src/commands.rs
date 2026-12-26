@@ -4294,7 +4294,7 @@ mod repair_command_rbac_tests {
             .await
             .expect("salesperson should be created");
 
-            let technician = login(
+            let salesperson = login(
                 startup.clone(),
                 "repair-rbac-salesperson".to_owned(),
                 "salesperson-test-password-with-sufficient-length".to_owned(),
@@ -4307,7 +4307,7 @@ mod repair_command_rbac_tests {
             // directly, without relying on frontend navigation or button guards.
             let denied = create_repair_order(
                 startup.clone(),
-                technician.token.clone(),
+                salesperson.token.clone(),
                 CreateRepairOrderInput {
                     job_number: "RBAC-DENIED-001".to_owned(),
                     customer_id: "11111111-1111-4111-8111-111111111111".to_owned(),
