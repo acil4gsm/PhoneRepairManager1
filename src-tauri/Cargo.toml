@@ -45,3 +45,7 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 tauri = { version = "2.13.1", features = ["test"] }
+
+[features]
+# Embed the production frontend assets when building the desktop binary outside the Tauri CLI.
+custom-protocol = ["tauri/custom-protocol"]
