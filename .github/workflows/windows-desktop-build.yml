@@ -6,6 +6,7 @@ on:
     paths:
       - "src/**"
       - "src-tauri/**"
+      - "e2e/**"
       - "package.json"
       - "package-lock.json"
       - "index.html"
@@ -67,3 +68,9 @@ jobs:
 
       - name: Compile Tauri desktop application for Windows x64
         run: cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Install pinned desktop E2E dependencies
+        run: npm install --prefix e2e --no-package-lock --no-audit --no-fund
+
+      - name: Run real Tauri desktop UI E2E
+        run: npm test --prefix e2e
