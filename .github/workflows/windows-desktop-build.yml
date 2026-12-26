@@ -70,8 +70,19 @@ jobs:
       - name: Compile Tauri desktop application for Windows x64
         run: cargo build --release --locked --features custom-protocol --manifest-path src-tauri/Cargo.toml
 
-      - name: Install pinned desktop E2E dependencies
-        run: npm install --prefix e2e --no-package-lock --no-audit --no-fund
+      - name: Generate deterministic desktop E2E npm lockfile
+        run: npm install --prefix e2e --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - name: Install locked desktop E2E dependencies
+        run: npm ci --prefix e2e --no-audit --no-fund
+
+      - name: Upload desktop E2E lockfile candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-e2e-lockfile-candidate
+          path: e2e/package-lock.json
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Run real Tauri desktop UI E2E
         run: npm test --prefix e2e
