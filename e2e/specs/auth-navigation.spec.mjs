@@ -59,7 +59,7 @@ describe('Phone Repair Manager desktop smoke workflow', () => {
       timeoutMsg: 'Super Admin bootstrap did not open the dashboard',
     })
 
-    const navigation = await $('aside nav button')
+    const navigation = await $( 'aside nav button' )
     const labels = []
     for (let index = 0; index < navigation.length; index += 1) {
       const text = await navigation[index].getText()
@@ -86,7 +86,7 @@ describe('Phone Repair Manager desktop smoke workflow', () => {
     for (const page of pages) {
       await browser.waitUntil(
         async () => {
-          const items = await $('aside nav button')
+          const items = await $( 'aside nav button' )
           for (const item of items) {
             const text = await item.getText().catch(() => '')
             const title = await item.getAttribute('title').catch(() => '')
