@@ -84,7 +84,29 @@ describe('Phone Repair Manager desktop smoke workflow', () => {
         }
       }
       assert.ok(target, `Navigation item "${page}" must exist`)
-      await target.scrollIntoView({ block: 'center' })
+      // The sidebar has its own overflow container; scroll that container
+      // directly so WebDriver sees the navigation button inside the viewport.
+      await browser.execute(element => {
+        let ancestor = element.parentElement
+        while (ancestor) {
+          const overflowY = window.getComputedStyle(ancestor).overflowY
+          if (
+            (overflowY === 'auto' || overflowY === 'scroll') &&
+            ancestor.scrollHeight > ancestor.clientHeight
+          ) {
+            const elementRect = element.getBoundingClientRect()
+            const containerRect = ancestor.getBoundingClientRect()
+            if (elementRect.bottom > containerRect.bottom) {
+              ancestor.scrollTop += elementRect.bottom - containerRect.bottom
+            } else if (elementRect.top < containerRect.top) {
+              ancestor.scrollTop -= containerRect.top - elementRect.top
+            }
+            return
+          }
+          ancestor = ancestor.parentElement
+        }
+        element.scrollIntoView({ block: 'nearest' })
+      }, target)
       await target.waitForDisplayed({ timeout: 10000 })
       await target.click()
       await browser.waitUntil(async () => (await pageHeading.getText()) === page, {
