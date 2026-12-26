@@ -4323,7 +4323,7 @@ mod repair_command_rbac_tests {
 
             let readable = list_repair_orders(startup.clone(), technician.token, None, None, 50, 0)
                 .await
-            .expect("technician should retain repairs.read");
+                .expect("technician should retain repairs.read");
             assert!(
                 readable.is_empty(),
                 "a denied direct mutation must not persist a repair order"
