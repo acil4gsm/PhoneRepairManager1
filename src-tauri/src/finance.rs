@@ -1970,3 +1970,121 @@ mod cross_module_shop_workflow_tests {
             });
     }
 }
+
+#[cfg(test)]
+mod finance_command_rbac_tests {
+    use super::*;
+    use crate::{
+        app_error::AppErrorCode,
+        commands::{bootstrap_super_admin, create_employee, login},
+        database::DatabaseState,
+    };
+    use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
+    use tauri::Manager;
+
+    static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+    fn run<F>(future: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime should initialize")
+            .block_on(future);
+    }
+
+    #[test]
+    fn expense_mutation_denies_salesperson_on_direct_invocation_without_persisting() {
+        run(async {
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .expect("isolated in-memory database should open");
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+
+            let database = DatabaseState::from_test_pool(pool);
+            let app = tauri::test::mock_app();
+            assert!(app.manage(AppStartupState::ready(database)));
+            let startup = app.state::<AppStartupState>();
+
+            let owner = bootstrap_super_admin(
+                startup.clone(),
+                "finance-rbac-owner".to_owned(),
+                "Finance RBAC Owner".to_owned(),
+                "test-only-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("test Super Admin should be created");
+
+            create_employee(
+                startup.clone(),
+                owner.token,
+                "finance-rbac-salesperson".to_owned(),
+                "Finance RBAC Salesperson".to_owned(),
+                "salesperson-test-password-with-sufficient-length".to_owned(),
+                "salesperson".to_owned(),
+            )
+            .await
+            .expect("salesperson should be created");
+
+            let salesperson = login(
+                startup.clone(),
+                "finance-rbac-salesperson".to_owned(),
+                "salesperson-test-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("salesperson should be able to sign in");
+
+            let denied = create_expense(
+                startup.clone(),
+                salesperson.token,
+                CreateExpenseInput {
+                    operation_uuid: "finance-rbac-expense-operation-001".to_owned(),
+                    expense_number: "EXP-RBAC-001".to_owned(),
+                    category: "Supplies".to_owned(),
+                    description: "Must not be recorded".to_owned(),
+                    amount_minor: 1_500,
+                    method: "cash".to_owned(),
+                    reference_text: None,
+                },
+            )
+            .await
+            .expect_err("salesperson must not create expenses by direct invocation");
+            assert_eq!(denied.code, AppErrorCode::PermissionDenied);
+
+            let database = startup
+                .database()
+                .expect("test database should remain available");
+            let persisted_count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM expenses WHERE expense_number = 'EXP-RBAC-001'",
+            )
+            .fetch_one(database.test_pool())
+            .await
+            .expect("test database should be queryable after the denied command");
+            assert_eq!(
+                persisted_count, 0,
+                "a denied direct mutation must not persist an expense"
+            );
+
+            let journal_count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM journal_entries WHERE source_type = 'expense'",
+            )
+            .fetch_one(database.test_pool())
+            .await
+            .expect("journal entries should be queryable after the denied command");
+            assert_eq!(
+                journal_count, 0,
+                "a denied direct mutation must not post an expense journal"
+            );
+
+            if let Some(database) = startup.database() {
+                database.shutdown().await;
+            }
+        });
+    }
+}
