@@ -176,12 +176,7 @@ pub fn run() {
 
     // A runtime/plugin construction failure can occur before a frontend window
     // exists. Log it and exit cleanly rather than panicking with expect().
-    #[cfg(feature = "wdio")]
-    let context = tauri::generate_context!("tauri.e2e.conf.json");
-    #[cfg(not(feature = "wdio"))]
-    let context = tauri::generate_context!();
-
-    let app = match builder.build(context) {
+    let app = match builder.build(tauri::generate_context!()) {
         Ok(app) => app,
         Err(error) => {
             log::error!("Tauri application construction failed: {error}");
