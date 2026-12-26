@@ -45,6 +45,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.ref || github.ref }}
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -94,9 +96,13 @@ jobs:
         run: npm test --prefix e2e
 
       - name: Commit generated desktop E2E lockfile and verify committed state
-        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/feature/mvp-windows-foundation'
+        if: always() && ((github.event_name == 'push' && github.ref == 'refs/heads/feature/mvp-windows-foundation') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feature/mvp-windows-foundation'))
         shell: pwsh
         run: |
+          $targetBranch = $env:GITHUB_REF_NAME
+          if ($env:GITHUB_EVENT_NAME -eq "pull_request") {
+            $targetBranch = $env:GITHUB_HEAD_REF
+          }
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add package-lock.json e2e/package-lock.json
@@ -106,8 +112,8 @@ jobs:
             exit 0
           }
           git commit -m "chore(e2e): lock desktop test dependencies"
-          git fetch origin $env:GITHUB_REF_NAME
-          git rebase "origin/$env:GITHUB_REF_NAME"
-          git push origin "HEAD:$env:GITHUB_REF_NAME"
+          git fetch origin $targetBranch
+          git rebase "origin/$targetBranch"
+          git push origin "HEAD:$targetBranch"
 
 
