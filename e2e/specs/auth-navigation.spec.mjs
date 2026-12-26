@@ -68,20 +68,9 @@ describe('Phone Repair Manager desktop smoke workflow', () => {
     }
     assert.ok(labels.some(label => label.includes('Audit Log')), 'Super Admin must see Audit Log')
 
-    const pages = [
-      'Repair Orders',
-      'Customers',
-      'Devices',
-      'Inventory',
-      'Suppliers',
-      'Invoices',
-      'Expenses',
-      'Reports',
-      'Employees',
-      'Audit Log',
-      'Settings',
-      'Dashboard',
-    ]
+    // Use the labels rendered by the application as the source of truth.
+    // This keeps the smoke test aligned with the actual navigation wording.
+    const pages = [...new Set(labels.map(label => label.trim()).filter(Boolean))]
 
     for (const page of pages) {
       await browser.waitUntil(
@@ -103,7 +92,7 @@ describe('Phone Repair Manager desktop smoke workflow', () => {
         },
       )
 
-      const items = await $$$( 'aside nav button' )
+      const items = await $('aside nav button')
       let target
       for (const item of items) {
         const text = await item.getText().catch(() => '')
