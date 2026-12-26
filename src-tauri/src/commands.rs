@@ -4238,3 +4238,107 @@ mod audit_event_tests {
         assert!(validate_audit_page(25, -1).is_err());
     }
 }
+
+#[cfg(test)]
+mod repair_command_rbac_tests {
+    use super::*;
+    use crate::{app_error::AppErrorCode, database::DatabaseState};
+    use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
+    use tauri::Manager;
+
+    static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+    fn run<F>(future: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime should initialize")
+            .block_on(future);
+    }
+
+    #[test]
+    fn repair_mutation_commands_deny_technician_on_direct_invocation() {
+        run(async {
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .expect("isolated in-memory database should open");
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let database = DatabaseState::from_test_pool(pool);
+            let app = tauri::test::mock_app();
+            assert!(app.manage(AppStartupState::ready(database)));
+            let startup = app.state::<AppStartupState>();
+
+            let owner = bootstrap_super_admin(
+                startup.clone(),
+                "repair-rbac-owner".to_owned(),
+                "Repair RBAC Owner".to_owned(),
+                "test-only-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("test Super Admin should be created");
+
+            create_employee(
+                startup.clone(),
+                owner.token,
+                "repair-rbac-technician".to_owned(),
+                "Repair RBAC Technician".to_owned(),
+                "technician-test-password-with-sufficient-length".to_owned(),
+                "technician".to_owned(),
+            )
+            .await
+            .expect("technician should be created");
+
+            let technician = login(
+                startup.clone(),
+                "repair-rbac-technician".to_owned(),
+                "technician-test-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("technician should be able to sign in");
+
+            // The command handler must enforce repairs.manage even when called
+            // directly, without relying on frontend navigation or button guards.
+            let denied = create_repair_order(
+                startup.clone(),
+                technician.token.clone(),
+                CreateRepairOrderInput {
+                    job_number: "RBAC-DENIED-001".to_owned(),
+                    customer_id: "11111111-1111-4111-8111-111111111111".to_owned(),
+                    device_id: "22222222-2222-4222-8222-222222222222".to_owned(),
+                    problem_description: "Must not be created".to_owned(),
+                    promised_at_utc: None,
+                    estimated_cost_minor: Some(1000),
+                },
+            )
+            .await
+            .expect_err("technician must not create repair orders by direct invocation");
+            assert_eq!(denied.code, AppErrorCode::PermissionDenied);
+
+            let readable = list_repair_orders(
+                startup.clone(),
+                technician.token,
+                None,
+                None,
+                50,
+                0,
+            )
+            .await
+            .expect("technician should retain repairs.read");
+            assert!(
+                readable.is_empty(),
+                "a denied direct mutation must not persist a repair order"
+            );
+
+            if let Some(database) = startup.database() {
+                database.shutdown().await;
+            }
+        });
+    }
+}
