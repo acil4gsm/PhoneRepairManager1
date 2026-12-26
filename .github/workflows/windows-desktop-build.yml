@@ -33,7 +33,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-desktop-build-${{ github.ref }}
+  group: windows-desktop-build-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
