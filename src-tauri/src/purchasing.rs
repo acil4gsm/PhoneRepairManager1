@@ -807,6 +807,7 @@ mod purchasing_command_tests {
             )
             .await
             .expect("second partial receipt should post");
+            assert_eq!(second_posted.status, "posted");
 
             let grni_credit: i64 = {
                 let database = startup.database().expect("test database should be ready");
