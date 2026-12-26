@@ -118,10 +118,15 @@ describe('Phone Repair Manager desktop smoke workflow', () => {
     await (await $('input[autocomplete="username"]')).setValue(username)
     await (await $('input[autocomplete="current-password"]')).setValue(password)
     await (await $('button[type="submit"]')).click()
+
+    // The app intentionally retains the last selected page across sign-out.
+    // Verify that valid credentials restore the authenticated workspace on
+    // that page instead of incorrectly assuming every login resets Dashboard.
+    const expectedPageAfterLogin = pages.at(-1) ?? 'Dashboard'
     await pageHeading.waitForDisplayed({ timeout: 30000 })
-    await browser.waitUntil(async () => (await pageHeading.getText()) === 'Dashboard', {
+    await browser.waitUntil(async () => (await pageHeading.getText()) === expectedPageAfterLogin, {
       timeout: 30000,
-      timeoutMsg: 'valid Super Admin credentials did not restore the session',
+      timeoutMsg: 'valid Super Admin credentials did not restore the authenticated workspace',
     })
   })
 })
