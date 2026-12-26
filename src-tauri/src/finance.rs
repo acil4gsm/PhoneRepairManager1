@@ -710,10 +710,21 @@ pub async fn create_supplier_bill(
             // aggregate GRNI ceiling until those clients send receipt-line details.
             let received_value: i64 = sqlx::query_scalar(
                 "SELECT COALESCE(SUM(prl.received_quantity*prl.unit_cost_minor),0)
+                   - COALESCE((
+                       SELECT SUM(srl.returned_quantity*returned_prl.unit_cost_minor)
+                       FROM supplier_return_lines srl
+                       JOIN supplier_returns sr ON sr.id=srl.supplier_return_id
+                       JOIN purchase_receipt_lines returned_prl
+                         ON returned_prl.id=srl.purchase_receipt_line_id
+                       JOIN purchase_receipts returned_pr
+                         ON returned_pr.id=returned_prl.receipt_id
+                       WHERE returned_pr.purchase_order_id=?
+                         AND sr.status='posted'
+                   ),0)
                  FROM purchase_receipt_lines prl
                  JOIN purchase_receipts pr ON pr.id=prl.receipt_id
                  WHERE pr.purchase_order_id=? AND pr.status='posted'"
-            ).bind(purchase_order_id).fetch_one(&mut *tx).await?;
+            ).bind(purchase_order_id).bind(purchase_order_id).fetch_one(&mut *tx).await?;
             let already_billed: i64 = sqlx::query_scalar(
                 "SELECT COALESCE(SUM(base_total_minor),0)
                  FROM supplier_bills WHERE purchase_order_id=? AND status<>'cancelled'"
