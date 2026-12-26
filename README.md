@@ -71,6 +71,15 @@ npm run lint
 npm run build
 ```
 
+Run the real Windows Tauri desktop UI smoke test (requires the Rust toolchain and a Windows desktop session):
+
+```powershell
+npm install --prefix e2e --no-package-lock
+npm test --prefix e2e
+```
+
+The `e2e/` suite uses WebdriverIO with the Tauri service and exercises first-run Super Admin creation, successful and rejected login, Super Admin navigation visibility, and navigation across all current workspace pages. It launches the compiled desktop executable and uses a disposable GitHub-hosted Windows runner database in CI. The E2E package pins its direct tooling versions; transitive npm dependencies are currently resolved at install time because a separate E2E lockfile has not yet been checked in. A newly added suite is not considered passed until its Windows Actions run completes successfully.
+
 Run Rust checks:
 
 ```powershell
@@ -94,7 +103,7 @@ Normal build/test workflows use GitHub-hosted standard runners for frontend chec
 - Implement the approved seven-calendar-day trial and signed offline license lifecycle; no runtime licensing module is present yet.
 - Implement LAN Host/Client networking, TLS identity, device enrollment/revocation, and multi-client consistency; the current repository contains the protocol design but no LAN runtime.
 - Retire the legacy aggregate supplier-bill compatibility path when no older clients require it; the current UI uses receipt-line matching and rejects quantities already invoiced or returned. Continue expanding supplier credit-note and allocation acceptance coverage.
-- Complete browser-rendered UI E2E and the remaining repair, inventory, POS, cash, accounting-policy, and document-numbering acceptance suites. Current cross-module Rust tests exercise backend commands and database invariants; they are not browser E2E tests.
+- Expand the initial desktop UI smoke suite into full browser-rendered repair, inventory, purchasing, POS, cash, and permission-matrix E2E coverage. Current Rust cross-module tests continue to verify backend commands and database invariants separately.
 - Complete backup/restore fault-injection and real Windows 10/11 restore drills.
 - Complete barcode/QR and printing workflows, role/permission matrix coverage, and end-to-end localization/accessibility tests.
 - Complete Windows 10/11 clean install, upgrade, uninstall, offline, Smart App Control, code-signing, and release-provenance validation.
