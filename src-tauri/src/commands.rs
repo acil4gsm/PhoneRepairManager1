@@ -4321,15 +4321,8 @@ mod repair_command_rbac_tests {
             .expect_err("technician must not create repair orders by direct invocation");
             assert_eq!(denied.code, AppErrorCode::PermissionDenied);
 
-            let readable = list_repair_orders(
-                startup.clone(),
-                technician.token,
-                None,
-                None,
-                50,
-                0,
-            )
-            .await
+            let readable = list_repair_orders(startup.clone(), technician.token, None, None, 50, 0)
+                .await
             .expect("technician should retain repairs.read");
             assert!(
                 readable.is_empty(),
