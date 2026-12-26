@@ -73,26 +73,7 @@ describe('Phone Repair Manager desktop smoke workflow', () => {
     const pages = [...new Set(labels.map(label => label.trim()).filter(Boolean))]
 
     for (const page of pages) {
-      await browser.waitUntil(
-        async () => {
-          const items = await $$( 'aside nav button' )
-          for (const item of items) {
-            const text = await item.getText().catch(() => '')
-            const title = await item.getAttribute('title').catch(() => '')
-            if (text.trim() === page || title?.trim() === page) {
-              return item.isClickable().catch(() => false)
-            }
-          }
-          return false
-        },
-        {
-          timeout: 15000,
-          interval: 250,
-          timeoutMsg: `Navigation item "${page}" was not visible or clickable`,
-        },
-      )
-
-      const items = await $('aside nav button')
+      const items = await $$('aside nav button')
       let target
       for (const item of items) {
         const text = await item.getText().catch(() => '')
@@ -103,6 +84,8 @@ describe('Phone Repair Manager desktop smoke workflow', () => {
         }
       }
       assert.ok(target, `Navigation item "${page}" must exist`)
+      await target.scrollIntoView({ block: 'center' })
+      await target.waitForDisplayed({ timeout: 10000 })
       await target.click()
       await browser.waitUntil(async () => (await pageHeading.getText()) === page, {
         timeout: 20000,
