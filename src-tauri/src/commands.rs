@@ -2679,20 +2679,20 @@ mod inventory_command_tests {
                 owner.token.clone(),
                 "inventory-rbac-technician".to_owned(),
                 "Inventory RBAC Technician".to_owned(),
-                "technician-test-password-with-sufficient-length".to_owned(),
-                "technician".to_owned(),
+                "salesperson-test-password-with-sufficient-length".to_owned(),
+                "salesperson".to_owned(),
             )
             .await
-            .expect("technician should be created");
+            .expect("salesperson should be created");
 
             let technician = login(
                 startup.clone(),
                 "inventory-rbac-technician".to_owned(),
-                "technician-test-password-with-sufficient-length".to_owned(),
+                "salesperson-test-password-with-sufficient-length".to_owned(),
                 None,
             )
             .await
-            .expect("technician should be able to sign in");
+            .expect("salesperson should be able to sign in");
 
             // Invoke the registered command handler directly, bypassing the UI.
             // Authorization must be enforced by the backend command itself.
@@ -3644,10 +3644,10 @@ mod employee_command_tests {
                 "  repair.tech  ".to_owned(),
                 "Repair Technician".to_owned(),
                 "employee-test-password-0001".to_owned(),
-                "technician".to_owned(),
+                "salesperson".to_owned(),
             )
             .await
-            .expect("technician should be created");
+            .expect("salesperson should be created");
 
             let employee_session = login(
                 startup.clone(),
@@ -3666,7 +3666,7 @@ mod employee_command_tests {
                 .find(|record| record.id == employee_id)
                 .expect("new employee should appear in listing");
             assert_eq!(employee.username, "repair.tech");
-            assert_eq!(employee.roles, vec!["technician".to_owned()]);
+            assert_eq!(employee.roles, vec!["salesperson".to_owned()]);
             let version = employee.version;
 
             set_employee_roles(
@@ -3771,7 +3771,7 @@ mod employee_command_tests {
                 "REPAIR.TECH".to_owned(),
                 "Duplicate Employee".to_owned(),
                 "employee-test-password-0004".to_owned(),
-                "technician".to_owned(),
+                "salesperson".to_owned(),
             )
             .await;
             assert!(duplicate.is_err());
@@ -4104,8 +4104,8 @@ mod audit_event_tests {
                 admin.token.clone(),
                 "audit.technician".to_owned(),
                 "Audit Technician".to_owned(),
-                "technician-test-password-with-sufficient-length".to_owned(),
-                "technician".to_owned(),
+                "salesperson-test-password-with-sufficient-length".to_owned(),
+                "salesperson".to_owned(),
             )
             .await
             .expect("technician account should be created");
@@ -4113,11 +4113,11 @@ mod audit_event_tests {
             let technician = login(
                 startup.clone(),
                 "audit.technician".to_owned(),
-                "technician-test-password-with-sufficient-length".to_owned(),
+                "salesperson-test-password-with-sufficient-length".to_owned(),
                 None,
             )
             .await
-            .expect("technician should be able to sign in");
+            .expect("salesperson should be able to sign in");
 
             let denied = list_audit_events(startup.clone(), technician.token, 50, 0)
                 .await
@@ -4286,22 +4286,22 @@ mod repair_command_rbac_tests {
             create_employee(
                 startup.clone(),
                 owner.token,
-                "repair-rbac-technician".to_owned(),
-                "Repair RBAC Technician".to_owned(),
-                "technician-test-password-with-sufficient-length".to_owned(),
-                "technician".to_owned(),
+                "repair-rbac-salesperson".to_owned(),
+                "Repair RBAC Salesperson".to_owned(),
+                "salesperson-test-password-with-sufficient-length".to_owned(),
+                "salesperson".to_owned(),
             )
             .await
-            .expect("technician should be created");
+            .expect("salesperson should be created");
 
             let technician = login(
                 startup.clone(),
-                "repair-rbac-technician".to_owned(),
-                "technician-test-password-with-sufficient-length".to_owned(),
+                "repair-rbac-salesperson".to_owned(),
+                "salesperson-test-password-with-sufficient-length".to_owned(),
                 None,
             )
             .await
-            .expect("technician should be able to sign in");
+            .expect("salesperson should be able to sign in");
 
             // The command handler must enforce repairs.manage even when called
             // directly, without relying on frontend navigation or button guards.
@@ -4318,12 +4318,12 @@ mod repair_command_rbac_tests {
                 },
             )
             .await
-            .expect_err("technician must not create repair orders by direct invocation");
+            .expect_err("salesperson must not create repair orders by direct invocation");
             assert_eq!(denied.code, AppErrorCode::PermissionDenied);
 
             let readable = list_repair_orders(startup.clone(), technician.token, None, None, 50, 0)
                 .await
-                .expect("technician should retain repairs.read");
+                .expect("salesperson should retain repairs.read");
             assert!(
                 readable.is_empty(),
                 "a denied direct mutation must not persist a repair order"
