@@ -27,6 +27,7 @@ serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 tauri = { version = "2.13.1", features = [] }
 tauri-plugin-log = "=2.10.2"
+tauri-plugin-wdio = { version = "=1.5.1", optional = true }
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "sync", "time", "macros"] }
 sqlx = { version = "0.9", default-features = false, features = ["macros", "migrate", "runtime-tokio", "sqlite"] }
 sqlx-sqlite = { path = "vendor/sqlx-sqlite", features = ["sqlcipher"] }
@@ -49,3 +50,5 @@ tauri = { version = "2.13.1", features = ["test"] }
 [features]
 # Embed the production frontend assets when building the desktop binary outside the Tauri CLI.
 custom-protocol = ["tauri/custom-protocol"]
+# WebDriverIO bridge is enabled only in desktop E2E builds, never in release builds.
+wdio = ["dep:tauri-plugin-wdio"]
