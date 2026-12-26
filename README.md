@@ -27,7 +27,7 @@ These are V1.0 product targets; they should not be interpreted as already implem
 - POS sales, immutable invoice snapshots, payment allocations, customer advances, customer credit notes/refunds, expenses, supplier bills/payments, cash sessions, bank reconciliation, and financial reports.
 - Supplier credit notes support posting with inventory/AP effects, source-line provenance checks, and allocation of available credit to later bills for the same supplier. Allocations are idempotent and database-guarded against the source bill, excess credit, and excess target-bill balance.
 - Supplier returns are tied to their originating purchase-order and receipt lines; database guards validate supplier/item/cost provenance and remaining received quantities.
-- Supplier bills can optionally link to a purchase order and are capped against aggregate posted receipt value. Full line-by-line purchase-order/receipt/invoice three-way matching, including netting supplier returns against invoice caps, remains outstanding.
+- Receipt-backed supplier bills support line-level purchase-order/receipt matching. The server validates each posted receipt line, its originating purchase-order line, previously invoiced quantities, and posted supplier returns. The legacy aggregate compatibility path remains value-capped against posted receipts net of posted returns, but does not provide line-level matching.
 - Dashboard aggregates are read from persisted database records and independently permission-checked by domain.
 - Manual and scheduled encrypted backups, recovery-code setup, archive validation, retention, internal/external destination handling, missed-run catch-up, and staged restore workflows exist. Windows fault-injection and full restore acceptance drills remain outstanding.
 - English, Arabic (RTL), and French translations are present across the current core workflows.
@@ -93,7 +93,7 @@ Normal build/test workflows use GitHub-hosted standard runners for frontend chec
 
 - Implement the approved seven-calendar-day trial and signed offline license lifecycle; no runtime licensing module is present yet.
 - Implement LAN Host/Client networking, TLS identity, device enrollment/revocation, and multi-client consistency; the current repository contains the protocol design but no LAN runtime.
-- Complete line-level purchase-order/receipt/invoice matching, including netting supplier returns against invoice caps. Supplier credit-note posting and later-bill allocation are implemented, but still require full acceptance coverage.
+- Retire the legacy aggregate supplier-bill compatibility path when no older clients require it; the current UI uses receipt-line matching and rejects quantities already invoiced or returned. Continue expanding supplier credit-note and allocation acceptance coverage.
 - Complete browser-rendered UI E2E and the remaining repair, inventory, POS, cash, accounting-policy, and document-numbering acceptance suites. Current cross-module Rust tests exercise backend commands and database invariants; they are not browser E2E tests.
 - Complete backup/restore fault-injection and real Windows 10/11 restore drills.
 - Complete barcode/QR and printing workflows, role/permission matrix coverage, and end-to-end localization/accessibility tests.
