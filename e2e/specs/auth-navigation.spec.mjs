@@ -6,42 +6,26 @@ describe('Phone Repair Manager desktop smoke workflow', () => {
     const displayName = 'E2E Super Admin'
     const password = 'PRM-E2E-Owner-2026!Secure'
 
+    const usernameField = await $('input[autocomplete="username"]')
+    const startupAlert = await $('[role="alert"]')
     await browser.waitUntil(
-      async () => {
-        const state = await browser.execute(() => ({
-          readyState: document.readyState,
-          title: document.title,
-          bodyText: document.body?.innerText?.slice(0, 4000) ?? '',
-          rootPresent: Boolean(document.getElementById('root')),
-          rootText: document.getElementById('root')?.innerText?.slice(0, 4000) ?? '',
-        }))
-        return state.readyState === 'complete' && (
-          await $('input[autocomplete="username"]').isDisplayed().catch(() => false)
-        ) || Boolean(state.bodyText.trim())
-      },
+      async () =>
+        (await usernameField.isDisplayed().catch(() => false)) ||
+        (await startupAlert.isDisplayed().catch(() => false)),
       {
         timeout: 60000,
         interval: 1000,
-        timeoutMsg: 'The desktop webview did not render application content',
+        timeoutMsg: 'Neither the authentication form nor a startup error was rendered',
       },
     )
 
-    const initialState = await browser.execute(() => ({
-      title: document.title,
-      bodyText: document.body?.innerText?.slice(0, 4000) ?? '',
-      rootText: document.getElementById('root')?.innerText?.slice(0, 4000) ?? '',
-      rootHtml: document.getElementById('root')?.innerHTML?.slice(0, 2000) ?? '',
-    }))
-    console.log('PRM_E2E_INITIAL_VIEW', JSON.stringify(initialState))
-
-    const usernameField = await $('input[autocomplete="username"]')
-    const startupAlert = await $('[role="alert"]')
     if (!(await usernameField.isDisplayed().catch(() => false))) {
       const alertText = await startupAlert.getText().catch(() => '')
+      const bodyText = await $('body').getText().catch(() => '')
       assert.fail(
         alertText
           ? `Application startup displayed an error instead of the authentication form: ${alertText}`
-          : `Authentication form was not rendered. Initial WebView state: ${JSON.stringify(initialState)}`,
+          : `Authentication form was not rendered. Visible WebView text: ${bodyText.slice(0, 4000)}`,
       )
     }
 
