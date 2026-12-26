@@ -864,6 +864,35 @@ mod permission_matrix_tests {
                 "the protected Super Admin override must remain independent of role grants"
             );
 
+            let demotion = sqlx::query("UPDATE users SET is_super_admin = 0 WHERE id = ?")
+                .bind(&owner.user.id)
+                .execute(&mut *connection)
+                .await;
+            assert!(demotion.is_err(), "the Super Admin identity must not be demoted");
+
+            let deactivation = sqlx::query("UPDATE users SET is_active = 0 WHERE id = ?")
+                .bind(&owner.user.id)
+                .execute(&mut *connection)
+                .await;
+            assert!(deactivation.is_err(), "the only Super Admin must not be deactivated");
+
+            let deletion = sqlx::query("DELETE FROM users WHERE id = ?")
+                .bind(&owner.user.id)
+                .execute(&mut *connection)
+                .await;
+            assert!(deletion.is_err(), "the Super Admin identity must not be deleted");
+
+            let second_super_admin = sqlx::query(
+                "INSERT INTO users (id, username, username_normalized, display_name, password_hash, is_super_admin) VALUES (?, 'second.owner', 'second.owner', 'Second Owner', '$argon2id$fixture', 1)",
+            )
+            .bind("33333333-3333-4333-8333-333333333333")
+            .execute(&mut *connection)
+            .await;
+            assert!(
+                second_super_admin.is_err(),
+                "the database must enforce exactly one Super Admin identity"
+            );
+
             logout(&mut connection, &technician.token, None)
                 .await
                 .expect("technician logout should succeed");
