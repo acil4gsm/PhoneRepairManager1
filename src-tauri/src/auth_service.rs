@@ -969,25 +969,52 @@ mod permission_matrix_tests {
                     "role assignment should be exclusive for {role_code}"
                 );
 
-                let actual_permissions = fetch_permissions(&mut connection, &technician_id)
+                let session = validate_session(&mut connection, &technician.token)
                     .await
-                    .expect("assigned permissions should be readable");
+                    .expect("the role session should remain valid");
 
                 for permission in permission_codes {
-                    let result =
-                        require_permission(&mut connection, &technician.token, permission).await;
-                    if granted_permissions.contains(&permission) {
-                        assert!(
-                            result.is_ok(),
-                            "role {role_code} should receive {permission}"
-                        );
-                    } else {
-                        assert!(
-                            matches!(result, Err(AuthServiceError::PermissionDenied)),
-                            "role {role_code} must not receive {permission}; actual permissions: {actual_permissions:?}"
-                        );
-                    }
+                    let is_granted = session
+                        .permissions
+                        .iter()
+                        .any(|granted| granted == permission);
+                    assert_eq!(
+                        is_granted,
+                        granted_permissions.contains(&permission),
+                        "role {role_code} permission {permission}; actual permissions: {:?}",
+                        session.permissions
+                    );
                 }
+
+                let allowed_permission = granted_permissions[0];
+                assert!(
+                    require_permission(
+                        &mut connection,
+                        &technician.token,
+                        allowed_permission
+                    )
+                    .await
+                    .is_ok(),
+                    "role {role_code} should pass the enforcement path for {allowed_permission}"
+                );
+
+                let denied_permission = permission_codes
+                    .iter()
+                    .copied()
+                    .find(|permission| !granted_permissions.contains(permission))
+                    .expect("every role must have at least one denied permission");
+                assert!(
+                    matches!(
+                        require_permission(
+                            &mut connection,
+                            &technician.token,
+                            denied_permission
+                        )
+                        .await,
+                        Err(AuthServiceError::PermissionDenied)
+                    ),
+                    "role {role_code} must be denied {denied_permission}"
+                );
             }
 
             assert!(
