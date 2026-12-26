@@ -1,5 +1,6 @@
 fn main() {
-    let attributes = tauri_build::Attributes::new().plugin("wdio", tauri_build::InlinedPlugin::new());
+    let attributes =
+        tauri_build::Attributes::new().plugin("wdio", tauri_build::InlinedPlugin::new());
 
     tauri_build::try_build(attributes).expect("failed to build Tauri application context");
 }
