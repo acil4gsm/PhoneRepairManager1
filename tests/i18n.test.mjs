@@ -6,6 +6,7 @@ import {
   formatDate,
   translate,
   supportedLanguages,
+  languageMetadata,
 } from '../src/app/i18n/index.ts'
 
 test('currency formatting uses the configured DZD label for each language', () => {
@@ -46,4 +47,67 @@ test('date formatting uses the locale configured for each language', () => {
     assert.equal(typeof formatted, 'string')
     assert.ok(formatted.length > 0)
   }
+})
+
+
+test('supplier receipt invoice workflow labels are complete in every supported language', () => {
+  const keys = [
+    'finance.purchaseOrderLineNote',
+    'finance.receiptLinesLoading',
+    'finance.noBillableReceiptLines',
+    'finance.receiptLinesLoadFailed',
+    'finance.refreshReceiptLines',
+    'finance.receiptNumber',
+    'finance.receivedQuantity',
+    'finance.alreadyInvoiced',
+    'finance.remaining',
+    'finance.unitCost',
+    'finance.invoiceQuantity',
+    'finance.lineTotal',
+    'finance.quantityMustBeWithinRemaining',
+    'finance.calculatedBillTotal',
+    'finance.createSupplierCreditNote',
+    'finance.supplierCreditNoteNumber',
+    'finance.creditNoteReason',
+    'finance.creditNoteLinesLoading',
+    'finance.creditNoteLinesFailed',
+    'finance.retryCreditNoteLines',
+    'finance.noCreditNoteLines',
+    'finance.invoicedQuantity',
+    'finance.creditedQuantity',
+    'finance.remainingCreditQuantity',
+    'finance.postSupplierCreditNote',
+    'finance.supplierCreditNotes',
+    'finance.noSupplierCreditNotes',
+    'finance.creditNoteStatus.draft',
+    'finance.creditNoteStatus.posted',
+    'finance.creditNoteStatus.cancelled',
+    'finance.cancelCreditNote',
+    'finance.creditNoteInvalidLines',
+    'finance.supplierCreditNotePosted',
+    'finance.supplierCreditNoteFailed',
+    'finance.supplierCreditNoteCancelled',
+  ]
+
+  for (const language of supportedLanguages) {
+    for (const key of keys) {
+      const value = translate(language, key)
+      assert.equal(typeof value, 'string', `${language} is missing ${key}`)
+      assert.ok(value.trim().length > 0, `${language} has an empty ${key}`)
+      assert.notEqual(value, key, `${language} is falling back to the key for ${key}`)
+    }
+  }
+})
+
+test('receipt-line quantity guidance is localized rather than left in English', () => {
+  assert.match(translate('ar', 'finance.quantityMustBeWithinRemaining'), /الكمية/)
+  assert.match(translate('fr', 'finance.quantityMustBeWithinRemaining'), /quantité/i)
+  assert.match(translate('en', 'finance.quantityMustBeWithinRemaining'), /whole-number quantity/i)
+})
+
+
+test('Arabic receipt workflow remains right-to-left while English and French remain left-to-right', () => {
+  assert.equal(languageMetadata.ar.direction, 'rtl')
+  assert.equal(languageMetadata.en.direction, 'ltr')
+  assert.equal(languageMetadata.fr.direction, 'ltr')
 })

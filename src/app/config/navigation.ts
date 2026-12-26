@@ -2,6 +2,7 @@ import {
   LayoutDashboard,
   Smartphone,
   Users,
+  UserCog,
   ClipboardList,
   Package,
   Truck,
@@ -9,6 +10,7 @@ import {
   Wallet,
   BarChart3,
   Settings,
+  ClipboardClock,
 } from 'lucide-react'
 
 import type { LucideIcon } from 'lucide-react'
@@ -24,6 +26,8 @@ export type PageId =
   | 'Expenses'
   | 'Reports'
   | 'Settings'
+  | 'Employees'
+  | 'Audit Log'
 
 export interface NavigationItem {
   name: PageId
@@ -41,5 +45,7 @@ export const navigation: NavigationItem[] = [
   { name: 'Invoices', icon: Receipt, group: 'Finance' },
   { name: 'Expenses', icon: Wallet, group: 'Finance' },
   { name: 'Reports', icon: BarChart3, group: 'Finance' },
+  { name: 'Employees', icon: UserCog, group: 'System' },
+  { name: 'Audit Log', icon: ClipboardClock, group: 'System' },
   { name: 'Settings', icon: Settings, group: 'System' },
 ]

@@ -14,6 +14,14 @@ import type {
 
 const Dashboard = lazy(() => import('../../features/dashboard/Dashboard'))
 const Settings = lazy(() => import('../../features/settings/Settings'))
+const Employees = lazy(() => import('../../features/employees/Employees'))
+const AuditLog = lazy(() => import('../../features/audit/AuditLog'))
+const Customers = lazy(() => import('../../features/customers/Customers'))
+const Devices = lazy(() => import('../../features/devices/Devices'))
+const RepairOrders = lazy(() => import('../../features/repairs/RepairOrders'))
+const Inventory = lazy(() => import('../../features/inventory/Inventory'))
+const Suppliers = lazy(() => import('../../features/suppliers/Suppliers'))
+const FinanceWorkspace = lazy(() => import('../../features/finance/FinanceWorkspace'))
 
 interface PageRendererProps {
   activePage: PageId
@@ -30,6 +38,23 @@ interface PageRendererProps {
   onLanguageChange: (value: Language) => void
   calendarSettings: BusinessCalendarSettings
   t: (key: TranslationKey) => string
+  authToken: string | null
+  permissions: string[]
+  canManageBackup: boolean
+  canReadCustomers: boolean
+  canWriteCustomers: boolean
+  canReadDevices: boolean
+  canWriteDevices: boolean
+  canReadRepairs: boolean
+  canManageRepairs: boolean
+  canReadInventory: boolean
+  canManageInventory: boolean
+  canReadPurchasing: boolean
+  canManagePurchasing: boolean
+  canReadUsers: boolean
+  canManageUsers: boolean
+  canManageRoles: boolean
+  canReadAudit: boolean
 }
 
 export default function PageRenderer({
@@ -47,6 +72,23 @@ export default function PageRenderer({
   onLanguageChange,
   calendarSettings,
   t,
+  authToken,
+  permissions,
+  canManageBackup,
+  canReadCustomers,
+  canWriteCustomers,
+  canReadDevices,
+  canWriteDevices,
+  canReadRepairs,
+  canManageRepairs,
+  canReadInventory,
+  canManageInventory,
+  canReadPurchasing,
+  canManagePurchasing,
+  canReadUsers,
+  canManageUsers,
+  canManageRoles,
+  canReadAudit,
 }: PageRendererProps) {
   return (
     <Suspense
@@ -75,7 +117,46 @@ export default function PageRenderer({
           calendarSettings={calendarSettings}
           t={t}
           onNavigate={onNavigate}
+          authToken={authToken}
+          permissions={permissions}
         />
+      ) : activePage === 'Customers' ? (
+        <Customers
+          token={authToken}
+          canRead={canReadCustomers}
+          canWrite={canWriteCustomers}
+          language={language}
+          theme={theme}
+          colors={colors}
+          t={t}
+        />
+      ) : activePage === 'Devices' ? (
+        <Devices token={authToken} canRead={canReadDevices} canWrite={canWriteDevices} language={language} theme={theme} colors={colors} t={t} />
+      ) : activePage === 'Repair Orders' ? (
+        <RepairOrders token={authToken} canRead={canReadRepairs} canWrite={canManageRepairs} canReadInventory={canReadInventory} canManageInventory={canManageInventory} language={language} theme={theme} colors={colors} t={t} />
+      ) : activePage === 'Inventory' ? (
+        <Inventory key={`${authToken ?? 'signed-out'}:${canReadInventory}`} token={authToken} canRead={canReadInventory} canManage={canManageInventory} language={language} theme={theme} colors={colors} t={t} />
+      ) : activePage === 'Suppliers' ? (
+        <Suppliers
+          key={`${authToken ?? 'signed-out'}:${canReadPurchasing}`}
+          token={authToken}
+          canRead={canReadPurchasing}
+          canManage={canManagePurchasing}
+          language={language}
+          theme={theme}
+          colors={colors}
+          t={t}
+        />
+      ) : activePage === 'Invoices' ? (
+        <FinanceWorkspace key={`${authToken ?? 'signed-out'}:sales`} mode="sales" token={authToken} permissions={permissions} language={language} theme={theme} colors={colors} t={t} />
+      ) : activePage === 'Expenses' ? (
+        <FinanceWorkspace key={`${authToken ?? 'signed-out'}:expenses`} mode="expenses" token={authToken} permissions={permissions} language={language} theme={theme} colors={colors} t={t} />
+      ) : activePage === 'Reports' ? (
+        <FinanceWorkspace key={`${authToken ?? 'signed-out'}:reports`} mode="reports" token={authToken} permissions={permissions} language={language} theme={theme} colors={colors} t={t} />
+      ) : activePage === 'Employees' ? (
+        <Employees token={authToken} canRead={canReadUsers} canManage={canManageUsers} canManageRoles={canManageRoles} colors={colors} t={t} />
+      ) : activePage === 'Audit Log' ? (
+        <AuditLog token={authToken} canRead={canReadAudit} colors={colors} t={t} />
       ) : activePage === 'Settings' ? (
         <Settings
           themeName={themeName}
@@ -87,6 +168,8 @@ export default function PageRenderer({
           language={language}
           onLanguageChange={onLanguageChange}
           t={t}
+          authToken={authToken}
+          canManageBackup={canManageBackup}
         />
       ) : (
         <section

@@ -67,11 +67,15 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     println!("\n===== 2. Reject incorrect key =====");
 
-    let wrong_key = "WrongTestKey0123456789ABCDEFGHIJK";
+    let wrong_key = if key == "x".repeat(32) {
+        "y".repeat(32)
+    } else {
+        "x".repeat(32)
+    };
 
     match SqlitePoolOptions::new()
         .max_connections(1)
-        .connect_with(connection_options(&path, wrong_key, false))
+        .connect_with(connection_options(&path, &wrong_key, false))
         .await
     {
         Ok(wrong_pool) => {

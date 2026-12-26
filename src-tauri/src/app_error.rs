@@ -6,6 +6,12 @@ use serde::Serialize;
 pub enum AppErrorCode {
     DatabaseUnavailable,
     DatabaseClosing,
+    AuthenticationFailed,
+    SetupAlreadyCompleted,
+    InvalidInput,
+    InvalidSession,
+    PermissionDenied,
+    BackupFailed,
     // Reserved for non-database command failures as command coverage expands.
     #[allow(dead_code)]
     Internal,
@@ -34,10 +40,71 @@ impl AppError {
 
     // Kept as the stable generic command-error constructor for upcoming commands.
     #[allow(dead_code)]
+    pub const fn authentication_failed() -> Self {
+        Self {
+            code: AppErrorCode::AuthenticationFailed,
+            message: "The username or password is incorrect.",
+        }
+    }
+
+    pub const fn setup_already_completed() -> Self {
+        Self {
+            code: AppErrorCode::SetupAlreadyCompleted,
+            message: "Initial setup has already been completed.",
+        }
+    }
+
+    pub const fn invalid_input() -> Self {
+        Self {
+            code: AppErrorCode::InvalidInput,
+            message: "The supplied information is invalid.",
+        }
+    }
+
+    pub const fn invalid_session() -> Self {
+        Self {
+            code: AppErrorCode::InvalidSession,
+            message: "Your session is no longer valid. Please sign in again.",
+        }
+    }
+
+    pub const fn permission_denied() -> Self {
+        Self {
+            code: AppErrorCode::PermissionDenied,
+            message: "You do not have permission to perform this operation.",
+        }
+    }
+
+    pub const fn backup_failed() -> Self {
+        Self {
+            code: AppErrorCode::BackupFailed,
+            message: "The backup operation failed. Check the selected file and recovery password.",
+        }
+    }
+
     pub const fn internal() -> Self {
         Self {
             code: AppErrorCode::Internal,
             message: "An internal error occurred.",
+        }
+    }
+}
+
+impl AppError {
+    pub(crate) fn from_auth(error: crate::auth_service::AuthServiceError) -> Self {
+        use crate::auth_service::AuthServiceError;
+        match error {
+            AuthServiceError::InvalidCredentials => Self::authentication_failed(),
+            AuthServiceError::SetupAlreadyCompleted => Self::setup_already_completed(),
+            AuthServiceError::InvalidInput | AuthServiceError::PasswordPolicy => {
+                Self::invalid_input()
+            }
+            AuthServiceError::InvalidSession => Self::invalid_session(),
+            AuthServiceError::PermissionDenied => Self::permission_denied(),
+            AuthServiceError::RandomSourceUnavailable | AuthServiceError::PasswordHashFailure => {
+                Self::internal()
+            }
+            AuthServiceError::Database(error) => Self::from(error),
         }
     }
 }

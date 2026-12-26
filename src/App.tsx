@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { AlertTriangle } from 'lucide-react'
 import AboutDialog from './app/components/AboutDialog'
+import AuthGate, { type AuthenticatedSession } from './app/components/AuthGate'
+import StartupRecoveryPanel from './features/settings/StartupRecoveryPanel'
 
 import { languageMetadata, type TranslationKey } from './app/i18n'
 import { useAppController } from './app/hooks/useAppController'
@@ -19,6 +21,10 @@ type StartupErrorCode =
 interface StartupStatus {
   status: 'ready' | 'failed'
   error_code?: StartupErrorCode
+}
+
+interface AuthSetupStatus {
+  setup_required: boolean
 }
 
 type StartupViewState =
@@ -62,6 +68,12 @@ function App() {
     isTauri() ? 'checking' : 'ready',
   )
   const [aboutOpen, setAboutOpen] = useState(false)
+  const [authMode, setAuthMode] = useState<'checking' | 'setup' | 'login' | 'authenticated'>(() =>
+    isTauri() ? 'checking' : 'authenticated',
+  )
+  const [authSession, setAuthSession] = useState<AuthenticatedSession | null>(null)
+  const lastActivityAt = useRef(0)
+  const lastSessionCheckAt = useRef(0)
 
   useEffect(() => {
     let active = true
@@ -69,7 +81,7 @@ function App() {
     if (!isTauri()) return
 
     void invoke<StartupStatus>('get_startup_status')
-      .then(status => {
+      .then(async status => {
         if (!active) return
 
         if (status.status === 'failed') {
@@ -77,8 +89,17 @@ function App() {
             status: 'failed',
             errorCode: status.error_code ?? 'internal',
           })
-        } else {
-          setStartupStatus('ready')
+          return
+        }
+
+        setStartupStatus('ready')
+        try {
+          const authStatus = await invoke<AuthSetupStatus>('get_auth_setup_status')
+          if (active) setAuthMode(authStatus.setup_required ? 'setup' : 'login')
+        } catch {
+          if (active) {
+            setStartupStatus({ status: 'failed', errorCode: 'internal' })
+          }
         }
       })
       .catch(() => {
@@ -92,7 +113,60 @@ function App() {
     }
   }, [])
 
-  if (startupStatus === 'checking') {
+
+  useEffect(() => {
+    if (!authSession?.token || !isTauri()) return
+
+    lastActivityAt.current = Date.now()
+    lastSessionCheckAt.current = Date.now()
+
+    const markActivity = () => {
+      lastActivityAt.current = Date.now()
+    }
+
+    const interval = window.setInterval(() => {
+      const now = Date.now()
+      const idleFor = now - lastActivityAt.current
+      const hasNewActivity = lastActivityAt.current > lastSessionCheckAt.current
+      const idleLimitReached = idleFor >= 30 * 60 * 1000
+
+      if (!hasNewActivity && !idleLimitReached) return
+
+      lastSessionCheckAt.current = now
+      void invoke('get_current_session', { token: authSession.token }).catch(() => {
+        setAuthSession(null)
+        setAuthMode('login')
+      })
+    }, 60_000)
+
+    window.addEventListener('pointerdown', markActivity)
+    window.addEventListener('keydown', markActivity)
+    window.addEventListener('touchstart', markActivity)
+
+    return () => {
+      window.clearInterval(interval)
+      window.removeEventListener('pointerdown', markActivity)
+      window.removeEventListener('keydown', markActivity)
+      window.removeEventListener('touchstart', markActivity)
+    }
+  }, [authSession?.token])
+
+  async function signOut() {
+    if (authSession?.token && isTauri()) {
+      try {
+        await invoke('logout', {
+          token: authSession.token,
+          clientInstanceId: null,
+        })
+      } catch {
+        // The UI is locked even if the local database is unavailable.
+      }
+    }
+    setAuthSession(null)
+    setAuthMode('login')
+  }
+
+  if (startupStatus === 'checking' || (startupStatus === 'ready' && authMode === 'checking')) {
     return (
       <main
         className="flex min-h-screen items-center justify-center p-6"
@@ -148,8 +222,29 @@ function App() {
           <p className="mt-5 text-xs leading-6" style={{ color: colors.muted }}>
             {t('startup.footer')}
           </p>
+          {startupStatus.errorCode === 'database_unavailable' && (
+            <StartupRecoveryPanel colors={colors} t={t} />
+          )}
         </section>
       </main>
+    )
+  }
+
+
+  if (startupStatus === 'ready' && authMode !== 'authenticated') {
+    return (
+      <AuthGate
+        setupRequired={authMode === 'setup'}
+        language={language}
+        theme={theme}
+        colors={colors}
+        t={t}
+        onLanguageChange={changeLanguage}
+        onAuthenticated={session => {
+          setAuthSession(session)
+          setAuthMode('authenticated')
+        }}
+      />
     )
   }
 
@@ -171,6 +266,7 @@ function App() {
         collapsed={collapsed}
         sidebarOpen={sidebarOpen}
         theme={theme}
+        canReadAudit={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('audit.read'))}
         t={t}
         onNavigate={navigate}
         onClose={closeSidebar}
@@ -205,6 +301,23 @@ function App() {
             onLanguageChange={changeLanguage}
             calendarSettings={DEFAULT_BUSINESS_CALENDAR_SETTINGS}
             t={t}
+            authToken={authSession?.token ?? null}
+            permissions={authSession?.permissions ?? []}
+            canManageBackup={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('backup.manage'))}
+            canReadCustomers={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('customers.read'))}
+            canWriteCustomers={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('customers.write'))}
+            canReadDevices={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('devices.read'))}
+            canWriteDevices={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('devices.write'))}
+            canReadRepairs={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('repairs.read'))}
+            canManageRepairs={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('repairs.manage'))}
+            canReadInventory={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('inventory.read'))}
+            canManageInventory={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('inventory.manage'))}
+            canReadPurchasing={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('purchasing.read'))}
+            canManagePurchasing={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('purchasing.manage'))}
+            canReadUsers={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('users.read'))}
+            canManageUsers={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('users.manage'))}
+            canManageRoles={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('roles.manage'))}
+            canReadAudit={Boolean(authSession?.user.is_super_admin || authSession?.permissions.includes('audit.read'))}
           />
 
           <footer
@@ -221,6 +334,18 @@ function App() {
             >
               {t('about.productAttribution')}
             </button>
+            {authSession && (
+              <>
+                <span aria-hidden="true"> · </span>
+                <button
+                  className="underline underline-offset-2 hover:opacity-80"
+                  onClick={() => void signOut()}
+                  type="button"
+                >
+                  {t('auth.signOut')}
+                </button>
+              </>
+            )}
           </footer>
         </div>
       </main>

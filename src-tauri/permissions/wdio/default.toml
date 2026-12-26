@@ -1,0 +1,36 @@
+"$schema" = "schemas/schema.json"
+
+[[permission]]
+identifier = "allow-execute"
+description = "Allows WebDriverIO to execute JavaScript in the test-only frontend."
+commands.allow = ["execute"]
+
+[[permission]]
+identifier = "allow-log-frontend"
+description = "Allows forwarding frontend logs to the test runner."
+commands.allow = ["log_frontend"]
+
+[[permission]]
+identifier = "allow-get-window-states"
+description = "Allows WebDriverIO to inspect application window state during tests."
+commands.allow = ["get_window_states"]
+
+[[permission]]
+identifier = "allow-list-windows"
+description = "Allows WebDriverIO to list application windows during tests."
+commands.allow = ["list_windows"]
+
+[[permission]]
+identifier = "allow-get-active-window-label"
+description = "Allows WebDriverIO to inspect the active application window during tests."
+commands.allow = ["get_active_window_label"]
+
+[default]
+description = "Minimal WebDriverIO permissions required for desktop UI tests."
+permissions = [
+  "allow-execute",
+  "allow-log-frontend",
+  "allow-get-window-states",
+  "allow-list-windows",
+  "allow-get-active-window-label"
+]

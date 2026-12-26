@@ -18,6 +18,7 @@ interface SidebarProps {
   collapsed: boolean
   sidebarOpen: boolean
   theme: ThemeConfig
+  canReadAudit: boolean
   onNavigate: (page: PageId) => void
   onClose: () => void
   onToggleCollapse: () => void
@@ -29,11 +30,14 @@ export default function Sidebar({
   collapsed,
   sidebarOpen,
   theme,
+  canReadAudit,
   onNavigate,
   onClose,
   onToggleCollapse,
   t,
 }: SidebarProps) {
+  const visibleNavigation = navigation.filter(item => item.name !== 'Audit Log' || canReadAudit)
+
   return (
     <aside
       className={`fixed inset-y-0 start-0 z-40 flex flex-col text-white transition-all duration-300 lg:static lg:translate-x-0 ${
@@ -66,7 +70,7 @@ export default function Sidebar({
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-6">
-        {[...new Set(navigation.map(item => item.group))].map(group => (
+        {[...new Set(visibleNavigation.map(item => item.group))].map(group => (
           <div key={group} className="mb-6">
             {!collapsed && (
               <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[1.5px] text-slate-500">
@@ -75,7 +79,7 @@ export default function Sidebar({
             )}
 
             <nav className="space-y-1">
-              {navigation.filter(item => item.group === group).map(item => {
+              {visibleNavigation.filter(item => item.group === group).map(item => {
                 const Icon = item.icon
                 const active = activePage === item.name
 

@@ -20,6 +20,9 @@
       }
     ],
     "security": {
+      "capabilities": [
+        "default"
+      ],
       "csp": {
         "default-src": "'self' customprotocol: asset:",
         "base-uri": "'self'",
@@ -46,11 +49,12 @@
         "style-src": "'self'",
         "style-src-attr": "'unsafe-inline'"
       }
-    }
+    },
+    "withGlobalTauri": true
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": "nsis",
     "category": "Business",
     "homepage": "https://github.com/acil4gsm/PhoneRepairManager1",
     "icon": [

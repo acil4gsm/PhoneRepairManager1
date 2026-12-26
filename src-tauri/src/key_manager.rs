@@ -1,9 +1,10 @@
 use getrandom::fill;
-use keyring::Entry;
+use keyring_core::{Entry, Error as KeyringError};
 use std::{
     fs::{File, OpenOptions},
     io,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -11,8 +12,15 @@ const KEY_LENGTH: usize = 32;
 
 const KEYRING_SERVICE: &str = "com.phonerepairmanager.desktop";
 const KEYRING_USERNAME: &str = "database-encryption-key-v1";
+const AUTO_BACKUP_SERVICE: &str = "com.phonerepairmanager.desktop.auto-backup";
+const AUTO_BACKUP_USERNAME: &str = "derived-master-key-v1";
+const AUTO_BACKUP_PAYLOAD_LENGTH: usize = 4 + 16 + KEY_LENGTH;
 
 const LOCK_FILE_NAME: &str = ".phone-repair-manager-key.lock";
+
+static WINDOWS_CREDENTIAL_STORE: OnceLock<bool> = OnceLock::new();
+
+pub(crate) type AutomaticBackupMaster = ([u8; 16], Zeroizing<[u8; KEY_LENGTH]>);
 
 #[derive(Debug)]
 pub enum KeyManagerError {
@@ -70,15 +78,40 @@ trait SecretStore: Send + Sync {
     fn set_secret(&self, secret: &[u8]) -> Result<(), KeyManagerError>;
 }
 
-/// Production implementation backed by the operating system credential store.
+/// Initialize only the supported Windows Credential Manager backend.
+fn initialize_windows_credential_store() -> Result<(), KeyManagerError> {
+    let initialized =
+        WINDOWS_CREDENTIAL_STORE.get_or_init(|| match windows_native_keyring_store::Store::new() {
+            Ok(store) => {
+                keyring_core::set_default_store(store);
+                true
+            }
+            Err(_) => false,
+        });
+
+    if *initialized {
+        Ok(())
+    } else {
+        Err(KeyManagerError::KeyringUnavailable)
+    }
+}
+
+pub(crate) fn create_keyring_entry(
+    service: &str,
+    username: &str,
+) -> Result<Entry, KeyManagerError> {
+    initialize_windows_credential_store()?;
+    Entry::new(service, username).map_err(|_| KeyManagerError::KeyringUnavailable)
+}
+
+/// Production implementation backed by the Windows Credential Manager.
 struct KeyringStore {
     entry: Entry,
 }
 
 impl KeyringStore {
     fn new() -> Result<Self, KeyManagerError> {
-        let entry = Entry::new(KEYRING_SERVICE, KEYRING_USERNAME)
-            .map_err(|_| KeyManagerError::KeyringUnavailable)?;
+        let entry = create_keyring_entry(KEYRING_SERVICE, KEYRING_USERNAME)?;
 
         Ok(Self { entry })
     }
@@ -88,7 +121,7 @@ impl SecretStore for KeyringStore {
     fn get_secret(&self) -> Result<Option<Zeroizing<Vec<u8>>>, KeyManagerError> {
         match self.entry.get_secret() {
             Ok(secret) => Ok(Some(Zeroizing::new(secret))),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(KeyringError::NoEntry) => Ok(None),
             Err(_) => Err(KeyManagerError::KeyringUnavailable),
         }
     }
@@ -181,6 +214,69 @@ fn load_or_create_with_store<S: SecretStore>(
     store.set_secret(&key[..])?;
 
     Ok(key)
+}
+
+/// Replaces the OS-stored database key only during a verified pending restore.
+pub(crate) fn store_database_key(
+    database_path: &Path,
+    key: &[u8; KEY_LENGTH],
+) -> Result<(), KeyManagerError> {
+    let _lock = acquire_key_lock(database_path)?;
+    let store = KeyringStore::new()?;
+    store.set_secret(key)
+}
+
+fn encode_automatic_backup_payload(
+    salt: &[u8; 16],
+    master_key: &[u8; KEY_LENGTH],
+) -> Zeroizing<Vec<u8>> {
+    let mut payload = Zeroizing::new(Vec::with_capacity(AUTO_BACKUP_PAYLOAD_LENGTH));
+    payload.extend_from_slice(b"PRM1");
+    payload.extend_from_slice(salt);
+    payload.extend_from_slice(master_key);
+    payload
+}
+
+fn decode_automatic_backup_payload(
+    payload: &[u8],
+) -> Result<([u8; 16], Zeroizing<[u8; KEY_LENGTH]>), KeyManagerError> {
+    if payload.len() != AUTO_BACKUP_PAYLOAD_LENGTH || &payload[..4] != b"PRM1" {
+        return Err(KeyManagerError::InvalidKeyLength(payload.len()));
+    }
+    let mut salt = [0u8; 16];
+    salt.copy_from_slice(&payload[4..20]);
+    let mut key = Zeroizing::new([0u8; KEY_LENGTH]);
+    key.copy_from_slice(&payload[20..]);
+    Ok((salt, key))
+}
+
+/// Persist only non-secret KDF metadata and the derived automatic-backup master key.
+/// The plaintext recovery code is never accepted by this storage boundary.
+pub(crate) fn store_automatic_backup_master(
+    database_path: &Path,
+    salt: &[u8; 16],
+    master_key: &[u8; KEY_LENGTH],
+) -> Result<(), KeyManagerError> {
+    let _lock = acquire_key_lock(database_path)?;
+    let entry = create_keyring_entry(AUTO_BACKUP_SERVICE, AUTO_BACKUP_USERNAME)?;
+    let payload = encode_automatic_backup_payload(salt, master_key);
+    entry
+        .set_secret(&payload)
+        .map_err(|_| KeyManagerError::KeyringUnavailable)
+}
+
+/// Load and validate the cached derived master key and its public KDF salt.
+pub(crate) fn load_automatic_backup_master(
+    database_path: &Path,
+) -> Result<Option<AutomaticBackupMaster>, KeyManagerError> {
+    let _lock = acquire_key_lock(database_path)?;
+    let entry = create_keyring_entry(AUTO_BACKUP_SERVICE, AUTO_BACKUP_USERNAME)?;
+    let secret = match entry.get_secret() {
+        Ok(secret) => Zeroizing::new(secret),
+        Err(KeyringError::NoEntry) => return Ok(None),
+        Err(_) => return Err(KeyManagerError::KeyringUnavailable),
+    };
+    decode_automatic_backup_payload(&secret).map(Some)
 }
 
 /// Production entry point for database key retrieval/provisioning.
@@ -279,6 +375,34 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.path);
         }
+    }
+
+    #[test]
+    fn automatic_backup_payload_round_trips_salt_and_derived_key() {
+        let salt = [0x42; 16];
+        let key = [0xA5; KEY_LENGTH];
+        let payload = encode_automatic_backup_payload(&salt, &key);
+        let (decoded_salt, decoded_key) = decode_automatic_backup_payload(&payload).unwrap();
+        assert_eq!(decoded_salt, salt);
+        assert_eq!(&decoded_key[..], &key);
+        assert_eq!(&payload[..4], b"PRM1");
+    }
+
+    #[test]
+    fn automatic_backup_payload_rejects_wrong_magic_and_length() {
+        let salt = [0x42; 16];
+        let key = [0xA5; KEY_LENGTH];
+        let payload = encode_automatic_backup_payload(&salt, &key);
+        let mut wrong_magic = payload.to_vec();
+        wrong_magic[0] = b'X';
+        assert!(matches!(
+            decode_automatic_backup_payload(&wrong_magic),
+            Err(KeyManagerError::InvalidKeyLength(_))
+        ));
+        assert!(matches!(
+            decode_automatic_backup_payload(&payload[..payload.len() - 1]),
+            Err(KeyManagerError::InvalidKeyLength(_))
+        ));
     }
 
     #[cfg(unix)]

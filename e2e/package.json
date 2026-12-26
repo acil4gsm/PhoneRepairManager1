@@ -1,0 +1,16 @@
+{
+  "name": "prm-desktop-e2e",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "wdio run ./wdio.conf.mjs"
+  },
+  "devDependencies": {
+    "@wdio/cli": "10.2.0",
+    "@wdio/local-runner": "10.2.0",
+    "@wdio/mocha-framework": "10.2.0",
+    "@wdio/spec-reporter": "10.2.0",
+    "@wdio/tauri-service": "2.0.0"
+  }
+}

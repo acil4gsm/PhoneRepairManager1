@@ -6,6 +6,11 @@
     "main"
   ],
   "permissions": [
-    "core:default"
+    "core:default",
+    "wdio:allow-execute",
+    "wdio:allow-log-frontend",
+    "wdio:allow-get-window-states",
+    "wdio:allow-list-windows",
+    "wdio:allow-get-active-window-label"
   ]
 }

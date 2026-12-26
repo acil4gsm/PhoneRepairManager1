@@ -1,5 +1,8 @@
 use serde::Serialize;
-use std::io;
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use crate::database::DatabaseState;
 
@@ -32,13 +35,16 @@ pub struct StartupStatus {
 /// message instead of terminating during Tauri's setup phase.
 pub struct AppStartupState {
     database: Option<DatabaseState>,
+    database_path: Option<PathBuf>,
     error_code: Option<StartupErrorCode>,
 }
 
 impl AppStartupState {
     pub fn ready(database: DatabaseState) -> Self {
+        let database_path = database.database_path().to_path_buf();
         Self {
             database: Some(database),
+            database_path: Some(database_path),
             error_code: None,
         }
     }
@@ -46,12 +52,29 @@ impl AppStartupState {
     pub fn failed(error_code: StartupErrorCode) -> Self {
         Self {
             database: None,
+            database_path: None,
             error_code: Some(error_code),
         }
     }
 
     pub fn database(&self) -> Option<&DatabaseState> {
         self.database.as_ref()
+    }
+
+    pub fn failed_with_database_path(error_code: StartupErrorCode, database_path: PathBuf) -> Self {
+        Self {
+            database: None,
+            database_path: Some(database_path),
+            error_code: Some(error_code),
+        }
+    }
+
+    pub fn recovery_database_path(&self) -> Option<&Path> {
+        self.database_path.as_deref()
+    }
+
+    pub fn error_code(&self) -> Option<StartupErrorCode> {
+        self.error_code
     }
 
     pub fn status(&self) -> StartupStatus {

@@ -4,12 +4,12 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
 };
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::{
     app_error::AppError,
     key_manager::load_or_create_database_key,
-    lifecycle::{DatabaseLifecycle, OperationPermit},
+    lifecycle::{DatabaseLifecycle, MaintenancePermit, OperationPermit},
     process_lock::DatabaseProcessLock,
 };
 
@@ -20,6 +20,7 @@ use crate::{
 /// until their database work has completed. The raw pool is intentionally private.
 pub struct DatabaseState {
     pool: SqlitePool,
+    database_path: PathBuf,
     lifecycle: DatabaseLifecycle,
     // Keep OS-level exclusive ownership until the pool has shut down and this state drops.
     #[cfg(not(test))]
@@ -27,12 +28,30 @@ pub struct DatabaseState {
 }
 
 impl DatabaseState {
+    /// Builds a database state around a disposable pool for command-level tests.
+    #[cfg(test)]
+    pub(crate) fn from_test_pool(pool: SqlitePool) -> Self {
+        Self {
+            pool,
+            database_path: PathBuf::new(),
+            lifecycle: DatabaseLifecycle::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     /// Initializes SQLCipher and runs the currently bundled migrations.
     ///
     /// Existing databases without a stored key are rejected by the key manager.
     pub async fn initialize(database_path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         // Acquire exclusive process ownership before key access, DB open, or migration.
         let _process_lock = DatabaseProcessLock::acquire(database_path)?;
+
+        // Complete any password-verified restore before reading the database key.
+        crate::backup::apply_pending_restore(database_path).await?;
 
         // Retrieve or securely provision the database encryption key.
         let encryption_key = load_or_create_database_key(database_path)?;
@@ -55,10 +74,15 @@ impl DatabaseState {
 
         Ok(Self {
             pool,
+            database_path: database_path.to_path_buf(),
             lifecycle: DatabaseLifecycle::new(),
             #[cfg(not(test))]
             _process_lock,
         })
+    }
+
+    pub(crate) fn database_path(&self) -> &Path {
+        &self.database_path
     }
 
     /// Acquires one checked-out connection while holding a lifecycle permit.
@@ -66,6 +90,18 @@ impl DatabaseState {
         let permit = self.lifecycle.acquire_operation().await?;
         let connection = self.pool.acquire().await?;
         Ok(DatabaseOperation {
+            connection,
+            _permit: permit,
+        })
+    }
+
+    /// Acquires exclusive database maintenance access (backup/restore).
+    pub(crate) async fn acquire_maintenance_operation(
+        &self,
+    ) -> Result<MaintenanceDatabaseOperation, AppError> {
+        let permit = self.lifecycle.acquire_maintenance().await?;
+        let connection = self.pool.acquire().await?;
+        Ok(MaintenanceDatabaseOperation {
             connection,
             _permit: permit,
         })
@@ -92,6 +128,18 @@ impl DatabaseOperation {
     }
 }
 
+/// A checked-out connection held under the exclusive database maintenance gate.
+pub(crate) struct MaintenanceDatabaseOperation {
+    connection: PoolConnection<sqlx::Sqlite>,
+    _permit: MaintenancePermit,
+}
+
+impl MaintenanceDatabaseOperation {
+    pub(crate) fn connection(&mut self) -> &mut SqliteConnection {
+        &mut self.connection
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +157,7 @@ mod tests {
 
         DatabaseState {
             pool,
+            database_path: std::path::PathBuf::new(),
             lifecycle: DatabaseLifecycle::new(),
         }
     }

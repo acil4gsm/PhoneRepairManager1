@@ -1,0 +1,120 @@
+name: Refresh Windows Cargo lockfile
+
+on:
+  push:
+    branches: [feature/mvp-windows-foundation]
+    paths:
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/src/key_manager.rs"
+      - "src-tauri/src/backup.rs"
+      - ".github/workflows/refresh-cargo-lock.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-cargo-lock-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  refresh-and-verify:
+    name: Refresh and verify Windows dependency lockfile
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Refresh selected dependency resolution
+        shell: pwsh
+        run: cargo update --manifest-path src-tauri/Cargo.toml -p keyring-core -p windows-native-keyring-store -p serde -p pin-project-lite
+
+      # Candidate artifact is published immediately so the lockfile can be reviewed
+      # and committed even if later Windows tests expose an unrelated regression.
+      - name: Upload refreshed Cargo lockfile candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: refreshed-cargo-lock-candidate
+          path: src-tauri/Cargo.lock
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Commit refreshed Cargo lockfile to feature branch
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- src-tauri/Cargo.lock
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host 'Cargo.lock is already current; no commit is needed.'
+          }
+          else {
+            git commit -m 'chore: refresh Windows Cargo lockfile'
+            git fetch origin $env:GITHUB_REF_NAME
+            git rebase "origin/$env:GITHUB_REF_NAME"
+            git push origin "HEAD:$env:GITHUB_REF_NAME"
+          }
+
+      - name: Verify unsupported Unix credential backends and yanked versions are absent
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lock = Get-Content -LiteralPath 'src-tauri/Cargo.lock' -Raw
+          foreach ($crate in @('keyring', 'zbus', 'zbus_names', 'zvariant', 'zvariant_derive', 'zbus-secret-service-keyring-store')) {
+            if ($lock -match "(?m)^name = `"$crate`"$") {
+              throw "Unexpected Unix-only credential backend dependency remains in Cargo.lock: $crate"
+            }
+          }
+          $lines = Get-Content -LiteralPath 'src-tauri/Cargo.lock'
+          foreach ($entry in @(
+            @{ Name = 'serde'; Version = '1.0.229' },
+            @{ Name = 'serde_core'; Version = '1.0.229' },
+            @{ Name = 'serde_derive'; Version = '1.0.229' },
+            @{ Name = 'pin-project-lite'; Version = '0.2.17' }
+          )) {
+            for ($i = 0; $i -lt ($lines.Count - 1); $i++) {
+              if ($lines[$i] -eq "name = `"$($entry.Name)`"" -and $lines[$i + 1] -eq "version = `"$($entry.Version)`"") {
+                throw "Yanked crate version remains: $($entry.Name) $($entry.Version)"
+              }
+            }
+          }
+
+      - name: Verify no generic keyring wrapper remains
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $matches = Get-ChildItem -LiteralPath 'src-tauri/src' -Filter '*.rs' -Recurse | Select-String -Pattern 'keyring::Entry|keyring::Error|use keyring::'
+          if ($matches) {
+            $matches | ForEach-Object { Write-Error "$($_.Path):$($_.LineNumber): $($_.Line.Trim())" }
+            throw 'The generic keyring wrapper is still referenced.'
+          }
+
+      - name: Check formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: Run Rust tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
+
+      - name: Run Clippy
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Build Windows release binary
+        run: cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Upload refreshed Cargo lockfile
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: refreshed-cargo-lock
+          path: src-tauri/Cargo.lock
+          if-no-files-found: error
+          retention-days: 3

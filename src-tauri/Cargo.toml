@@ -21,16 +21,34 @@ tauri-build = { version = "2.8.1", features = [] }
 serde_json = "1.0"
 getrandom = { version = "=0.4.4", default-features = false }
 sha2 = { version = "=0.11.3", default-features = false }
+argon2 = { version = "=0.5.3", default-features = false, features = ["std", "password-hash"] }
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-keyring = { version = "=4.2.0", default-features = false, features = ["v1"] }
 tauri = { version = "2.13.1", features = [] }
 tauri-plugin-log = "=2.10.2"
-tokio = { version = "=1.54.2", features = ["rt-multi-thread", "sync", "time"] }
+tauri-plugin-wdio = "=1.5.1"
+tokio = { version = "=1.54.2", features = ["rt-multi-thread", "sync", "time", "macros"] }
 sqlx = { version = "0.9", default-features = false, features = ["macros", "migrate", "runtime-tokio", "sqlite"] }
 sqlx-sqlite = { path = "vendor/sqlx-sqlite", features = ["sqlcipher"] }
 libsqlite3-sys = { version = "=0.40.0", default-features = false, features = ["bundled-sqlcipher-vendored-openssl"] }
 
 [patch.crates-io]
 sqlx-sqlite = { path = "vendor/sqlx-sqlite" }
+
+
+# V1.0 Windows builds use the native Credential Manager backend directly.
+# Avoid the generic keyring wrapper: it pulls unsupported Unix D-Bus backends into Cargo.lock.
+[target.'cfg(windows)'.dependencies]
+keyring-core = "=1.1.0"
+windows-native-keyring-store = { version = "=1.1.0", default-features = false }
+windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tauri = { version = "2.13.1", features = ["test"] }
+
+[features]
+# Embed the production frontend assets when building the desktop binary outside the Tauri CLI.
+custom-protocol = ["tauri/custom-protocol"]
+# WebDriverIO bridge is enabled only in desktop E2E builds, never in release builds.
+wdio = []

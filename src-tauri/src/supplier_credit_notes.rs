@@ -222,12 +222,14 @@ pub async fn post_supplier_credit_note(
         .bind(&bill_id).fetch_one(&mut *tx).await?;
     let credited_before:i64=sqlx::query_scalar("SELECT COALESCE(SUM(base_total_minor),0) FROM supplier_credit_notes WHERE supplier_bill_id=? AND status='posted'")
         .bind(&bill_id).fetch_one(&mut *tx).await?;
-    // Existing payment allocations are retained; any credit beyond the unpaid
-    // payable is recognized in the supplier-credit asset account.
-    let due=bill_total.saturating_sub(paid).saturating_sub(credited_before);
+    let applied_before:i64=sqlx::query_scalar("SELECT COALESCE(SUM(amount_base_minor),0) FROM supplier_credit_allocations WHERE supplier_bill_id=?")
+        .bind(&bill_id).fetch_one(&mut *tx).await?;
+    // Existing payment and supplier-credit allocations are retained; any new
+    // credit beyond the remaining payable is recognized in supplier-credit asset.
+    let due=bill_total.saturating_sub(paid).saturating_sub(credited_before).saturating_sub(applied_before);
     let ap_debit=base_total.min(due);
     let supplier_credit=base_total.checked_sub(ap_debit).ok_or_else(AppError::invalid_input)?;
-    let lines=sqlx::query("SELECT id,supplier_bill_line_id,inventory_item_id,credited_quantity,unit_cost_minor,base_amount_minor FROM supplier_credit_note_lines WHERE supplier_credit_note_id=? ORDER BY id")
+    let lines=sqlx::query("SELECT id,supplier_bill_line_id,inventory_item_id,credited_quantity,unit_cost_minor,base_amount_minor FROM supplier_credit_note_lines WHERE supplier_credit_note_id=? ORDER BY supplier_bill_line_id")
         .bind(&credit_note_id).fetch_all(&mut *tx).await?;
     if lines.is_empty() || total<=0 || base_total<=0 { tx.rollback().await?; return Err(AppError::invalid_input()); }
     let mut journal=Vec::new();
@@ -244,8 +246,8 @@ pub async fn post_supplier_credit_note(
             .bind(&item).fetch_optional(&mut *tx).await?.ok_or_else(AppError::invalid_input)?;
         if qty<=0 || cost<0 || base<=0 || stock<qty { tx.rollback().await?; return Err(AppError::invalid_input()); }
         inventory_credit=inventory_credit.checked_add(base).ok_or_else(AppError::invalid_input)?;
-        sqlx::query("INSERT INTO inventory_movements(id,inventory_item_id,quantity_delta,movement_type,reference_type,reference_id,unit_cost_minor,note,created_by_user_id) VALUES(?,?,?,'return','supplier_credit_note',?,?,'Supplier credit note stock return',?)")
-            .bind(new_id()?).bind(&item).bind(-qty).bind(&credit_note_id).bind(cost).bind(&session.user.id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO inventory_movements(id,inventory_item_id,quantity_delta,movement_type,reference_type,reference_id,unit_cost_minor,note,created_by_user_id) VALUES(?,?,?,'return','supplier_credit_note_line',?,?,'Supplier credit note stock return',?)")
+            .bind(new_id()?).bind(&item).bind(-qty).bind(&credit_line_id).bind(cost).bind(&session.user.id).execute(&mut *tx).await?;
     }
     if inventory_credit!=base_total { tx.rollback().await?; return Err(AppError::invalid_input()); }
     journal.push(JournalLine{code:INVENTORY_ACCOUNT,debit:0,credit:inventory_credit,memo:"Inventory returned to supplier"});
@@ -277,4 +279,213 @@ pub async fn cancel_supplier_credit_note(
     auth_service::insert_audit(&mut tx,Some(&session.user.id),None,"supplier_payables.credit_note.cancel","supplier_credit_note",Some(&credit_note_id),"success",None).await?;
     tx.commit().await?;
     load_note(op.connection(),&credit_note_id).await
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{commands::{bootstrap_super_admin,create_employee,login},database::DatabaseState};
+    use sqlx::{migrate::Migrator,sqlite::SqlitePoolOptions};
+    use std::{future::Future,task::Poll};
+    use tauri::Manager;
+
+    static MIGRATOR:Migrator=sqlx::migrate!("./migrations");
+
+    fn run<F>(future:F) where F:std::future::Future<Output=()>+Send+'static {
+        tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(future);
+    }
+
+    async fn join_two<A:Future,B:Future>(a:A,b:B)->(A::Output,B::Output) {
+        let mut a=Box::pin(a);let mut b=Box::pin(b);
+        let mut a_result=None;let mut b_result=None;
+        std::future::poll_fn(move |cx| {
+            if a_result.is_none() && let Poll::Ready(value)=a.as_mut().poll(cx) { a_result=Some(value); }
+            if b_result.is_none() && let Poll::Ready(value)=b.as_mut().poll(cx) { b_result=Some(value); }
+            if a_result.is_some() && b_result.is_some() {
+                Poll::Ready((a_result.take().unwrap(),b_result.take().unwrap()))
+            } else { Poll::Pending }
+        }).await
+    }
+
+    async fn test_app()->tauri::App<tauri::test::MockRuntime> {
+        let pool=SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        MIGRATOR.run(&pool).await.expect("isolated migrations should apply");
+        let app=tauri::test::mock_app();
+        assert!(app.manage(AppStartupState::ready(DatabaseState::from_test_pool(pool))));
+        app
+    }
+
+    async fn seed_bill(startup:tauri::State<'_,AppStartupState>,user_id:&str,suffix:&str,paid:Option<i64>)->(String,Vec<String>,Vec<String>) {
+        let supplier=format!("00000000-0000-4000-8000-00000000{}01",suffix);
+        let bill=format!("00000000-0000-4000-8000-00000000{}02",suffix);
+        let pool=startup.database().unwrap().test_pool();
+        sqlx::query("INSERT INTO suppliers(id,supplier_code,name) VALUES(?,?,?)")
+            .bind(&supplier).bind(format!("SUP-{suffix}")).bind("Credit Supplier").execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO supplier_bills(id,bill_number,supplier_id,currency_code,fx_rate_micros,total_minor,base_total_minor,status,created_by_user_id) VALUES(?,?,?,'DZD',1000000,20000,20000,?,?)")
+            .bind(&bill).bind(format!("BILL-{suffix}")).bind(&supplier)
+            .bind(if paid.unwrap_or(0)>=20000{"paid"}else if paid.unwrap_or(0)>0{"partially_paid"}else{"issued"}).bind(user_id).execute(pool).await.unwrap();
+        let mut items=Vec::new();let mut lines=Vec::new();
+        for n in 1..=2 {
+            let item=format!("00000000-0000-4000-8000-00000000{}0{}",suffix,n+2);
+            let line=format!("00000000-0000-4000-8000-00000000{}0{}",suffix,n+4);
+            sqlx::query("INSERT INTO inventory_items(id,sku,name,category,quantity_on_hand,cost_minor,sale_price_minor) VALUES(?,?,?,?,10,1000,1500)")
+                .bind(&item).bind(format!("SKU-{suffix}-{n}")).bind(format!("Item {n}")).bind("accessories").execute(pool).await.unwrap();
+            sqlx::query("INSERT INTO supplier_bill_lines(id,bill_id,description,amount_minor,inventory_item_id,invoiced_quantity,unit_cost_minor,base_amount_minor) VALUES(?,?,?,10000,?,10,1000,10000)")
+                .bind(&line).bind(&bill).bind(format!("Line {n}")).bind(&item).execute(pool).await.unwrap();
+            items.push(item);lines.push(line);
+        }
+        if let Some(amount)=paid {
+            let payment=format!("00000000-0000-4000-8000-00000000{}07",suffix);
+            let allocation=format!("00000000-0000-4000-8000-00000000{}08",suffix);
+            sqlx::query("INSERT INTO supplier_payments(id,operation_uuid,payment_number,supplier_id,amount_base_minor,method,created_by_user_id) VALUES(?,?,?, ?,?,'bank_transfer',?)")
+                .bind(&payment).bind(format!("operation-{suffix}-123456")).bind(format!("PAY-{suffix}")).bind(&supplier).bind(amount).bind(user_id).execute(pool).await.unwrap();
+            sqlx::query("INSERT INTO supplier_payment_allocations(id,supplier_payment_id,supplier_bill_id,amount_base_minor) VALUES(?,?,?,?)")
+                .bind(allocation).bind(payment).bind(&bill).bind(amount).execute(pool).await.unwrap();
+        }
+        (bill,items,lines)
+    }
+
+    #[test]
+    fn command_lifecycle_posts_multi_line_stock_and_balanced_journal_and_enforces_permissions() {
+        run(async {
+            let app=test_app().await;let startup=app.state::<AppStartupState>();
+            let admin=bootstrap_super_admin(startup.clone(),"credit-admin".into(),"Credit Admin".into(),"test-only-password-long-enough".into(),Some("credit-note-integration".into())).await.unwrap();
+            let (bill,items,lines)=seed_bill(startup.clone(),&admin.user.id,"31",None).await;
+            create_employee(startup.clone(),admin.token.clone(),"credit.viewer".into(),"Credit Viewer".into(),"test-only-viewer-password".into(),"viewer".into()).await.unwrap();
+            let viewer=login(startup.clone(),"credit.viewer".into(),"test-only-viewer-password".into(),Some("credit-viewer".into())).await.unwrap();
+            let input=CreateSupplierCreditNoteInput{credit_note_number:"CN-MULTI-31".into(),supplier_bill_id:bill.clone(),reason:"Two line return".into(),lines:lines.iter().map(|id|SupplierCreditNoteLineInput{supplier_bill_line_id:id.clone(),credited_quantity:2}).collect()};
+            let draft=create_supplier_credit_note(startup.clone(),admin.token.clone(),input.clone()).await.unwrap();
+            assert_eq!(draft.total_minor,4000);
+            assert_eq!(list_supplier_credit_notes(startup.clone(),viewer.token.clone(),20,0).await.unwrap().len(),1);
+            assert_eq!(list_supplier_credit_note_bill_lines(startup.clone(),viewer.token.clone(),bill.clone()).await.unwrap().len(),2);
+            assert!(create_supplier_credit_note(startup.clone(),viewer.token.clone(),input).await.is_err(),"viewer must not create credit notes");
+            let posted=post_supplier_credit_note(startup.clone(),admin.token.clone(),draft.id.clone(),draft.version).await.unwrap();
+            assert_eq!(posted.status,"posted");
+            assert!(post_supplier_credit_note(startup.clone(),admin.token.clone(),draft.id.clone(),posted.version).await.is_err(),"posting must be idempotently rejected");
+            let pool=startup.database().unwrap().test_pool();
+            for item in &items {let stock:i64=sqlx::query_scalar("SELECT quantity_on_hand FROM inventory_items WHERE id=?").bind(item).fetch_one(pool).await.unwrap();assert_eq!(stock,8);}
+            let movement_count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM inventory_movements WHERE reference_type='supplier_credit_note_line'").fetch_one(pool).await.unwrap();
+            assert_eq!(movement_count,2,"each line must have a unique movement reference");
+            let journal:String=sqlx::query_scalar("SELECT id FROM journal_entries WHERE source_type='supplier_credit_note' AND source_id=? AND status='posted'").bind(&draft.id).fetch_one(pool).await.unwrap();
+            let (debit,credit):(i64,i64)=sqlx::query_as("SELECT SUM(debit_minor),SUM(credit_minor) FROM journal_lines WHERE journal_entry_id=?").bind(&journal).fetch_one(pool).await.unwrap();
+            assert_eq!((debit,credit),(4000,4000));
+            let audit:i64=sqlx::query_scalar("SELECT COUNT(*) FROM audit_events WHERE entity_type='supplier_credit_note' AND entity_id=? AND action_code='supplier_payables.credit_note.post' AND result='success'").bind(&draft.id).fetch_one(pool).await.unwrap();
+            assert_eq!(audit,1);
+            let over=create_supplier_credit_note(startup.clone(),admin.token.clone(),CreateSupplierCreditNoteInput{credit_note_number:"CN-OVER-31".into(),supplier_bill_id:bill,reason:"Over-credit".into(),lines:vec![SupplierCreditNoteLineInput{supplier_bill_line_id:lines[0].clone(),credited_quantity:9}]}).await;
+            assert!(over.is_err(),"cumulative credited quantity cannot exceed the source line");
+            if let Some(db)=startup.database(){db.shutdown().await;}
+        });
+    }
+
+    #[test]
+    fn partially_paid_supplier_bill_credit_splits_ap_and_supplier_credit_asset_without_rewriting_payment() {
+        run(async {
+            let app=test_app().await;let startup=app.state::<AppStartupState>();
+            let admin=bootstrap_super_admin(startup.clone(),"credit-paid-admin".into(),"Credit Paid Admin".into(),"test-only-password-long-enough".into(),Some("credit-note-paid".into())).await.unwrap();
+            let (bill,items,lines)=seed_bill(startup.clone(),&admin.user.id,"41",Some(15000)).await;
+            let draft=create_supplier_credit_note(startup.clone(),admin.token.clone(),CreateSupplierCreditNoteInput{credit_note_number:"CN-PAID-41".into(),supplier_bill_id:bill.clone(),reason:"Paid invoice credit".into(),lines:vec![SupplierCreditNoteLineInput{supplier_bill_line_id:lines[0].clone(),credited_quantity:7}]}).await.unwrap();
+            post_supplier_credit_note(startup.clone(),admin.token.clone(),draft.id.clone(),draft.version).await.unwrap();
+            let pool=startup.database().unwrap().test_pool();
+            let journal:String=sqlx::query_scalar("SELECT id FROM journal_entries WHERE source_type='supplier_credit_note' AND source_id=?").bind(&draft.id).fetch_one(pool).await.unwrap();
+            let asset:i64=sqlx::query_scalar("SELECT COALESCE(SUM(jl.debit_minor),0) FROM journal_lines jl JOIN financial_accounts fa ON fa.id=jl.account_id WHERE jl.journal_entry_id=? AND fa.code='1300'").bind(&journal).fetch_one(pool).await.unwrap();
+            let ap:i64=sqlx::query_scalar("SELECT COALESCE(SUM(jl.debit_minor),0) FROM journal_lines jl JOIN financial_accounts fa ON fa.id=jl.account_id WHERE jl.journal_entry_id=? AND fa.code='2000'").bind(&journal).fetch_one(pool).await.unwrap();
+            assert_eq!(asset,2000);assert_eq!(ap,5000);
+            let allocated:i64=sqlx::query_scalar("SELECT SUM(amount_base_minor) FROM supplier_payment_allocations WHERE supplier_bill_id=?").bind(&bill).fetch_one(pool).await.unwrap();
+            assert_eq!(allocated,15000,"historical allocations must remain unchanged");
+            let stock:i64=sqlx::query_scalar("SELECT quantity_on_hand FROM inventory_items WHERE id=?").bind(&items[0]).fetch_one(pool).await.unwrap();
+            assert_eq!(stock,3);
+            if let Some(db)=startup.database(){db.shutdown().await;}
+        });
+    }
+
+    #[test]
+    fn fully_paid_supplier_bill_credit_posts_entire_amount_to_supplier_credit_asset() {
+        run(async {
+            let app=test_app().await;let startup=app.state::<AppStartupState>();
+            let admin=bootstrap_super_admin(startup.clone(),"credit-full-admin".into(),"Credit Full Admin".into(),"test-only-password-long-enough".into(),Some("credit-note-full".into())).await.unwrap();
+            let (bill,_items,lines)=seed_bill(startup.clone(),&admin.user.id,"61",Some(20000)).await;
+            let draft=create_supplier_credit_note(startup.clone(),admin.token.clone(),CreateSupplierCreditNoteInput{
+                credit_note_number:"CN-FULL-61".into(),supplier_bill_id:bill.clone(),reason:"Fully paid bill return".into(),
+                lines:vec![SupplierCreditNoteLineInput{supplier_bill_line_id:lines[0].clone(),credited_quantity:7}],
+            }).await.unwrap();
+            post_supplier_credit_note(startup.clone(),admin.token.clone(),draft.id.clone(),draft.version).await.unwrap();
+            let pool=startup.database().unwrap().test_pool();
+            let journal:String=sqlx::query_scalar("SELECT id FROM journal_entries WHERE source_type='supplier_credit_note' AND source_id=?").bind(&draft.id).fetch_one(pool).await.unwrap();
+            let asset:i64=sqlx::query_scalar("SELECT COALESCE(SUM(jl.debit_minor),0) FROM journal_lines jl JOIN financial_accounts fa ON fa.id=jl.account_id WHERE jl.journal_entry_id=? AND fa.code='1300'").bind(&journal).fetch_one(pool).await.unwrap();
+            let ap:i64=sqlx::query_scalar("SELECT COALESCE(SUM(jl.debit_minor),0) FROM journal_lines jl JOIN financial_accounts fa ON fa.id=jl.account_id WHERE jl.journal_entry_id=? AND fa.code='2000'").bind(&journal).fetch_one(pool).await.unwrap();
+            assert_eq!(asset,7000);assert_eq!(ap,0);
+            let allocations:i64=sqlx::query_scalar("SELECT SUM(amount_base_minor) FROM supplier_payment_allocations WHERE supplier_bill_id=?").bind(&bill).fetch_one(pool).await.unwrap();
+            assert_eq!(allocations,20000);
+            if let Some(db)=startup.database(){db.shutdown().await;}
+        });
+    }
+
+    #[test]
+    fn concurrent_post_requests_create_exactly_one_journal_and_stock_return() {
+        run(async {
+            let app=test_app().await;let startup=app.state::<AppStartupState>();
+            let admin=bootstrap_super_admin(startup.clone(),"credit-race-admin".into(),"Credit Race Admin".into(),"test-only-password-long-enough".into(),Some("credit-note-race".into())).await.unwrap();
+            let (bill,_items,lines)=seed_bill(startup.clone(),&admin.user.id,"71",None).await;
+            let draft=create_supplier_credit_note(startup.clone(),admin.token.clone(),CreateSupplierCreditNoteInput{
+                credit_note_number:"CN-RACE-71".into(),supplier_bill_id:bill,reason:"Concurrent posting".into(),
+                lines:vec![SupplierCreditNoteLineInput{supplier_bill_line_id:lines[0].clone(),credited_quantity:2}],
+            }).await.unwrap();
+            let first=startup.clone();let second=startup.clone();let token1=admin.token.clone();let token2=admin.token.clone();
+            let id1=draft.id.clone();let id2=draft.id.clone();let version=draft.version;
+            let (a,b)=join_two(
+                post_supplier_credit_note(first,token1,id1,version),
+                post_supplier_credit_note(second,token2,id2,version)
+            ).await;
+            assert_ne!(a.is_ok(),b.is_ok(),"exactly one concurrent post may succeed");
+            let pool=startup.database().unwrap().test_pool();
+            let journals:i64=sqlx::query_scalar("SELECT COUNT(*) FROM journal_entries WHERE source_type='supplier_credit_note' AND source_id=? AND status='posted'").bind(&draft.id).fetch_one(pool).await.unwrap();
+            let movements:i64=sqlx::query_scalar("SELECT COUNT(*) FROM inventory_movements WHERE reference_type='supplier_credit_note_line'").fetch_one(pool).await.unwrap();
+            assert_eq!((journals,movements),(1,1));
+            if let Some(db)=startup.database(){db.shutdown().await;}
+        });
+    }
+
+    #[test]
+    fn stock_failure_on_later_line_rolls_back_earlier_movement_and_journal() {
+        run(async {
+            let app=test_app().await;let startup=app.state::<AppStartupState>();
+            let admin=bootstrap_super_admin(startup.clone(),"credit-rollback-admin".into(),"Credit Rollback Admin".into(),"test-only-password-long-enough".into(),Some("credit-note-rollback".into())).await.unwrap();
+            let (bill,items,lines)=seed_bill(startup.clone(),&admin.user.id,"81",None).await;
+            let draft=create_supplier_credit_note(startup.clone(),admin.token.clone(),CreateSupplierCreditNoteInput{
+                credit_note_number:"CN-ROLLBACK-81".into(),supplier_bill_id:bill,reason:"Force stock rollback".into(),
+                lines:lines.iter().map(|id|SupplierCreditNoteLineInput{supplier_bill_line_id:id.clone(),credited_quantity:2}).collect(),
+            }).await.unwrap();
+            let pool=startup.database().unwrap().test_pool();
+            sqlx::query("UPDATE inventory_items SET quantity_on_hand=1 WHERE id=?").bind(&items[1]).execute(pool).await.unwrap();
+            assert!(post_supplier_credit_note(startup.clone(),admin.token.clone(),draft.id.clone(),draft.version).await.is_err());
+            let first_stock:i64=sqlx::query_scalar("SELECT quantity_on_hand FROM inventory_items WHERE id=?").bind(&items[0]).fetch_one(pool).await.unwrap();
+            let second_stock:i64=sqlx::query_scalar("SELECT quantity_on_hand FROM inventory_items WHERE id=?").bind(&items[1]).fetch_one(pool).await.unwrap();
+            let movements:i64=sqlx::query_scalar("SELECT COUNT(*) FROM inventory_movements WHERE reference_type='supplier_credit_note_line'").fetch_one(pool).await.unwrap();
+            let journals:i64=sqlx::query_scalar("SELECT COUNT(*) FROM journal_entries WHERE source_type='supplier_credit_note' AND source_id=?").bind(&draft.id).fetch_one(pool).await.unwrap();
+            let status:String=sqlx::query_scalar("SELECT status FROM supplier_credit_notes WHERE id=?").bind(&draft.id).fetch_one(pool).await.unwrap();
+            assert_eq!((first_stock,second_stock,movements,journals),(10,1,0,0));
+            assert_eq!(status,"draft");
+            if let Some(db)=startup.database(){db.shutdown().await;}
+        });
+    }
+
+    #[test]
+    fn cancelled_draft_has_no_posting_effect_and_cannot_be_posted() {
+        run(async {
+            let app=test_app().await;let startup=app.state::<AppStartupState>();
+            let admin=bootstrap_super_admin(startup.clone(),"credit-cancel-admin".into(),"Credit Cancel Admin".into(),"test-only-password-long-enough".into(),Some("credit-note-cancel".into())).await.unwrap();
+            let (bill,items,lines)=seed_bill(startup.clone(),&admin.user.id,"51",None).await;
+            let draft=create_supplier_credit_note(startup.clone(),admin.token.clone(),CreateSupplierCreditNoteInput{credit_note_number:"CN-CANCEL-51".into(),supplier_bill_id:bill,reason:"Cancel draft".into(),lines:vec![SupplierCreditNoteLineInput{supplier_bill_line_id:lines[0].clone(),credited_quantity:1}]}).await.unwrap();
+            let cancelled=cancel_supplier_credit_note(startup.clone(),admin.token.clone(),draft.id.clone(),draft.version).await.unwrap();
+            assert_eq!(cancelled.status,"cancelled");
+            assert!(post_supplier_credit_note(startup.clone(),admin.token.clone(),draft.id.clone(),cancelled.version).await.is_err());
+            let pool=startup.database().unwrap().test_pool();
+            let journals:i64=sqlx::query_scalar("SELECT COUNT(*) FROM journal_entries WHERE source_type='supplier_credit_note' AND source_id=?").bind(&draft.id).fetch_one(pool).await.unwrap();
+            let movements:i64=sqlx::query_scalar("SELECT COUNT(*) FROM inventory_movements WHERE reference_type='supplier_credit_note_line'").fetch_one(pool).await.unwrap();
+            let stock:i64=sqlx::query_scalar("SELECT quantity_on_hand FROM inventory_items WHERE id=?").bind(&items[0]).fetch_one(pool).await.unwrap();
+            assert_eq!((journals,movements,stock),(0,0,10));
+            if let Some(db)=startup.database(){db.shutdown().await;}
+        });
+    }
 }

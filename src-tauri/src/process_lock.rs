@@ -77,6 +77,15 @@ mod tests {
         path
     }
 
+    struct KillOnDrop(std::process::Child);
+
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
     fn run_child_probe(database_path: &Path, result_path: &Path) -> String {
         let status = Command::new(std::env::current_exe().unwrap())
             .arg("--exact")
@@ -127,6 +136,73 @@ mod tests {
         );
 
         drop(lock);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn child_lock_holder() {
+        let (Ok(database_path), Ok(ready_path)) = (
+            std::env::var("PRM_PROCESS_LOCK_HOLDER_DB"),
+            std::env::var("PRM_PROCESS_LOCK_HOLDER_READY"),
+        ) else {
+            return;
+        };
+        let _lock = DatabaseProcessLock::acquire(Path::new(&database_path))
+            .expect("child process should acquire database ownership");
+        std::fs::write(ready_path, "locked").expect("child should publish lock readiness");
+        loop {
+            std::thread::park();
+        }
+    }
+
+    #[test]
+    fn operating_system_releases_database_lock_after_forced_process_termination() {
+        let directory = test_directory();
+        let database_path = directory.join("database.db");
+        let ready_path = directory.join("child-ready.txt");
+
+        let mut child = KillOnDrop(
+            Command::new(std::env::current_exe().unwrap())
+                .arg("--exact")
+                .arg("process_lock::tests::child_lock_holder")
+                .arg("--nocapture")
+                .env("PRM_PROCESS_LOCK_HOLDER_DB", &database_path)
+                .env("PRM_PROCESS_LOCK_HOLDER_READY", &ready_path)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("lock-holder child process should start"),
+        );
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !ready_path.exists() {
+            if let Some(status) = child.0.try_wait().expect("child status should be readable") {
+                panic!("lock-holder child exited before acquiring the lock: {status}");
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "lock-holder child did not acquire the lock before timeout"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        assert!(
+            matches!(
+                DatabaseProcessLock::acquire(&database_path),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists
+            ),
+            "parent process must be blocked while child owns the lock"
+        );
+
+        child
+            .0
+            .kill()
+            .expect("child process should be forcibly terminated");
+        let _ = child.0.wait().expect("child termination should be reaped");
+
+        let reacquired = DatabaseProcessLock::acquire(&database_path)
+            .expect("operating system should release the lock after child termination");
+        drop(reacquired);
         let _ = std::fs::remove_dir_all(directory);
     }
 
