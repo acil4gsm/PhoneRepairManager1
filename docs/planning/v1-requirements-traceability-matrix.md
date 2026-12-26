@@ -63,13 +63,18 @@ A successful GitHub CI run proves only the checks that ran. A Windows x64 compil
 
 The audited branch is `feature/mvp-windows-foundation`. CI evidence is tied to the exact commit SHA; historical runs are not substituted for later commits.
 
-- Audited PR head: `ab7ec205c71810357a24d26f183d40455928a23a` (2026-12-26).
-- Windows Desktop Build PR run [`51950834944`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51950834944) completed successfully. Its Windows x64 desktop compile job passed; the workflow's Windows UI smoke test also passed on this head. The smoke scenario covers first-run Super Admin setup, dashboard access, rendered navigation, sign-out, invalid-password rejection, and valid re-login with the retained page. It is not comprehensive CRUD E2E coverage of repair, inventory, purchasing, POS, or cash workflows.
-- Rust CI PR run [`51950835030`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51950835030) completed successfully: Rust tests/checks (including formatting and strict Clippy) and Rust dependency vulnerability audit both passed.
-- Frontend CI PR run [`51950834921`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51950834921) completed successfully.
-- CodeQL PR run [`51950834915`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51950834915) completed successfully for Rust, JavaScript/TypeScript, and Actions.
-- Full-history secret audit push run [`51950830399`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51950830399) completed successfully on the same head.
-- These runs establish only the checks they execute on this exact commit. They do not establish Windows 10/11 clean installation or upgrade, production backup/restore drills, line-level three-way invoice matching, comprehensive role-specific UI journeys, LAN Host/Client, production licensing, code-signing, or Smart App Control acceptance.
+- Latest audited PR head: `5fb879692be70872e61e7ae748bb41a9980eeee7` (2026-12-26).
+- Windows Desktop Build PR run [`51964686230`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51964686230) completed successfully on this head. This is compile evidence only; it does not replace Windows 10/11 clean-install, upgrade, offline, backup/restore, Smart App Control, or full UI acceptance.
+- Rust CI PR run [`51964686234`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51964686234) completed successfully on this head: Rust formatting, Rust tests, strict Clippy, and Rust dependency vulnerability audit all passed.
+- Frontend CI PR run [`51964686243`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51964686243) completed successfully on this head: locked dependency installation, npm audit, unit tests, ESLint, and production frontend build passed.
+- CodeQL PR run [`51964686222`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51964686222) completed successfully for Rust, JavaScript/TypeScript, and GitHub Actions.
+- Full-history secret audit push run [`51964681619`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51964681619) completed successfully on this head.
+- These successful checks do not by themselves establish that CodeQL has zero open alerts, nor do they establish Windows 10/11 clean installation or upgrade, production backup/restore drills, line-level three-way invoice matching, comprehensive role-specific UI journeys, LAN Host/Client, production licensing, code-signing, or Smart App Control acceptance.
+
+Historical CI evidence (older commits; retained for audit context):
+- Windows Desktop Build PR run [`51950834944`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51950834944) completed successfully on `ab7ec205c71810357a24d26f183d40455928a23a`. Its Windows x64 desktop compile job and Windows UI smoke test passed. The smoke scenario covers first-run Super Admin setup, dashboard access, rendered navigation, sign-out, invalid-password rejection, and valid re-login with the retained page. It is not comprehensive CRUD E2E coverage of repair, inventory, purchasing, POS, or cash workflows.
+- Rust CI PR run [`51950835030`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51950835030), Frontend CI [`51950834921`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51950834921), CodeQL [`51950834915`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51950834915), and full-history secret audit [`51950830399`](https://github.com/acil4gsm/PhoneRepairManager1/actions/runs/51950830399) also passed on that older head.
+- CI evidence establishes only the checks executed on each exact commit. It does not establish Windows 10/11 clean installation or upgrade, production backup/restore drills, line-level three-way invoice matching, comprehensive role-specific UI journeys, LAN Host/Client, production licensing, code-signing, or Smart App Control acceptance.
 
 ## Change control
 
