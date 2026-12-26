@@ -799,7 +799,7 @@ mod purchasing_command_tests {
             )
             .await
             .expect("second partial receipt should be created");
-            post_purchase_receipt(
+            let second_posted = post_purchase_receipt(
                 startup.clone(),
                 session.token.clone(),
                 second_draft.id,
@@ -898,6 +898,44 @@ mod purchasing_command_tests {
             };
             assert_eq!(remaining_grni, 2_720, "supplier return must reduce unbilled GRNI");
 
+            let billable_lines = crate::finance::list_supplier_billable_receipt_lines(
+                startup.clone(),
+                session.token.clone(),
+                order.id.clone(),
+            )
+            .await
+            .expect("receipt-backed invoice quantities should be available");
+            let returned_receipt_line = billable_lines.iter()
+                .find(|line| line.unit_cost_minor == 460)
+                .expect("second receipt line should be present");
+            let returned_receipt_line_id = returned_receipt_line.purchase_receipt_line_id.clone();
+            assert_eq!(returned_receipt_line.returned_quantity, 2);
+            assert_eq!(returned_receipt_line.remaining_quantity, 2,
+                "posted supplier returns must reduce the invoiceable quantity");
+            let first_receipt_line_id = billable_lines.iter()
+                .find(|line| line.unit_cost_minor == 450)
+                .expect("first receipt line should be present")
+                .purchase_receipt_line_id.clone();
+
+            let over_returned_invoice = crate::finance::create_supplier_bill(
+                startup.clone(),
+                session.token.clone(),
+                crate::finance::CreateSupplierBillInput {
+                    bill_number: "BILL-TEST-GRNI-OVER".to_owned(),
+                    supplier_id: supplier.id.clone(),
+                    purchase_order_id: Some(order.id.clone()),
+                    currency_code: "DZD".to_owned(),
+                    total_minor: 1_380,
+                    due_at_utc: None,
+                    description: "Must not invoice returned units".to_owned(),
+                    lines: Some(vec![crate::finance::SupplierBillReceiptLineInput {
+                        purchase_receipt_line_id: returned_receipt_line_id.clone(),
+                        invoiced_quantity: 3,
+                    }]),
+                },
+            ).await.expect_err("supplier invoices must not include quantities already returned");
+            assert_eq!(over_returned_invoice.code, crate::app_error::AppErrorCode::InvalidInput);
+
             crate::finance::create_supplier_bill(
                 startup.clone(),
                 session.token.clone(),
@@ -909,11 +947,20 @@ mod purchasing_command_tests {
                     total_minor: 2_720,
                     due_at_utc: None,
                     description: "Invoice for remaining received goods".to_owned(),
-                    lines: None,
+                    lines: Some(vec![
+                        crate::finance::SupplierBillReceiptLineInput {
+                            purchase_receipt_line_id: first_receipt_line_id,
+                            invoiced_quantity: 4,
+                        },
+                        crate::finance::SupplierBillReceiptLineInput {
+                            purchase_receipt_line_id: returned_receipt_line_id,
+                            invoiced_quantity: 2,
+                        },
+                    ]),
                 },
             )
             .await
-            .expect("supplier invoice should clear the remaining GRNI");
+            .expect("supplier invoice should clear only the non-returned received goods");
 
             let cleared_grni: i64 = {
                 let database = startup.database().expect("test database should be ready");
