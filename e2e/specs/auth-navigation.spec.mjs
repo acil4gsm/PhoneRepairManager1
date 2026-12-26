@@ -103,7 +103,7 @@ describe('Phone Repair Manager desktop smoke workflow', () => {
         },
       )
 
-      const items = await $('aside nav button')
+      const items = await $$('aside nav button')
       let target
       for (const item of items) {
         const text = await item.getText().catch(() => '')
