@@ -4,20 +4,31 @@ describe('Phone Repair Manager desktop smoke workflow', () => {
   it('bootstraps the owner, enforces login, and navigates the shop workspace', async () => {
     const username = 'e2e_super_admin'
     const displayName = 'E2E Super Admin'
-    const password = 'PRM-E2E-Owner-2026!Secure'
+    const password = 'e2e-test-passphrase-2026'
 
     const usernameField = await $('input[autocomplete="username"]')
     const startupAlert = await $('[role="alert"]')
-    await browser.waitUntil(
-      async () =>
-        (await usernameField.isDisplayed().catch(() => false)) ||
-        (await startupAlert.isDisplayed().catch(() => false)),
-      {
-        timeout: 60000,
-        interval: 1000,
-        timeoutMsg: 'Neither the authentication form nor a startup error was rendered',
-      },
-    )
+    const startupRendered = await browser
+      .waitUntil(
+        async () =>
+          (await usernameField.isDisplayed().catch(() => false)) ||
+          (await startupAlert.isDisplayed().catch(() => false)),
+        {
+          timeout: 60000,
+          interval: 1000,
+          timeoutMsg: 'Authentication form or startup alert did not appear',
+        },
+      )
+      .then(() => true)
+      .catch(() => false)
+
+    if (!startupRendered) {
+      const pageTitle = await browser.getTitle().catch(() => '<title unavailable>')
+      const bodyText = await $('body').getText().catch(() => '<body text unavailable>')
+      assert.fail(
+        `Desktop startup rendered neither authentication nor an alert. Page title: ${pageTitle}. Visible text: ${bodyText.slice(0, 4000)}`,
+      )
+    }
 
     if (!(await usernameField.isDisplayed().catch(() => false))) {
       const alertText = await startupAlert.getText().catch(() => '')
