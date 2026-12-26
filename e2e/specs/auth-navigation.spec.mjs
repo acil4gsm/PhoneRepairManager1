@@ -59,10 +59,12 @@ describe('Phone Repair Manager desktop smoke workflow', () => {
       timeoutMsg: 'Super Admin bootstrap did not open the dashboard',
     })
 
-    const navigation = await $$('aside nav button')
+    const navigation = await $('aside nav button')
     const labels = []
     for (let index = 0; index < navigation.length; index += 1) {
-      labels.push(await navigation[index].getText())
+      const text = await navigation[index].getText()
+      const title = await navigation[index].getAttribute('title')
+      labels.push(text || title || '')
     }
     assert.ok(labels.some(label => label.includes('Audit Log')), 'Super Admin must see Audit Log')
 
@@ -82,11 +84,37 @@ describe('Phone Repair Manager desktop smoke workflow', () => {
     ]
 
     for (const page of pages) {
-      const item = await $(
-        `//aside//nav//button[.//span[normalize-space()="${page}"]]`,
+      await browser.waitUntil(
+        async () => {
+          const items = await $('aside nav button')
+          for (const item of items) {
+            const text = await item.getText().catch(() => '')
+            const title = await item.getAttribute('title').catch(() => '')
+            if (text.trim() === page || title?.trim() === page) {
+              return item.isClickable().catch(() => false)
+            }
+          }
+          return false
+        },
+        {
+          timeout: 15000,
+          interval: 250,
+          timeoutMsg: `Navigation item "${page}" was not visible or clickable`,
+        },
       )
-      await item.waitForClickable({ timeout: 15000 })
-      await item.click()
+
+      const items = await $('aside nav button')
+      let target
+      for (const item of items) {
+        const text = await item.getText().catch(() => '')
+        const title = await item.getAttribute('title').catch(() => '')
+        if (text.trim() === page || title?.trim() === page) {
+          target = item
+          break
+        }
+      }
+      assert.ok(target, `Navigation item "${page}" must exist`)
+      await target.click()
       await browser.waitUntil(async () => (await pageHeading.getText()) === page, {
         timeout: 20000,
         timeoutMsg: `Navigation did not open the "${page}" page`,
