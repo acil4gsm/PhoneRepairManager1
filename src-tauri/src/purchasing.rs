@@ -1645,3 +1645,110 @@ pub async fn update_supplier_return(
     tx.commit().await?;
     Ok(record)
 }
+
+
+#[cfg(test)]
+mod purchasing_command_rbac_tests {
+    use super::*;
+    use crate::{
+        app_error::AppErrorCode,
+        commands::{bootstrap_super_admin, create_employee, login},
+        database::DatabaseState,
+    };
+    use sqlx::{migrate::Migrator, sqlite::SqlitePoolOptions};
+    use tauri::Manager;
+
+    static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+    fn run<F>(future: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime should initialize")
+            .block_on(future);
+    }
+
+    #[test]
+    fn purchasing_mutation_commands_deny_salesperson_on_direct_invocation() {
+        run(async {
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .expect("isolated in-memory database should open");
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+
+            let database = DatabaseState::from_test_pool(pool);
+            let app = tauri::test::mock_app();
+            assert!(app.manage(AppStartupState::ready(database)));
+            let startup = app.state::<AppStartupState>();
+
+            let owner = bootstrap_super_admin(
+                startup.clone(),
+                "purchasing-rbac-owner".to_owned(),
+                "Purchasing RBAC Owner".to_owned(),
+                "test-only-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("test Super Admin should be created");
+
+            create_employee(
+                startup.clone(),
+                owner.token,
+                "purchasing-rbac-salesperson".to_owned(),
+                "Purchasing RBAC Salesperson".to_owned(),
+                "salesperson-test-password-with-sufficient-length".to_owned(),
+                "salesperson".to_owned(),
+            )
+            .await
+            .expect("salesperson should be created");
+
+            let salesperson = login(
+                startup.clone(),
+                "purchasing-rbac-salesperson".to_owned(),
+                "salesperson-test-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("salesperson should be able to sign in");
+
+            let denied = create_supplier(
+                startup.clone(),
+                salesperson.token,
+                CreateSupplierInput {
+                    supplier_code: "RBAC-DENIED-SUP".to_owned(),
+                    name: "Must Not Be Created".to_owned(),
+                    phone: None,
+                    email: None,
+                    address: None,
+                    notes: None,
+                },
+            )
+            .await
+            .expect_err("salesperson must not create suppliers by direct invocation");
+            assert_eq!(denied.code, AppErrorCode::PermissionDenied);
+
+            let database = startup
+                .database()
+                .expect("test database should remain available");
+            let persisted_count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM suppliers WHERE supplier_code = 'RBAC-DENIED-SUP'",
+            )
+            .fetch_one(database.test_pool())
+            .await
+            .expect("test database should be queryable after the denied command");
+            assert_eq!(
+                persisted_count, 0,
+                "a denied direct mutation must not persist a supplier"
+            );
+
+            if let Some(database) = startup.database() {
+                database.shutdown().await;
+            }
+        });
+    }
+}
