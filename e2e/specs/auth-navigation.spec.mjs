@@ -60,7 +60,10 @@ describe('Phone Repair Manager desktop smoke workflow', () => {
     })
 
     const navigation = await $$('aside nav button')
-    const labels = await Promise.all(navigation.map(button => button.getText()))
+    const labels = []
+    for (let index = 0; index < navigation.length; index += 1) {
+      labels.push(await navigation[index].getText())
+    }
     assert.ok(labels.some(label => label.includes('Audit Log')), 'Super Admin must see Audit Log')
 
     const pages = [
