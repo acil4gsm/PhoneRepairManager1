@@ -372,6 +372,7 @@ const fr: Record<keyof typeof en, string> = {
   'finance.receiptNumber': "Réception",
   'finance.receivedQuantity': "Reçu",
   'finance.alreadyInvoiced': "Déjà facturé",
+  'finance.returnedQuantity': "Retournée",
   'finance.unitCost': "Coût unitaire",
   'finance.invoiceQuantity': "Quantité à facturer",
   'finance.lineTotal': "Total de la ligne",
