@@ -148,13 +148,8 @@ pub fn run() {
                         Ok(database) => AppStartupState::ready(database),
                         Err(error) => {
                             let error_code = startup::classify_database_error(error.as_ref());
-                            log::error!(
-                                "database initialization failed ({error_code:?}): {error}"
-                            );
-                            AppStartupState::failed_with_database_path(
-                                error_code,
-                                database_path,
-                            )
+                            log::error!("database initialization failed ({error_code:?}): {error}");
+                            AppStartupState::failed_with_database_path(error_code, database_path)
                         }
                     }
                 }
