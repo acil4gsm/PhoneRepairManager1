@@ -2651,6 +2651,94 @@ mod inventory_command_tests {
     }
 
     #[test]
+    fn inventory_mutation_commands_deny_technician_on_direct_invocation() {
+        run(async {
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .expect("isolated in-memory database should open");
+            MIGRATOR.run(&pool).await.expect("migrations should apply");
+            let database = DatabaseState::from_test_pool(pool);
+            let app = tauri::test::mock_app();
+            assert!(app.manage(AppStartupState::ready(database)));
+            let startup = app.state::<AppStartupState>();
+
+            let owner = bootstrap_super_admin(
+                startup.clone(),
+                "inventory-rbac-owner".to_owned(),
+                "Inventory RBAC Owner".to_owned(),
+                "test-only-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("test Super Admin should be created");
+
+            create_employee(
+                startup.clone(),
+                owner.token.clone(),
+                "inventory-rbac-technician".to_owned(),
+                "Inventory RBAC Technician".to_owned(),
+                "technician-test-password-with-sufficient-length".to_owned(),
+                "technician".to_owned(),
+            )
+            .await
+            .expect("technician should be created");
+
+            let technician = login(
+                startup.clone(),
+                "inventory-rbac-technician".to_owned(),
+                "technician-test-password-with-sufficient-length".to_owned(),
+                None,
+            )
+            .await
+            .expect("technician should be able to sign in");
+
+            // Invoke the registered command handler directly, bypassing the UI.
+            // Authorization must be enforced by the backend command itself.
+            let denied = create_inventory_item(
+                startup.clone(),
+                technician.token.clone(),
+                CreateInventoryItemInput {
+                    sku: "RBAC-DENIED-001".to_owned(),
+                    barcode: None,
+                    name: "Must not be created".to_owned(),
+                    category: "Test".to_owned(),
+                    brand: None,
+                    compatible_models: None,
+                    reorder_level: 0,
+                    cost_minor: 100,
+                    sale_price_minor: 200,
+                },
+            )
+            .await
+            .expect_err("technician must not create inventory by direct command invocation");
+            assert_eq!(denied.code, AppErrorCode::PermissionDenied);
+
+            let readable = list_inventory_items(
+                startup.clone(),
+                technician.token,
+                None,
+                None,
+                false,
+                false,
+                50,
+                0,
+            )
+            .await
+            .expect("technician should retain the inventory.read permission");
+            assert!(
+                readable.is_empty(),
+                "a denied direct mutation must not persist an inventory item"
+            );
+
+            if let Some(database) = startup.database() {
+                database.shutdown().await;
+            }
+        });
+    }
+
+    #[test]
     fn inventory_commands_preserve_ledger_and_reject_negative_stock() {
         run(async {
             let pool = SqlitePoolOptions::new()
