@@ -68,7 +68,7 @@ jobs:
             src-tauri -> target
 
       - name: Compile Tauri desktop application for Windows x64
-        run: cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+        run: cargo build --release --locked --features custom-protocol --manifest-path src-tauri/Cargo.toml
 
       - name: Install pinned desktop E2E dependencies
         run: npm install --prefix e2e --no-package-lock --no-audit --no-fund
