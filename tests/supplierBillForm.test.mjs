@@ -12,6 +12,7 @@ const receiptLines = [
     name_snapshot: 'Replacement screen',
     received_quantity: 5,
     invoiced_quantity: 1,
+    returned_quantity: 0,
     remaining_quantity: 4,
     unit_cost_minor: 500,
   },
@@ -23,6 +24,7 @@ const receiptLines = [
     name_snapshot: 'Battery',
     received_quantity: 3,
     invoiced_quantity: 0,
+    returned_quantity: 0,
     remaining_quantity: 3,
     unit_cost_minor: 125,
   },
@@ -95,7 +97,7 @@ test('rejects duplicate receipt source IDs and invalid source unit costs', () =>
   }
 })
 
-test('rejects malformed remaining quantities', () => {
+test('rejects malformed remaining and returned quantities', () => {
   for (const remaining of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
     assert.equal(
       calculateSupplierBillReceiptSelection(
@@ -105,6 +107,22 @@ test('rejects malformed remaining quantities', () => {
       null,
     )
   }
+  for (const returned of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, 5]) {
+    assert.equal(
+      calculateSupplierBillReceiptSelection(
+        [{ ...receiptLines[0], returned_quantity: returned }],
+        { 'receipt-line-a': '1' },
+      ),
+      null,
+    )
+  }
+  assert.equal(
+    calculateSupplierBillReceiptSelection(
+      [{ ...receiptLines[0], returned_quantity: 2, remaining_quantity: 2 }],
+      { 'receipt-line-a': '3' },
+    ),
+    null,
+  )
 })
 
 
