@@ -10,9 +10,6 @@
     "beforeBuildCommand": "npm run build"
   },
   "app": {
-    "security": {
-      "capabilities": ["default"],
-    },
     "windows": [
       {
         "title": "Phone Repair Manager",
@@ -23,6 +20,7 @@
       }
     ],
     "security": {
+      "capabilities": ["default"],
       "csp": {
         "default-src": "'self' customprotocol: asset:",
         "base-uri": "'self'",
